@@ -193,6 +193,43 @@ fn yaml_documents_and_xml_ordinals_have_distinct_paths() {
 }
 
 #[test]
+fn unity_yaml_directives_do_not_replace_document_content() {
+    let text = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!114 &11400000\n\
+        MonoBehaviour:\n  m_Enabled: 1\n";
+    let cancel = Cancellation::default();
+    let single = parse(StructuredLanguage::Yaml, text);
+    let roots = single.roots().unwrap();
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0].path.as_ref(), "$.MonoBehaviour");
+    assert_eq!(roots[0].symbol.selection.start().line, Line(3));
+    assert!(roots[0].children.is_none());
+    let enabled = single
+        .node_for_path("$.MonoBehaviour.m_Enabled", &cancel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(enabled.value_preview.as_ref(), "1");
+
+    let multi = parse(
+        StructuredLanguage::Yaml,
+        &format!("{text}--- !u!1 &2\nGameObject:\n  m_Name: Root\n"),
+    );
+    let roots = multi.roots().unwrap();
+    assert_eq!(roots.len(), 2);
+    assert_eq!(roots[0].path.as_ref(), "$[0]");
+    assert_eq!(roots[1].path.as_ref(), "$[1]");
+    let first = multi
+        .node_for_path("$[0].MonoBehaviour.m_Enabled", &cancel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.value_preview.as_ref(), "1");
+    let second = multi
+        .node_for_path("$[1].GameObject.m_Name", &cancel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.value_preview.as_ref(), "Root");
+}
+
+#[test]
 fn diagnostics_use_editor_lines_and_utf8_columns() {
     let cancel = Cancellation::default();
     let json = parse(StructuredLanguage::Json, "{\r\n  \"中\": 1 // comments\n}");

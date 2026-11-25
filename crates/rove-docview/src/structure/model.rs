@@ -429,7 +429,8 @@ fn data_kind(value: Option<Node<'_>>) -> SymbolKind {
 fn yaml_value(node: Node<'_>) -> Option<Node<'_>> {
     match node.kind() {
         "block_node" | "flow_node" => named_children(node).find_map(yaml_value),
-        "anchor" | "tag" | "comment" => None,
+        "anchor" | "tag" | "comment" | "yaml_directive" | "tag_directive"
+        | "reserved_directive" => None,
         _ => Some(node),
     }
 }
