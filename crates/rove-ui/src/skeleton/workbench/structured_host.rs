@@ -160,6 +160,89 @@ impl Workbench {
         }
     }
 
+    pub(super) fn structured_language_changed(
+        &mut self,
+        document: &Arc<Document>,
+        cx: &mut Context<Self>,
+    ) {
+        let id = document.id;
+        let pending = self
+            .structured
+            .pending
+            .take_if(|(pending, _, _)| *pending == id);
+        if let Some((_, _, cancel)) = &pending {
+            cancel.cancel();
+        }
+        let replacement = self.structured.replacement_parses.remove(&id);
+        if let Some((_, cancel)) = &replacement {
+            cancel.cancel();
+        }
+        if let Some((_, cancel)) = self.structured.diagnostics.remove(&id) {
+            cancel.cancel();
+        }
+        if self
+            .structured
+            .failed
+            .is_some_and(|(failed, _)| failed == id)
+        {
+            self.structured.failed = None;
+        }
+        if self
+            .structured
+            .current
+            .is_some_and(|(shown, _)| shown == id)
+        {
+            self.clear_structured_tree();
+        }
+        self.structured.edits.remove(&id);
+        self.structured.expanded_paths.remove(&id);
+        let layer = crate::code_view::LayerId("structure-problems".into());
+        for slot in self
+            .views
+            .values_mut()
+            .flat_map(|group| std::iter::once(&mut group.primary).chain(group.secondary.iter_mut()))
+        {
+            if slot.shown.is_some_and(|shown| shown.document == id)
+                && slot.structured_mark.take().is_some()
+            {
+                slot.code.update(cx, |code, cx| {
+                    code.remove_decorations(&layer, cx);
+                    code.set_minimap_markers("structure-problems", Vec::new(), cx);
+                });
+            }
+        }
+        if self
+            .structured
+            .pending_marker
+            .as_ref()
+            .is_some_and(|(resource, _, _)| resource == &document.resource)
+        {
+            self.structured.pending_marker = None;
+        }
+        if self
+            .structured
+            .marker
+            .as_ref()
+            .is_some_and(|marker| marker.document == id)
+        {
+            self.hide_structured_marker(cx);
+        }
+        let previous = self.structured.documents.remove(&id);
+        if let Some(entry) = &previous {
+            self.publish_problem_decorations(&entry.resource, 0, cx);
+            self.update_problem_count();
+        }
+        // Rendering will request the active document. A background tab that
+        // already participated in structured Problems also needs fresh results.
+        if (previous.is_some() || pending.is_some() || replacement.is_some())
+            && self
+                .focused_text()
+                .is_none_or(|(_, focused, _)| focused.id != id)
+        {
+            self.refresh_replaced_structure(id, cx);
+        }
+    }
+
     pub(super) fn note_structure_edit(&mut self, id: DocumentId, edit: rove_base::TextEdit) {
         if self
             .structured
@@ -631,45 +714,57 @@ impl Workbench {
         if let Some(old) = self.structured.path_cancel.replace(cancel.clone()) {
             old.cancel();
         }
+        let completion = cancel.clone();
         let task = cx
             .background_executor()
             .spawn(async move { snapshot.node_at(cursor, &cancel).ok().flatten() });
         cx.spawn(async move |weak, cx| {
             let node = task.await;
             let _ = weak.update(cx, |view, cx| {
-                if view.structured.path_request != Some(requested) {
-                    return;
-                }
-                view.structured.path = node
-                    .as_ref()
-                    .map(|node| (requested.0, requested.1, requested.2, node.path.clone()));
-                if let Some(node) = node.filter(|_| view.outline.follow_cursor) {
-                    let mut ancestors: Vec<_> = view
-                        .structured
-                        .nodes
-                        .values()
-                        .filter(|candidate| {
-                            candidate.symbol.range.start() <= cursor
-                                && cursor <= candidate.symbol.range.end()
-                        })
-                        .map(|candidate| (candidate.path.len(), s::item_id(candidate.id)))
-                        .collect();
-                    ancestors.sort_unstable_by_key(|(depth, _)| std::cmp::Reverse(*depth));
-                    view.outline.list.update(cx, |list, cx| {
-                        let item = s::item_id(node.id);
-                        if let Some(item) = std::iter::once(item)
-                            .chain(ancestors.into_iter().map(|(_, item)| item))
-                            .find(|item| list.widget.focus_id(item).is_ok())
-                        {
-                            list.widget.select_ids(&[item]);
-                        }
-                        cx.notify();
-                    });
-                }
-                cx.notify();
+                view.finish_structured_cursor_path(requested, node, &completion, cx);
             });
         })
         .detach();
+    }
+
+    pub(super) fn finish_structured_cursor_path(
+        &mut self,
+        requested: (DocumentId, Version, Position),
+        node: Option<StructureNode>,
+        completion: &Cancellation,
+        cx: &mut Context<Self>,
+    ) {
+        let cursor = requested.2;
+        if completion.check().is_err() || self.structured.path_request != Some(requested) {
+            return;
+        }
+        self.structured.path = node
+            .as_ref()
+            .map(|node| (requested.0, requested.1, requested.2, node.path.clone()));
+        if let Some(node) = node.filter(|_| self.outline.follow_cursor) {
+            let mut ancestors: Vec<_> = self
+                .structured
+                .nodes
+                .values()
+                .filter(|candidate| {
+                    candidate.symbol.range.start() <= cursor
+                        && cursor <= candidate.symbol.range.end()
+                })
+                .map(|candidate| (candidate.path.len(), s::item_id(candidate.id)))
+                .collect();
+            ancestors.sort_unstable_by_key(|(depth, _)| std::cmp::Reverse(*depth));
+            self.outline.list.update(cx, |list, cx| {
+                let item = s::item_id(node.id);
+                if let Some(item) = std::iter::once(item)
+                    .chain(ancestors.into_iter().map(|(_, item)| item))
+                    .find(|item| list.widget.focus_id(item).is_ok())
+                {
+                    list.widget.select_ids(&[item]);
+                }
+                cx.notify();
+            });
+        }
+        cx.notify();
     }
 
     pub(super) fn structured_outline_event(
@@ -1266,6 +1361,10 @@ impl Workbench {
 
     pub(super) fn close_structured_marker(&mut self, cx: &mut Context<Self>) -> bool {
         let pending = self.structured.pending_marker.take().is_some();
+        self.hide_structured_marker(cx) || pending
+    }
+
+    fn hide_structured_marker(&mut self, cx: &mut Context<Self>) -> bool {
         if let Some(marker) = self.structured.marker.take() {
             marker.code.update(cx, |code, cx| {
                 code.set_view_zone(marker.position.line.0, 0.0, cx)
@@ -1273,7 +1372,7 @@ impl Workbench {
             cx.notify();
             true
         } else {
-            pending
+            false
         }
     }
 
