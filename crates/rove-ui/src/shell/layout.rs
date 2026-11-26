@@ -280,15 +280,20 @@ impl SaveGate {
 
 /// 后台写入：先写临时文件再替换，避免写到一半崩溃留下半个文件。
 pub fn write_json(path: &Path, value: &Value) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(
-        &tmp,
-        serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?,
-    )?;
-    std::fs::rename(&tmp, path)
+    let dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let bytes = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
+    let staging = tempfile::tempdir_in(dir)?;
+    let tmp = staging.path().join("state.json");
+    std::fs::write(&tmp, bytes)?;
+
+    // Windows can reject simultaneous replacements of the same destination.
+    static PUBLISH_LOCK: Mutex<()> = Mutex::new(());
+    let _publish = PUBLISH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::fs::rename(tmp, path)
 }
 
 /// 工作区路径的稳定哈希（Windows 路径大小写不敏感，统一分隔符后取 FNV-1a 64）。
@@ -370,6 +375,75 @@ mod tests {
         assert_eq!(gate.written(), 2);
         // 代次只增不减：同代次重复写也被拒绝。
         assert!(!gate.write(2, || panic!("不应重复写入")));
+    }
+
+    #[test]
+    fn concurrent_layout_writers_publish_complete_global_snapshots() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = LayoutStore::with_base(Some(dir.path().into()), Path::new("D:/One"));
+        let second = LayoutStore::with_base(Some(dir.path().into()), Path::new("D:/Two"));
+        let path = first.global_path().unwrap();
+        assert_eq!(second.global_path().as_ref(), Some(&path));
+
+        let legacy_tmp = path.with_extension("json.tmp");
+        std::fs::write(&legacy_tmp, b"unrelated temporary file").unwrap();
+        let values = [
+            json!({ "writer": "first", "state": "a".repeat(4096) }),
+            json!({ "writer": "second", "state": "b".repeat(4096) }),
+        ];
+        let start = std::sync::Barrier::new(values.len());
+        std::thread::scope(|scope| {
+            let writers: Vec<_> = values
+                .iter()
+                .map(|value| {
+                    scope.spawn(|| {
+                        let gate = SaveGate::default();
+                        start.wait();
+                        for generation in 1..=16 {
+                            assert!(gate.write(generation, || write_json(&path, value).unwrap()));
+                        }
+                    })
+                })
+                .collect();
+            for writer in writers {
+                writer.join().unwrap();
+            }
+        });
+
+        let written: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(values.contains(&written));
+        assert_eq!(
+            std::fs::read(legacy_tmp).unwrap(),
+            b"unrelated temporary file"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn layout_writer_replaces_state_at_a_long_windows_path() {
+        use std::os::windows::ffi::OsStrExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut parent = dir.path().to_path_buf();
+        while parent.as_os_str().encode_wide().count() <= 260 {
+            parent = parent.join("long-profile-directory-segment");
+        }
+        let path = parent.join("globalState.json");
+        let initial = json!({ "writer": "first" });
+        let newer = json!({ "writer": "second" });
+
+        write_json(&path, &initial).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap(),
+            initial
+        );
+        write_json(&path, &newer).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap(),
+            newer
+        );
+        assert_eq!(std::fs::read_dir(parent).unwrap().count(), 1);
     }
 
     #[test]
