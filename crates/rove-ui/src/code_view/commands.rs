@@ -1,6 +1,6 @@
 //! 代码视图的命令：VS Code 命令 ID、标题字符串登记，以及到 GPUI action 的临时桥接。
 
-use rove_base::Result;
+use rove_base::{Result, Value};
 use rove_commands::{Command, CommandRegistry};
 use rove_i18n::StringTable;
 use std::sync::Arc;
@@ -688,6 +688,10 @@ pub fn register_strings(table: &mut StringTable) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = code_view, no_json)]
+pub(crate) struct SelectToBracketWithArgs(pub Value);
+
 // 命令 ID → GPUI action。默认键位来自 #14 生成的 VS Code 默认键位表，由键位服务（`crate::keys`）
 // 按 when 子句解析后分发到这里；代码视图在 key context 上发布 `editorTextFocus` 等上下文键。
 macro_rules! command_actions {
@@ -706,7 +710,9 @@ macro_rules! command_actions {
             cx: &mut gpui::Context<super::view::CodeView>,
         ) -> gpui::Div {
             use gpui::InteractiveElement;
-            el$(.on_action(cx.listener(|v, _: &$action, window, cx| {
+            el.on_action(cx.listener(|v, action: &SelectToBracketWithArgs, _, cx| {
+                v.select_to_bracket(super::smart_selection::includes_brackets(&action.0), cx);
+            }))$(.on_action(cx.listener(|v, _: &$action, window, cx| {
                 v.execute($id, window, cx);
             })))*
         }

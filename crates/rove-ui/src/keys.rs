@@ -325,12 +325,21 @@ fn on_keystroke(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     match outcome {
         Ok(KeyOutcome::Unhandled) | Err(_) => {}
         Ok(KeyOutcome::Command(invocation)) => {
-            let action = action_for(&invocation.id).unwrap_or_else(|| {
-                Box::new(RunCommand {
-                    id: invocation.id.to_string().into(),
-                    args: invocation.args.clone(),
+            let action: Box<dyn Action> = if invocation.id.as_ref()
+                == crate::code_view::smart_selection::SELECT_TO_BRACKET
+                && invocation.args != Value::Null
+            {
+                Box::new(crate::code_view::commands::SelectToBracketWithArgs(
+                    invocation.args,
+                ))
+            } else {
+                action_for(&invocation.id).unwrap_or_else(|| {
+                    Box::new(RunCommand {
+                        id: invocation.id.to_string().into(),
+                        args: invocation.args,
+                    })
                 })
-            });
+            };
             if !in_chord && !window.is_action_available(action.as_ref(), cx) {
                 // Nothing on the focused path implements it: native handling. (The last key
                 // of a chord is always consumed.)

@@ -302,6 +302,35 @@ fn smart_selection_bracket_commands_select_jump_and_undo_once(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn smart_selection_user_shortcuts_preserve_bracket_selection_arguments(cx: &mut TestAppContext) {
+    let source = "class C { int M() { return F(G(value)); } }";
+    let (_folder, view, cx) = open(cx, "Program.cs", source);
+    cx.update(|_, cx| {
+        crate::keys::keys(cx)
+            .bindings
+            .set_user_text(
+                r#"[
+                    { "key": "ctrl+k alt+f7", "command": "editor.action.selectToBracket", "args": false, "when": "editorTextFocus" },
+                    { "key": "ctrl+k alt+f8", "command": "editor.action.selectToBracket", "args": { "selectBrackets": false }, "when": "editorTextFocus" },
+                    { "key": "ctrl+k alt+f9", "command": "editor.action.selectToBracket", "when": "editorTextFocus" }
+                ]"#,
+            )
+            .unwrap();
+    });
+    let inside = source.find("value").unwrap() + 1;
+    for (shortcut, text) in [
+        ("ctrl-k alt-f7", "value"),
+        ("ctrl-k alt-f8", "value"),
+        ("ctrl-k alt-f9", "(value)"),
+    ] {
+        caret(&view, cx, inside);
+        cx.simulate_keystrokes(shortcut);
+        settle(cx);
+        assert_eq!(selected(&view, cx).0, text, "{shortcut}");
+    }
+}
+
+#[gpui::test]
 fn smart_selection_brackets_follow_the_active_cursor_with_highlighting_off(
     cx: &mut TestAppContext,
 ) {
