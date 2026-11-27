@@ -9,7 +9,8 @@ use super::options::{
 };
 use super::scroll::{self, Metrics, ScrollPosition};
 use super::view::{
-    hsla, CodeView, CodeViewEvent, Drag, FrameLayout, FrameStats, LineEntry, Shaped, Viewport,
+    hsla, CodeView, CodeViewEvent, Drag, FrameLayout, FrameStats, LineEntry, RevealRows, Shaped,
+    Viewport,
 };
 use super::wrap::WordWrap;
 use crate::dpi;
@@ -19,6 +20,7 @@ use gpui::{
     HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, ScrollWheelEvent, Style, Window,
 };
+use rove_base::Line;
 use rove_theme::Color;
 use std::rc::Rc;
 use std::time::Instant;
@@ -172,7 +174,205 @@ fn alpha(c: Color, a: f32) -> Hsla {
     h
 }
 
+struct RevealPreparation<'a> {
+    deadline: Instant,
+    rows: &'a mut RevealRows,
+}
+
+struct ViewportRows {
+    lines: Vec<PaintLine>,
+    first: u64,
+    first_doc: u64,
+    end: u64,
+    y0: f32,
+    stats: FrameStats,
+    wrapped_width: f64,
+    overlay_width: f64,
+}
+
 impl CodeView {
+    fn layout_text_rows(
+        &mut self,
+        pos: ScrollPosition,
+        metrics: &Metrics,
+        fixed_wrap: bool,
+        window: &mut Window,
+        mut preparation: Option<RevealPreparation<'_>>,
+    ) -> Option<ViewportRows> {
+        let (first, y0) = pos.first_visible(metrics, &self.zones);
+
+        // #47：输入法组合行用内嵌了组合串的显示条目。
+        let composed = self.composition_line();
+        let lh = self.font.line_height;
+        let viewport_h = metrics.viewport_height as f32;
+        let doc_count = self.doc_line_count();
+        let line_count = self.line_count();
+        let mut lines = Vec::with_capacity((viewport_h / lh) as usize + 2);
+        let mut y = y0 as f32;
+        // `view_line` 是视觉行（滚动坐标），`line` 是文档行（缓存与绘制内容），
+        // `seg` 是这一文档行的第几条视觉行。按 (行, 段) 递推而不是逐行查映射：
+        // 可见行的换行点在这里按最新代次重算，映射会随之变化，递推才不会错位。
+        let mut view_line = first;
+        let (mut line, mut seg) = self.wrap.map.to_doc(first);
+        let first_doc = line;
+        let mut stats = FrameStats::default();
+        let mut wrapped_width = self.wrap.content_width;
+        // Keep the measured extent when the terminal segment scrolls offscreen. A horizontal
+        // scrollbar also reduces the visible height, so clearing here would make it flicker.
+        let mut overlay_width = self.overlay_width;
+        let cell = self.font.cell_width;
+        let mut prepared_one = false;
+        if let Some(prep) = &mut preparation {
+            prep.rows.retain(first_doc..doc_count);
+        }
+        while view_line < line_count && y < viewport_h && line < doc_count {
+            let is_composing = composed.as_ref().is_some_and(|(row, _)| *row == line);
+            let mut pinned = preparation
+                .as_ref()
+                .filter(|_| !is_composing)
+                .and_then(|prep| prep.rows.get(line));
+            if pinned.is_none() && !is_composing {
+                if let Some(prep) = preparation
+                    .as_mut()
+                    .filter(|prep| !prep.rows.is_degraded(line))
+                {
+                    if !self.is_line_shaped(line) || self.decorations.needs(line) {
+                        // Oversized or unavailable rows use the usual viewport prefetch path.
+                        let can_prepare = self
+                            .text
+                            .as_ref()
+                            .and_then(|text| text.line_range(Line(line)).ok())
+                            .is_some_and(|range| {
+                                range.end().0 - range.start().0
+                                    <= super::columns::MAX_SELECTION_LINE_BYTES
+                            });
+                        if can_prepare {
+                            if prepared_one && Instant::now() >= prep.deadline {
+                                prep.rows.retain(first_doc..line.saturating_add(1));
+                                return None;
+                            }
+                            self.ensure_entry(line);
+                            self.ensure_shaped(line, window);
+                            prepared_one = true;
+                        }
+                        if !can_prepare || !self.is_line_shaped(line) {
+                            // Remember unreadable/oversized rows across slices as well.
+                            prep.rows.degrade(line);
+                        }
+                    }
+                    if !prep.rows.is_degraded(line) {
+                        if let Some((entry, shaped)) =
+                            self.lines.peek(&line).cloned().and_then(|entry| {
+                                self.shapes
+                                    .peek(&self.shape_key(&entry))
+                                    .cloned()
+                                    .map(|shaped| (entry, shaped))
+                            })
+                        {
+                            let row = (entry, shaped);
+                            if prep.rows.pin(line, row.clone()) {
+                                pinned = Some(row);
+                            }
+                        }
+                    }
+                }
+            }
+            let (entry, shaped) = if let Some((entry, shaped)) = pinned {
+                (Some(entry), Some(shaped))
+            } else {
+                let entry = match &composed {
+                    Some((l, e)) if *l == line => Some(e.clone()),
+                    _ => self.lines.get(&line).cloned(),
+                };
+                let shaped = entry
+                    .as_ref()
+                    .and_then(|e| self.shapes.get(&self.shape_key(e)).cloned());
+                (entry, shaped)
+            };
+            match (&entry, &shaped) {
+                (None, _) => stats.missing += 1,
+                (Some(_), None) => stats.placeholders += 1,
+                (Some(_), Some(_)) => stats.shaped += 1,
+            }
+            // #58：可见行的换行点在布局时算好（并写回映射），绘制与映射因此总是一致的。
+            let (indent, shift, range, segments) = match &entry {
+                Some(e) if self.wrap.columns > 0 => {
+                    let w = self.wrap_of_shaped(line, e, shaped.as_deref());
+                    let xs = self.xs_for(e, shaped.as_deref());
+                    let r = w.segment_range(seg, e.display.source_len);
+                    let x0 = e.display.x_for_source(&xs, r.start);
+                    let indent = w.indent_columns(seg) as f32 * cell;
+                    if fixed_wrap && shaped.is_some() {
+                        let x1 = e.display.x_for_source(&xs, r.end);
+                        wrapped_width = wrapped_width.max(f64::from(x1 - x0 + indent));
+                    }
+                    (indent, indent - x0, r, w.count())
+                }
+                _ => (0.0, 0.0, 0..u32::MAX, 1),
+            };
+            if seg + 1 == segments {
+                if let Some((entry, overlays)) = entry
+                    .as_ref()
+                    .and_then(|e| e.merged.as_ref().map(|m| (e, &m.overlays)))
+                    .filter(|(_, overlays)| !overlays.is_empty())
+                {
+                    let xs = self.xs_for(entry, shaped.as_deref());
+                    for overlay in overlays {
+                        let x = entry.display.x_for_source(&xs, overlay.column) + shift;
+                        if let Some(last) = self.overlay_parts(overlay, x).last() {
+                            overlay_width = overlay_width.max(f64::from(last.end()));
+                        }
+                    }
+                }
+            }
+            let disp = match &entry {
+                Some(e) if range.end != u32::MAX => {
+                    e.display.display_for_source(range.start)
+                        ..e.display.display_for_source(range.end)
+                }
+                _ => 0..u32::MAX,
+            };
+            let fold = (seg == 0)
+                .then(|| self.folding.header(line).map(|(_, c)| c))
+                .flatten();
+            lines.push(PaintLine {
+                line,
+                y,
+                entry,
+                shaped,
+                disp,
+                fold,
+                seg,
+                shift,
+                indent,
+                range,
+                continues: seg + 1 < segments,
+            });
+            y += lh;
+            view_line += 1;
+            if seg + 1 < segments {
+                seg += 1;
+            } else {
+                y += self.zones.get(view_line - 1) as f32;
+                seg = 0;
+                match self.folding.map().next_visible(line + 1, doc_count) {
+                    Some(next) => line = next,
+                    None => break,
+                }
+            }
+        }
+        Some(ViewportRows {
+            lines,
+            first,
+            first_doc,
+            end: view_line,
+            y0: y0 as f32,
+            stats,
+            wrapped_width,
+            overlay_width,
+        })
+    }
+
     pub(crate) fn layout_frame(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -181,6 +381,7 @@ impl CodeView {
         cx: &mut gpui::Context<Self>,
     ) -> Frame {
         self.frame_started = Some(Instant::now());
+        self.clear_presented_reveal();
         if bounds.size.width != self.layout.bounds.size.width {
             self.overlay_width = 0.0;
         }
@@ -332,11 +533,106 @@ impl CodeView {
 
         // 钳制滚动位置（行数随 #8 的索引增长时也在这里自然更新）。
         self.scroll = self.scroll.clamped(&metrics, &self.zones);
-        if self.animating() {
+        let mut prepared = None;
+        let mut animating = self.animating();
+        let mut frame_top = self.current_top();
+        if let Some(mut pending) = self.pending_reveal.take() {
+            if pending.source_version != self.version() {
+                if let Some(last) = pending.last_animated_viewport {
+                    self.apply_scroll_target(last.clamped(&metrics, &self.zones), false);
+                    frame_top = self.scroll.top;
+                    animating = false;
+                }
+            } else {
+                let visible_top = pending
+                    .last_animated_viewport
+                    .map_or(frame_top, |last| last.top);
+                let visible_anchor =
+                    wrapping.then(|| self.reveal_viewport_anchor(visible_top, &metrics));
+                // Resolve the document location again after the current window's wrapping/layout
+                // decisions. Sticky rows influence the reveal alignment, as in normal scrolling.
+                metrics.sticky_height = self.sticky_height as f64;
+                self.refresh_pending_reveal(&mut pending, &mut metrics);
+                let target = pending.target;
+                if pending.last_animated_viewport.is_some()
+                    && animating
+                    && frame_top != self.scroll.top
+                {
+                    pending.last_animated_viewport = Some(ScrollPosition {
+                        top: frame_top.clamp(0.0, metrics.max_top(&self.zones)),
+                        x: self.scroll.x,
+                    });
+                    self.pending_reveal = Some(pending);
+                } else {
+                    let last_animation_frame = pending.last_animated_viewport.take();
+                    if let Some(last) = last_animation_frame {
+                        self.apply_scroll_target(last.clamped(&metrics, &self.zones), false);
+                        frame_top = self.scroll.top;
+                        animating = false;
+                    }
+                    let deadline =
+                        Instant::now() + self.reveal_prepare_budget(pending.first_attempt);
+                    let preparation = RevealPreparation {
+                        deadline,
+                        rows: &mut pending.rows,
+                    };
+                    if let Some(rows) = self.layout_text_rows(
+                        target,
+                        &metrics,
+                        fixed_wrap,
+                        window,
+                        Some(preparation),
+                    ) {
+                        self.commit_wrap();
+                        self.refresh_pending_reveal(&mut pending, &mut metrics);
+                        if pending.target.top != target.top {
+                            pending.first_attempt = false;
+                            pending.animate &= last_animation_frame.is_none();
+                            self.pending_reveal = Some(pending);
+                        } else {
+                            self.apply_scroll_target(
+                                pending.target,
+                                pending.animate && last_animation_frame.is_none(),
+                            );
+                            frame_top = self.current_top();
+                            animating = self.is_animating();
+                            if animating {
+                                pending.first_attempt = false;
+                                pending.last_animated_viewport = Some(ScrollPosition {
+                                    top: frame_top.clamp(0.0, metrics.max_top(&self.zones)),
+                                    x: self.scroll.x,
+                                });
+                                self.pending_reveal = Some(pending);
+                            } else {
+                                prepared = Some(rows);
+                                // Input before the next frame must use the glyph geometry just painted.
+                                self.present_reveal(pending);
+                            }
+                        }
+                    } else {
+                        if last_animation_frame.is_some() {
+                            pending.animate = false;
+                        }
+                        pending.first_attempt = false;
+                        self.pending_reveal = Some(pending);
+                    }
+                }
+                if !animating && self.pending_reveal.is_some() {
+                    if let Some(anchor) = visible_anchor {
+                        // Exact shaping can change rows above the viewport in a partial slice.
+                        // Remap the still-visible document position before drawing that frame.
+                        frame_top = self.reveal_anchor_top(anchor, &metrics);
+                        metrics.line_count = self.line_count();
+                        self.scroll.top = frame_top.clamp(0.0, metrics.max_top(&self.zones));
+                    }
+                }
+            }
+        }
+        if animating || self.pending_reveal.is_some() {
             let view = view.clone();
             window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
         }
-        let top = self.current_top().clamp(0.0, metrics.max_top(&self.zones));
+        let top = frame_top.clamp(0.0, metrics.max_top(&self.zones));
         // #55：粘性行按「粘性区下面的第一行」算；区高度计入视口换算（滚动定位避开粘性区）。
         let sticky_height = self.update_sticky(&metrics, top);
         metrics.sticky_height = sticky_height as f64;
@@ -344,104 +640,19 @@ impl CodeView {
             top,
             x: self.scroll.x,
         };
-        let (first, y0) = pos.first_visible(&metrics, &self.zones);
-
-        // #47：输入法组合行用内嵌了组合串的显示条目。
-        let composed = self.composition_line();
-        let mut lines = Vec::with_capacity((viewport_h / lh) as usize + 2);
-        let mut y = y0 as f32;
-        // `view_line` 是视觉行（滚动坐标），`line` 是文档行（缓存与绘制内容），
-        // `seg` 是这一文档行的第几条视觉行。按 (行, 段) 递推而不是逐行查映射：
-        // 可见行的换行点在这里按最新代次重算，映射会随之变化，递推才不会错位。
-        let mut view_line = first;
-        let (mut line, mut seg) = self.wrap.map.to_doc(first);
-        let first_doc = line;
-        let mut stats = FrameStats::default();
-        let mut wrapped_width = self.wrap.content_width;
-        // Keep the measured extent when the terminal segment scrolls offscreen. A horizontal
-        // scrollbar also reduces the visible height, so clearing here would make it flicker.
-        let mut overlay_width = self.overlay_width;
-        let cell = self.font.cell_width;
-        while view_line < line_count && y < viewport_h && line < doc_count {
-            let entry = match &composed {
-                Some((l, e)) if *l == line => Some(e.clone()),
-                _ => self.lines.get(&line).cloned(),
-            };
-            let shaped = entry
-                .as_ref()
-                .and_then(|e| self.shapes.get(&self.shape_key(e)).cloned());
-            match (&entry, &shaped) {
-                (None, _) => stats.missing += 1,
-                (Some(_), None) => stats.placeholders += 1,
-                (Some(_), Some(_)) => stats.shaped += 1,
-            }
-            // #58：可见行的换行点在布局时算好（并写回映射），绘制与映射因此总是一致的。
-            let (indent, shift, range, segments) = match &entry {
-                Some(e) if self.wrap.columns > 0 => {
-                    let w = self.wrap_of(line, e);
-                    let xs = self.xs_for(e, shaped.as_deref());
-                    let r = w.segment_range(seg, e.display.source_len);
-                    let x0 = e.display.x_for_source(&xs, r.start);
-                    let indent = w.indent_columns(seg) as f32 * cell;
-                    if fixed_wrap && shaped.is_some() {
-                        let x1 = e.display.x_for_source(&xs, r.end);
-                        wrapped_width = wrapped_width.max(f64::from(x1 - x0 + indent));
-                    }
-                    (indent, indent - x0, r, w.count())
-                }
-                _ => (0.0, 0.0, 0..u32::MAX, 1),
-            };
-            if seg + 1 == segments {
-                if let Some((entry, overlays)) = entry
-                    .as_ref()
-                    .and_then(|e| e.merged.as_ref().map(|m| (e, &m.overlays)))
-                    .filter(|(_, overlays)| !overlays.is_empty())
-                {
-                    let xs = self.xs_for(entry, shaped.as_deref());
-                    for overlay in overlays {
-                        let x = entry.display.x_for_source(&xs, overlay.column) + shift;
-                        if let Some(last) = self.overlay_parts(overlay, x).last() {
-                            overlay_width = overlay_width.max(f64::from(last.end()));
-                        }
-                    }
-                }
-            }
-            let disp = match &entry {
-                Some(e) if range.end != u32::MAX => {
-                    e.display.display_for_source(range.start)
-                        ..e.display.display_for_source(range.end)
-                }
-                _ => 0..u32::MAX,
-            };
-            let fold = (seg == 0)
-                .then(|| self.folding.header(line).map(|(_, c)| c))
-                .flatten();
-            lines.push(PaintLine {
-                line,
-                y,
-                entry,
-                shaped,
-                disp,
-                fold,
-                seg,
-                shift,
-                indent,
-                range,
-                continues: seg + 1 < segments,
-            });
-            y += lh;
-            view_line += 1;
-            if seg + 1 < segments {
-                seg += 1;
-            } else {
-                y += self.zones.get(view_line - 1) as f32;
-                seg = 0;
-                match self.folding.map().next_visible(line + 1, doc_count) {
-                    Some(next) => line = next,
-                    None => break,
-                }
-            }
-        }
+        let ViewportRows {
+            lines,
+            first,
+            first_doc,
+            end: view_line,
+            y0,
+            mut stats,
+            wrapped_width,
+            overlay_width,
+        } = prepared.unwrap_or_else(|| {
+            self.layout_text_rows(pos, &metrics, fixed_wrap, window, None)
+                .expect("regular viewport layout does not wait for shaping")
+        });
         self.commit_wrap();
         if wrapped_width > self.wrap.content_width || overlay_width > self.overlay_width {
             self.wrap.content_width = wrapped_width;
@@ -482,7 +693,7 @@ impl CodeView {
         });
         stats.visible_lines = lines.len() as u32;
         stats.first_line = first_doc;
-        stats.first_line_y = y0 as f32;
+        stats.first_line_y = y0;
         // #215：记下这一帧画的是哪个版本的文本，基准与测试才能判定「按键有没有被紧接着的那一帧吸收」。
         stats.text_version = self.text.as_ref().map_or(0, |t| t.version().0);
         let last = lines.last().map_or(first_doc, |l| l.line);

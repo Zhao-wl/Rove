@@ -43,6 +43,7 @@ use rove_syntax::SyntaxSnapshot;
 use rove_theme::{Color, Theme, ThemeKind};
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -52,6 +53,111 @@ use std::time::{Duration, Instant};
 /// 默认缓存容量（字节估算）。整形缓存约 600 字节/行（80 字符），16 MB ≈ 2.7 万行。
 pub const DEFAULT_SHAPE_CACHE_BYTES: usize = 16 << 20;
 pub const DEFAULT_LINE_CACHE_BYTES: usize = 8 << 20;
+#[derive(Clone, Copy)]
+enum RevealDestination {
+    Line { doc: u64, segment: u32 },
+    Position(Position),
+}
+
+#[derive(Clone, Copy)]
+struct RevealRequest {
+    destination: RevealDestination,
+    reveal: Reveal,
+    surrounding: u64,
+    from: ScrollPosition,
+}
+
+pub(crate) type RevealRow = (Rc<LineEntry>, Rc<Shaped>);
+
+#[derive(Default)]
+pub(crate) struct RevealRows {
+    entries: HashMap<u64, Option<(RevealRow, usize)>>,
+    bytes: usize,
+}
+
+impl RevealRows {
+    pub(crate) fn get(&self, line: u64) -> Option<RevealRow> {
+        self.entries
+            .get(&line)?
+            .as_ref()
+            .map(|(row, _)| row.clone())
+    }
+
+    pub(crate) fn is_degraded(&self, line: u64) -> bool {
+        self.entries.get(&line).is_some_and(Option::is_none)
+    }
+
+    pub(crate) fn degrade(&mut self, line: u64) {
+        self.entries.insert(line, None);
+    }
+
+    pub(crate) fn pin(&mut self, line: u64, row: RevealRow) -> bool {
+        let cost = row.0.cache_cost() + row.1.cache_cost(&row.0);
+        // Bound the temporary viewport using the existing combined cache budget.
+        // A row that does not fit uses the ordinary rendering/prefetch path.
+        // Remember that decision across slices so later rows can still progress.
+        if cost > DEFAULT_SHAPE_CACHE_BYTES + DEFAULT_LINE_CACHE_BYTES - self.bytes {
+            self.degrade(line);
+            return false;
+        }
+        self.entries.insert(line, Some((row, cost)));
+        self.bytes += cost;
+        true
+    }
+
+    pub(crate) fn retain(&mut self, range: Range<u64>) {
+        self.retain_entries(|line, _| range.contains(&line));
+    }
+
+    fn retain_current_decorations(&mut self, decorations: &DecorationStore) {
+        self.retain_entries(|line, entry| {
+            // Degraded rows have no cached styling to validate.
+            entry.is_none_or(|entry| decorations.is_current(line, entry.merged.as_ref()))
+        });
+    }
+
+    fn contains_prepared(&self, line: u64) -> bool {
+        self.entries.get(&line).is_some_and(Option::is_some)
+    }
+
+    fn retain_entries(&mut self, mut keep: impl FnMut(u64, Option<&LineEntry>) -> bool) {
+        self.entries.retain(|line, entry| {
+            let keep = keep(*line, entry.as_ref().map(|((entry, _), _)| entry.as_ref()));
+            if !keep {
+                if let Some((_, cost)) = entry {
+                    self.bytes -= *cost;
+                }
+            }
+            keep
+        });
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RevealRowGeneration {
+    geometry: (u64, u32, Option<usize>),
+    decorations: u64,
+}
+
+pub(crate) struct PendingReveal {
+    request: RevealRequest,
+    /// Document anchor of the viewport that initiated the reveal.
+    origin: Option<(Position, f64)>,
+    pub(crate) target: ScrollPosition,
+    pub(crate) first_attempt: bool,
+    pub(crate) animate: bool,
+    pub(crate) last_animated_viewport: Option<ScrollPosition>,
+    pub(crate) source_version: Version,
+    pub(crate) rows: RevealRows,
+    row_generation: RevealRowGeneration,
+}
+
+struct PresentedReveal {
+    source_version: Version,
+    row_generation: RevealRowGeneration,
+    rows: RevealRows,
+}
+
 /// 每个空闲准备切片的时间预算。帧 CPU（< 1 ms）+ 切片 ≤ 半个 120 Hz 刷新间隔。
 pub const PREPARE_SLICE: Duration = Duration::from_millis(3);
 /// #132：跳转落位后那一帧同步准备目标区域的时间预算（空闲切片的 5 倍）。跳转只发生一次，
@@ -298,6 +404,12 @@ pub(crate) struct LineEntry {
     pub wrap: RefCell<Option<(u64, Rc<LineWrap>)>>,
 }
 
+impl LineEntry {
+    fn cache_cost(&self) -> usize {
+        self.source.len() + self.display.text.len() + self.display.stops().len() * 12 + 128
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ShapeKey {
     hash: u64,
@@ -356,6 +468,20 @@ pub(crate) struct Digits {
     pub advance: f32,
     pub ascent: f32,
     pub descent: f32,
+}
+
+impl Shaped {
+    fn cache_cost(&self, entry: &LineEntry) -> usize {
+        self.layout
+            .runs
+            .iter()
+            .map(|run| run.glyphs.len())
+            .sum::<usize>()
+            * 40
+            + self.glyphs.len() * 8
+            + entry.display.text.len()
+            + 96
+    }
 }
 
 /// 字体状态；`generation` 进入整形缓存键，字体/字号/缩放/DPI 变化时递增并清空缓存。
@@ -587,6 +713,8 @@ pub struct CodeView {
     prepare_scheduled: bool,
     /// #132：视口刚跳到新位置，下一次布局要在绘制前同步准备目标区域（一次性）。
     pub(crate) prepare_on_layout: bool,
+    pub(crate) pending_reveal: Option<PendingReveal>,
+    presented_reveal: Option<PresentedReveal>,
     pub(crate) selection_line_to_prepare: Option<(Version, Line)>,
     pub(crate) last_viewport: Option<Viewport>,
     pub(crate) caret_visible: bool,
@@ -875,6 +1003,8 @@ impl CodeView {
             direction: 1,
             prepare_scheduled: false,
             prepare_on_layout: false,
+            pending_reveal: None,
+            presented_reveal: None,
             selection_line_to_prepare: None,
             last_viewport: None,
             caret_visible: true,
@@ -944,6 +1074,13 @@ impl CodeView {
         let discard_semantics = changed && !self.semantic.borrow().is_empty();
         if discard_semantics {
             self.semantic.borrow_mut().discard();
+        }
+        if let Some(last) = self
+            .pending_reveal
+            .take()
+            .and_then(|reveal| reveal.last_animated_viewport)
+        {
+            self.apply_scroll_target(last, false);
         }
         self.smart_selection = None;
         if !keep_view_state {
@@ -1275,7 +1412,23 @@ impl CodeView {
         if self.wrap.columns == 0 {
             return Rc::new(LineWrap::default());
         }
-        let shaped = self.shapes.peek(&self.shape_key(entry)).cloned();
+        let shaped = self
+            .presented_reveal_row(line)
+            .filter(|(presented, _)| Rc::ptr_eq(presented, entry))
+            .map(|(_, shaped)| shaped)
+            .or_else(|| self.shapes.peek(&self.shape_key(entry)).cloned());
+        self.wrap_of_shaped(line, entry, shaped.as_deref())
+    }
+
+    pub(crate) fn wrap_of_shaped(
+        &mut self,
+        line: u64,
+        entry: &Rc<LineEntry>,
+        shaped: Option<&Shaped>,
+    ) -> Rc<LineWrap> {
+        if self.wrap.columns == 0 {
+            return Rc::new(LineWrap::default());
+        }
         let key = self.wrap_key(shaped.is_some());
         if let Some((k, w)) = &*entry.wrap.borrow() {
             if *k == key {
@@ -1283,7 +1436,7 @@ impl CodeView {
             }
         }
         let o = self.wrap_options();
-        let w = Rc::new(match (o.strategy, &shaped) {
+        let w = Rc::new(match (o.strategy, shaped) {
             (WrappingStrategy::Advanced, Some(s)) => {
                 let xs = self.xs_for(entry, Some(s));
                 wrap::wrap_line(
@@ -2022,6 +2175,7 @@ impl CodeView {
             }
         } else {
             self.reveal_line(document_line, Reveal::Nearest, cx);
+            self.release_pending_reveal();
         }
     }
 
@@ -2038,7 +2192,9 @@ impl CodeView {
     }
 
     pub fn scroll_position(&self) -> ScrollPosition {
-        self.scroll
+        self.pending_reveal
+            .as_ref()
+            .map_or(self.scroll, |reveal| reveal.target)
     }
 
     /// 视口（上一帧布局的结果）。
@@ -2084,6 +2240,12 @@ impl CodeView {
     }
 
     fn set_scroll_target(&mut self, p: ScrollPosition, animate: bool) {
+        self.pending_reveal = None;
+        let target = self.scroll_target(p);
+        self.apply_scroll_target(target, animate);
+    }
+
+    fn scroll_target(&self, p: ScrollPosition) -> ScrollPosition {
         let mut target = match self.metrics() {
             Some(m) => p.clamped(&m, &self.zones),
             None => ScrollPosition {
@@ -2095,6 +2257,10 @@ impl CodeView {
         if !self.horizontal_scroll_allowed(self.wrap_width_hint()) {
             target.x = 0.0;
         }
+        target
+    }
+
+    pub(crate) fn apply_scroll_target(&mut self, target: ScrollPosition, animate: bool) {
         if animate && self.options.smooth_scrolling && (target.top - self.scroll.top).abs() > 1e-9 {
             self.animation = Some(Animation {
                 from: self.current_top(),
@@ -2133,41 +2299,255 @@ impl CodeView {
     pub fn reveal_line(&mut self, line: u64, reveal: Reveal, cx: &mut Context<Self>) {
         let line = line.min(self.doc_line_count().saturating_sub(1));
         self.unfold_to_reveal(line, cx);
-        self.reveal_visual_line(self.view_line(line), reveal, cx);
+        self.reveal_document_segment(line, 0, reveal, cx);
     }
 
     pub(super) fn reveal_visual_line(&mut self, line: u64, reveal: Reveal, cx: &mut Context<Self>) {
-        self.prepare_on_layout = true;
-        match self.metrics() {
-            Some(m) => {
-                let p = self.scroll.reveal_line(line, reveal, 0, &m, &self.zones);
-                self.set_scroll_position(p, true, cx);
+        let (doc, segment) = self.wrap.map.to_doc(line);
+        self.reveal_document_segment(doc, segment, reveal, cx);
+    }
+
+    fn reveal_document_segment(
+        &mut self,
+        doc: u64,
+        segment: u32,
+        reveal: Reveal,
+        cx: &mut Context<Self>,
+    ) {
+        let from = self.scroll_position();
+        let metrics = self.metrics();
+        let request = RevealRequest {
+            destination: RevealDestination::Line { doc, segment },
+            reveal: if metrics.is_some() {
+                reveal
+            } else {
+                Reveal::Top
+            },
+            surrounding: 0,
+            from,
+        };
+        let target = match metrics.as_ref() {
+            Some(metrics) => self.reveal_position_for(request, metrics),
+            None => ScrollPosition {
+                top: self.view_line(doc) as f64,
+                x: from.x,
+            },
+        };
+        self.reveal_scroll_target(target, request, metrics.is_some(), cx);
+    }
+
+    fn reveal_position_for(&mut self, request: RevealRequest, metrics: &Metrics) -> ScrollPosition {
+        let line = match request.destination {
+            RevealDestination::Line { doc, segment } => {
+                self.view_line(doc)
+                    + u64::from(segment.min(self.wrap.map.span(doc).saturating_sub(1)))
             }
-            None => {
-                // 尚未布局：记下目标，首帧布局时按 Top 落位。
-                self.scroll.top = line as f64;
-                cx.notify();
+            RevealDestination::Position(position) => self.visual_line_of(position),
+        };
+        request.from.reveal_line(
+            line,
+            request.reveal,
+            request.surrounding,
+            metrics,
+            &self.zones,
+        )
+    }
+
+    pub(crate) fn refresh_pending_reveal(
+        &mut self,
+        pending: &mut PendingReveal,
+        metrics: &mut Metrics,
+    ) {
+        let generation = self.reveal_row_generation();
+        if pending.row_generation.geometry != generation.geometry {
+            pending.rows = RevealRows::default();
+        } else if pending.row_generation.decorations != generation.decorations {
+            pending.rows.retain_current_decorations(&self.decorations);
+        }
+        pending.row_generation = generation;
+        let mut request = pending.request;
+        metrics.line_count = self.line_count();
+        // Intermediate animation frames are only used for painting and resuming.
+        // Keep relative reveal policies anchored to the original viewport.
+        if let Some(origin) = pending.origin {
+            request.from.top = self.reveal_anchor_top(origin, metrics);
+        }
+        request.from = request.from.clamped(metrics, &self.zones);
+        let mut target = self.reveal_position_for(request, metrics);
+        if let RevealDestination::Position(position) = request.destination {
+            let line = position.line.0;
+            let geometry = pending
+                .rows
+                .get(line)
+                .map(|(entry, shaped)| (entry, Some(shaped)))
+                .or_else(|| self.line_geometry(line));
+            if let Some((entry, shaped)) = geometry {
+                let wrapped = self.wrap_of_shaped(line, &entry, shaped.as_deref());
+                self.commit_wrap();
+                metrics.line_count = self.line_count();
+                let column = position.column.0 as u32;
+                let segment = wrapped.segment_of(column);
+                let visual = self.view_line(line) + u64::from(segment);
+                target = request.from.reveal_line(
+                    visual,
+                    request.reveal,
+                    request.surrounding,
+                    metrics,
+                    &self.zones,
+                );
+                let xs = self.xs_for(&entry, shaped.as_deref());
+                let range = wrapped.segment_range(segment, entry.display.source_len);
+                let start = entry.display.x_for_source(&xs, range.start);
+                let indent = wrapped.indent_columns(segment) as f32 * self.font.cell_width;
+                let x = f64::from(entry.display.x_for_source(&xs, column) - start + indent);
+                target = target.reveal_x(x, x + f64::from(self.font.cell_width), metrics);
             }
         }
+        if !self.horizontal_scroll_allowed(metrics.viewport_width) {
+            target.x = 0.0;
+        }
+        pending.target = target.clamped(metrics, &self.zones);
+    }
+
+    pub(crate) fn reveal_viewport_anchor(
+        &mut self,
+        top: f64,
+        metrics: &Metrics,
+    ) -> (Position, f64) {
+        let (line, y) = ScrollPosition { top, x: 0.0 }.first_visible(metrics, &self.zones);
+        let (doc, segment) = self.wrap.map.to_doc(line);
+        let column = if segment == 0 {
+            0
+        } else {
+            self.line_geometry(doc).map_or(0, |(entry, shaped)| {
+                self.wrap_of_shaped(doc, &entry, shaped.as_deref())
+                    .segment_range(segment, entry.display.source_len)
+                    .start
+            })
+        };
+        (pos(doc, u64::from(column)), -y / metrics.line_height)
+    }
+
+    pub(crate) fn reveal_anchor_top(&mut self, anchor: (Position, f64), metrics: &Metrics) -> f64 {
+        let (position, offset) = anchor;
+        let line = if position.column.0 == 0 {
+            self.view_line(position.line.0)
+        } else {
+            self.visual_line_of(position)
+        };
+        metrics.line_top(line, &self.zones) + offset
+    }
+
+    fn reveal_row_generation(&self) -> RevealRowGeneration {
+        RevealRowGeneration {
+            geometry: (
+                self.font.generation,
+                self.options.tab_size,
+                self.render_limit(),
+            ),
+            decorations: self.decorations.generation,
+        }
+    }
+
+    pub(crate) fn clear_presented_reveal(&mut self) {
+        self.presented_reveal = None;
+    }
+
+    pub(crate) fn present_reveal(&mut self, pending: PendingReveal) {
+        self.presented_reveal = Some(PresentedReveal {
+            source_version: pending.source_version,
+            row_generation: pending.row_generation,
+            rows: pending.rows,
+        });
+    }
+
+    fn presented_reveal_row(&self, line: u64) -> Option<RevealRow> {
+        let presented = self.presented_reveal.as_ref()?;
+        let generation = self.reveal_row_generation();
+        if presented.source_version != self.version()
+            || presented.row_generation.geometry != generation.geometry
+        {
+            return None;
+        }
+        let row = presented.rows.get(line)?;
+        if presented.row_generation.decorations != generation.decorations
+            && !self.decorations.is_current(line, row.0.merged.as_ref())
+        {
+            return None;
+        }
+        Some(row)
+    }
+
+    fn reveal_scroll_target(
+        &mut self,
+        position: ScrollPosition,
+        request: RevealRequest,
+        animate: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self.scroll_target(position);
+        if self.effective_level() == SizeClass::Normal
+            && self.text.as_ref().is_some_and(|text| text.lines().complete)
+            && self.composition.is_none()
+            && (target.top - self.current_top()).abs() > 1e-9
+        {
+            let origin = self
+                .metrics()
+                .map(|metrics| self.reveal_viewport_anchor(request.from.top, &metrics));
+            self.pending_reveal = Some(PendingReveal {
+                request,
+                origin,
+                target,
+                first_attempt: true,
+                animate,
+                last_animated_viewport: None,
+                source_version: self.version(),
+                rows: RevealRows::default(),
+                row_generation: self.reveal_row_generation(),
+            });
+            self.scroll.top = self.current_top();
+            self.animation = None;
+            self.prepare_on_layout = false;
+        } else {
+            self.set_scroll_target(position, animate);
+            self.prepare_on_layout = true;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn release_pending_reveal(&mut self) {
+        if let Some(pending) = self.pending_reveal.take() {
+            self.apply_scroll_target(pending.target, pending.animate);
+        }
+    }
+
+    pub(crate) fn reveal_prepare_budget(&self, first_attempt: bool) -> Duration {
+        self.slice_budget.min(PREPARE_SLICE)
+            * if first_attempt {
+                JUMP_PREPARE_SLICES
+            } else {
+                1
+            }
     }
 
     /// 让某个位置（行 + 列）可见。
     pub fn reveal_position(&mut self, p: Position, reveal: Reveal, cx: &mut Context<Self>) {
-        self.prepare_on_layout = true;
         let p = self.clamp_position(p);
         let surrounding = self.options.cursor_surrounding_lines;
         self.unfold_to_reveal(p.line.0, cx);
         if let Some(m) = self.metrics() {
-            // 目标是光标真正所在的那条视觉行（续行段号 > 0 时不是本缓冲行的首条），
-            // 否则 `Reveal::Nearest` 会误判为已可见而不滚动，插入符落在视口外。
-            let line = self.visual_line_of(p);
-            let mut s = self
-                .scroll
-                .reveal_line(line, reveal, surrounding, &m, &self.zones);
+            // 保留实际位置，以便软换行重排后仍能找到光标所在的续行。
+            let request = RevealRequest {
+                destination: RevealDestination::Position(p),
+                reveal,
+                surrounding,
+                from: self.scroll_position(),
+            };
+            let mut target = self.reveal_position_for(request, &m);
             if let Some((x0, x1)) = self.caret_x_range(p) {
-                s = s.reveal_x(x0, x1 + self.font.cell_width as f64, &m);
+                target = target.reveal_x(x0, x1 + self.font.cell_width as f64, &m);
             }
-            self.set_scroll_position(s, true, cx);
+            self.reveal_scroll_target(target, request, true, cx);
         } else {
             self.reveal_line(p.line.0, reveal, cx);
         }
@@ -2264,6 +2644,9 @@ impl CodeView {
         &mut self,
         line: u64,
     ) -> Option<(Rc<LineEntry>, Option<Rc<Shaped>>)> {
+        if let Some((entry, shaped)) = self.presented_reveal_row(line) {
+            return Some((entry, Some(shaped)));
+        }
         let entry = match self.lines.peek(&line) {
             Some(e) => e.clone(),
             None => self.build_entry(line)?,
@@ -3157,8 +3540,7 @@ impl CodeView {
                 .content_width
                 .max(f64::from(*xs.last().unwrap_or(&0.0)));
         }
-        let cost =
-            entry.source.len() + entry.display.text.len() + entry.display.stops().len() * 12 + 128;
+        let cost = entry.cache_cost();
         let e = Rc::new(entry);
         self.lines.insert(line, e.clone(), cost);
         e
@@ -3191,16 +3573,7 @@ impl CodeView {
             return self.prepare_overlays(&entry, window);
         }
         let shaped = self.shape(&entry, window);
-        let cost = shaped
-            .layout
-            .runs
-            .iter()
-            .map(|r| r.glyphs.len())
-            .sum::<usize>()
-            * 40
-            + shaped.glyphs.len() * 8
-            + entry.display.text.len()
-            + 96;
+        let cost = shaped.cache_cost(&entry);
         let xs = self.xs_for(&entry, Some(&shaped));
         self.content_width = self.content_width.max(*xs.last().unwrap_or(&0.0) as f64);
         self.shapes.insert(key, Rc::new(shaped), cost);
@@ -3512,7 +3885,13 @@ impl CodeView {
         let first = self.doc_line(self.visible.start);
         let last = self.doc_line(self.visible.end.saturating_sub(1));
         let keep = first.saturating_sub(4096)..last + 4096;
-        self.decorations.retain_near(keep);
+        if let Some(pending) = &self.pending_reveal {
+            // Keep the cache identity of prepared target rows while painting the old viewport.
+            self.decorations
+                .retain_near_with_prepared(keep, |line| pending.rows.contains_prepared(line));
+        } else {
+            self.decorations.retain_near(keep);
+        }
     }
 
     /// #30：检测窗口缩放变化（跨显示器拖动、系统缩放改变、`WM_DPICHANGED`）。

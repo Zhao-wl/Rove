@@ -104,7 +104,7 @@ impl CodeView {
     fn apply_smart_selections(&mut self, selections: Vec<Selection>, cx: &mut Context<Self>) {
         let scroll = self.scroll_position();
         let fold_generation = self.folding.generation;
-        let stationary = !self.is_animating();
+        let stationary = !self.is_animating() && self.pending_reveal.is_none();
         self.set_selections(selections, None, cx);
         let active = self.selection().active;
         let can_measure_column = self
@@ -133,6 +133,7 @@ impl CodeView {
         } else {
             self.reveal_line(active.line.0, Reveal::CenterIfOutside, cx);
             // 长行改由常规预取处理，避免首帧的同步跳转准备。
+            self.release_pending_reveal();
             self.prepare_on_layout = false;
         }
     }
