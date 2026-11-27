@@ -785,7 +785,7 @@ fn a_dense_normal_viewport_paints_all_rows_after_eviction_from_shared_caches(
     // shaping estimates. 41 or more cannot fit in the former 24 MiB pool.
     assert!((41..=70).contains(&old.visible_lines));
 
-    let (frames, evicted) = cx.update(|window, cx| {
+    cx.update(|window, cx| {
         let capacities = view.update(cx, |v, cx| {
             let capacities = (
                 v.shape_cache_stats().capacity,
@@ -798,26 +798,33 @@ fn a_dense_normal_viewport_paints_all_rows_after_eviction_from_shared_caches(
             capacities
         });
         let frames = draw_until_target(window, cx, &view, TARGET, old.visible_lines + 2);
-        let evicted = view.update(cx, |v, _| {
-            let evicted = !v.is_line_shaped(TARGET);
-            v.set_cache_capacity(capacities.0, capacities.1);
-            evicted
-        });
-        (frames, evicted)
-    });
 
-    assert!(evicted, "the first target row must leave the shared LRU");
-    let (first, waiting) = frames.split_last().expect("draws were recorded");
-    assert!(!waiting.is_empty() && waiting.iter().all(|frame| frame.first_line == 0));
-    assert_eq!(first.first_line, TARGET);
-    // Real horizontal scrolling may make the target viewport shorter.
-    assert!((41..=70).contains(&first.visible_lines));
-    assert_eq!(
-        first.last_line - first.first_line + 1,
-        u64::from(first.visible_lines)
-    );
-    assert_eq!(first.missing + first.placeholders, 0);
-    assert_eq!(first.shaped, first.visible_lines);
+        let evicted = !view.read(cx).is_line_shaped(TARGET);
+        assert!(evicted, "the first target row must leave the shared LRU");
+        let (first, waiting) = frames.split_last().expect("draws were recorded");
+        assert!(!waiting.is_empty() && waiting.iter().all(|frame| frame.first_line == 0));
+        assert_eq!(first.first_line, TARGET);
+        // Real horizontal scrolling may make the target viewport shorter.
+        assert!((41..=70).contains(&first.visible_lines));
+        assert_eq!(
+            first.last_line - first.first_line + 1,
+            u64::from(first.visible_lines)
+        );
+        assert_eq!(first.missing + first.placeholders, 0);
+        assert_eq!(first.shaped, first.visible_lines);
+
+        // Keep the dense first-frame evidence as captured above. Any ordinary
+        // prefetch queued by that frame can now work on the original short rows.
+        view.update(cx, |v, cx| {
+            v.set_cache_capacity(capacities.0, capacities.1);
+            v.set_prepare_budget(code_view::view::PREPARE_SLICE);
+            v.record_frames(false);
+            v.set_scroll_position(ScrollPosition::default(), false, cx);
+        });
+        window.refresh();
+        window.draw(cx).clear();
+        assert_eq!(view.read(cx).last_frame().first_line, old.first_line);
+    });
 }
 
 #[gpui::test]
