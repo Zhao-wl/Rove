@@ -674,6 +674,153 @@ fn an_unrelated_decoration_invalidated_each_frame_does_not_starve_a_jump(cx: &mu
 }
 
 #[gpui::test]
+fn a_target_row_invalidated_each_frame_does_not_starve_new_rows(cx: &mut TestAppContext) {
+    const TARGET: u64 = 2000;
+    const RED: Color = Color(255, 0, 0, 255);
+    const BLUE: Color = Color(0, 0, 255, 255);
+    let text = (0..3000)
+        .map(|line| format!("unique line {line} {}\n", line * 7919))
+        .collect::<String>();
+    let (view, cx) = open(cx, &text, vec![]);
+    let colour = Rc::new(RefCell::new(RED));
+    let provider_colour = colour.clone();
+    let layer = view
+        .update(cx, |v, cx| {
+            v.add_decorations(
+                "test.targetReveal",
+                priority::SYNTAX,
+                Rc::new(move |line: u64, _: &str, out: &mut LineDecorations| {
+                    if line == TARGET {
+                        out.inline.push(InlineDecoration {
+                            range: 0..1,
+                            style: TextStyle {
+                                foreground: Some(*provider_colour.borrow()),
+                                ..Default::default()
+                            },
+                        });
+                    }
+                }),
+                cx,
+            )
+        })
+        .unwrap();
+    settle(cx);
+    let old = view.read_with(cx, |v, _| {
+        assert!(!v.is_line_shaped(TARGET));
+        v.last_frame()
+    });
+    assert_eq!(old.first_line, 0);
+    assert!(old.visible_lines > 8 && old.last_line < TARGET);
+
+    let (frames, applied_colour) = cx.update(|window, cx| {
+        let capacities = view.update(cx, |v, cx| {
+            let capacities = (
+                v.shape_cache_stats().capacity,
+                v.line_cache_stats().capacity,
+            );
+            v.set_prepare_budget(std::time::Duration::ZERO);
+            v.set_cache_capacity(2048, 2048);
+            v.record_frames(true);
+            v.reveal_line(TARGET, Reveal::Top, cx);
+            capacities
+        });
+        let mut frames = Vec::new();
+        for draw in 0..old.visible_lines + 2 {
+            *colour.borrow_mut() = if draw % 2 == 0 { RED } else { BLUE };
+            view.update(cx, |v, cx| {
+                v.invalidate_decorations(&layer, Some(TARGET..TARGET + 1), cx)
+            });
+            frames.extend(draw_until_target(window, cx, &view, TARGET, 1));
+            if frames
+                .last()
+                .is_some_and(|frame| frame.first_line == TARGET)
+            {
+                break;
+            }
+        }
+        let applied_colour = view.update(cx, |v, _| {
+            v.set_cache_capacity(capacities.0, capacities.1);
+            v.merged_decorations(TARGET)
+                .and_then(|merged| merged.runs.first().and_then(|run| run.style.foreground))
+        });
+        (frames, applied_colour)
+    });
+    let (first, waiting) = frames.split_last().expect("draws were recorded");
+    assert!(!waiting.is_empty() && waiting.iter().all(|frame| frame.first_line == 0));
+    assert_eq!(
+        first.first_line,
+        TARGET,
+        "target starved after {} draws",
+        frames.len()
+    );
+    assert_eq!(first.visible_lines, old.visible_lines);
+    assert_eq!(first.missing + first.placeholders, 0);
+    assert_eq!(first.shaped, first.visible_lines);
+    assert_eq!(applied_colour, Some(*colour.borrow()));
+}
+
+#[gpui::test]
+fn a_dense_normal_viewport_paints_all_rows_after_eviction_from_shared_caches(
+    cx: &mut TestAppContext,
+) {
+    const TARGET: u64 = 1000;
+    let payload = "a".repeat(9_996);
+    let text = (0..1200)
+        .map(|line| {
+            if (TARGET..TARGET + 70).contains(&line) {
+                format!("{line:04}{payload}\n")
+            } else {
+                format!("ordinary line {line}\n")
+            }
+        })
+        .collect::<String>();
+    assert!(text.len() < 1 << 20);
+    let (view, cx) = open(cx, &text, vec![]);
+    settle(cx);
+    let old = view.read_with(cx, |v, _| {
+        assert!(!v.is_line_shaped(TARGET));
+        v.last_frame()
+    });
+    // Each dense test-system row accounts for about 630 kB of entry and
+    // shaping estimates. 41 or more cannot fit in the former 24 MiB pool.
+    assert!((41..=70).contains(&old.visible_lines));
+
+    let (frames, evicted) = cx.update(|window, cx| {
+        let capacities = view.update(cx, |v, cx| {
+            let capacities = (
+                v.shape_cache_stats().capacity,
+                v.line_cache_stats().capacity,
+            );
+            v.set_prepare_budget(std::time::Duration::ZERO);
+            v.set_cache_capacity(2048, 2048);
+            v.record_frames(true);
+            v.reveal_line(TARGET, Reveal::Top, cx);
+            capacities
+        });
+        let frames = draw_until_target(window, cx, &view, TARGET, old.visible_lines + 2);
+        let evicted = view.update(cx, |v, _| {
+            let evicted = !v.is_line_shaped(TARGET);
+            v.set_cache_capacity(capacities.0, capacities.1);
+            evicted
+        });
+        (frames, evicted)
+    });
+
+    assert!(evicted, "the first target row must leave the shared LRU");
+    let (first, waiting) = frames.split_last().expect("draws were recorded");
+    assert!(!waiting.is_empty() && waiting.iter().all(|frame| frame.first_line == 0));
+    assert_eq!(first.first_line, TARGET);
+    // Real horizontal scrolling may make the target viewport shorter.
+    assert!((41..=70).contains(&first.visible_lines));
+    assert_eq!(
+        first.last_line - first.first_line + 1,
+        u64::from(first.visible_lines)
+    );
+    assert_eq!(first.missing + first.placeholders, 0);
+    assert_eq!(first.shaped, first.visible_lines);
+}
+
+#[gpui::test]
 fn a_pending_wrapped_jump_keeps_the_old_document_viewport(cx: &mut TestAppContext) {
     let text = (0..1800)
         .map(|line| {

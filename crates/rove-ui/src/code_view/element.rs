@@ -183,11 +183,20 @@ struct ViewportRows {
     lines: Vec<PaintLine>,
     first: u64,
     first_doc: u64,
+    first_segment: u32,
     end: u64,
     y0: f32,
     stats: FrameStats,
     wrapped_width: f64,
     overlay_width: f64,
+}
+
+impl ViewportRows {
+    fn matches_start(&self, first: u64, document_row: (u64, u32), y: f64) -> bool {
+        self.first == first
+            && (self.first_doc, self.first_segment) == document_row
+            && self.y0 == y as f32
+    }
 }
 
 impl CodeView {
@@ -215,6 +224,7 @@ impl CodeView {
         let mut view_line = first;
         let (mut line, mut seg) = self.wrap.map.to_doc(first);
         let first_doc = line;
+        let first_segment = seg;
         let mut stats = FrameStats::default();
         let mut wrapped_width = self.wrap.content_width;
         // Keep the measured extent when the terminal segment scrolls offscreen. A horizontal
@@ -222,9 +232,8 @@ impl CodeView {
         let mut overlay_width = self.overlay_width;
         let cell = self.font.cell_width;
         let mut prepared_one = false;
-        if let Some(prep) = &mut preparation {
-            prep.rows.retain(first_doc..doc_count);
-        }
+        let mut deferred = None;
+        let mut budget_miss = None;
         while view_line < line_count && y < viewport_h && line < doc_count {
             let is_composing = composed.as_ref().is_some_and(|(row, _)| *row == line);
             let mut pinned = preparation
@@ -236,44 +245,50 @@ impl CodeView {
                     .as_mut()
                     .filter(|prep| !prep.rows.is_degraded(line))
                 {
-                    if !self.is_line_shaped(line) || self.decorations.needs(line) {
-                        // Oversized or unavailable rows use the usual viewport prefetch path.
-                        let can_prepare = self
-                            .text
-                            .as_ref()
-                            .and_then(|text| text.line_range(Line(line)).ok())
-                            .is_some_and(|range| {
-                                range.end().0 - range.start().0
-                                    <= super::columns::MAX_SELECTION_LINE_BYTES
-                            });
-                        if can_prepare {
-                            if prepared_one && Instant::now() >= prep.deadline {
-                                prep.rows.retain(first_doc..line.saturating_add(1));
-                                return None;
-                            }
-                            self.ensure_entry(line);
-                            self.ensure_shaped(line, window);
-                            prepared_one = true;
-                        }
-                        if !can_prepare || !self.is_line_shaped(line) {
-                            // Remember unreadable/oversized rows across slices as well.
+                    // Apply the source bound even to a warm cache hit. Large rows retain
+                    // the pre-existing progressive rendering and render truncation paths.
+                    let within_limit = self
+                        .text
+                        .as_ref()
+                        .and_then(|text| text.line_range(Line(line)).ok())
+                        .is_some_and(|range| {
+                            range.end().0 - range.start().0
+                                <= super::columns::MAX_SELECTION_LINE_BYTES
+                        });
+                    let cached = if within_limit && !self.decorations.needs(line) {
+                        self.cached_reveal_row(line)
+                    } else {
+                        None
+                    };
+                    let row = if !within_limit {
+                        prep.rows.degrade(line);
+                        None
+                    } else if cached.is_some() {
+                        cached
+                    } else if prep.rows.resume_from.is_some_and(|resume| line < resume) {
+                        // A previously visited row can be invalidated between slices.
+                        // Finish the unvisited suffix before spending the slice on it again.
+                        deferred.get_or_insert(line);
+                        None
+                    } else if budget_miss.is_some()
+                        || (prepared_one && Instant::now() >= prep.deadline)
+                    {
+                        // Finish traversing geometry without doing any more shaping.
+                        // This also identifies the exact current viewport to retain.
+                        budget_miss.get_or_insert(line);
+                        None
+                    } else {
+                        let row = self.prepare_reveal_row(line, window);
+                        prepared_one = true;
+                        if row.is_none() {
+                            // Only an unavailable source takes the progressive path here.
                             prep.rows.degrade(line);
                         }
-                    }
-                    if !prep.rows.is_degraded(line) {
-                        if let Some((entry, shaped)) =
-                            self.lines.peek(&line).cloned().and_then(|entry| {
-                                self.shapes
-                                    .peek(&self.shape_key(&entry))
-                                    .cloned()
-                                    .map(|shaped| (entry, shaped))
-                            })
-                        {
-                            let row = (entry, shaped);
-                            if prep.rows.pin(line, row.clone()) {
-                                pinned = Some(row);
-                            }
-                        }
+                        row
+                    };
+                    if let Some(row) = row {
+                        prep.rows.pin(line, row.clone());
+                        pinned = Some(row);
                     }
                 }
             }
@@ -361,10 +376,23 @@ impl CodeView {
                 }
             }
         }
+        if let Some(prep) = preparation {
+            // Entries are document rows, which are ordered even with wrap and folds.
+            // A geometry change can leave pins from the previous attempt outside
+            // today's viewport. Drop them before retaining the snapshot for the next draw.
+            prep.rows
+                .retain_visible(|doc| lines.binary_search_by_key(&doc, |line| line.line).is_ok());
+            prep.rows.resume_from = budget_miss.or(deferred);
+            if prep.rows.resume_from.is_some() {
+                // Revisit all unready rows before publishing the target.
+                return None;
+            }
+        }
         Some(ViewportRows {
             lines,
             first,
             first_doc,
+            first_segment,
             end: view_line,
             y0: y0 as f32,
             stats,
@@ -585,7 +613,13 @@ impl CodeView {
                     ) {
                         self.commit_wrap();
                         self.refresh_pending_reveal(&mut pending, &mut metrics);
-                        if pending.target.top != target.top {
+                        let (first, y) = pending.target.first_visible(&metrics, &self.zones);
+                        let document_row = self.wrap.map.to_doc(first);
+                        // Different wrap distributions can leave the numeric top unchanged
+                        // while the viewport now starts on another document row or segment.
+                        if pending.target.top != target.top
+                            || !rows.matches_start(first, document_row, y)
+                        {
                             pending.first_attempt = false;
                             pending.animate &= last_animation_frame.is_none();
                             self.pending_reveal = Some(pending);
@@ -649,6 +683,7 @@ impl CodeView {
             mut stats,
             wrapped_width,
             overlay_width,
+            ..
         } = prepared.unwrap_or_else(|| {
             self.layout_text_rows(pos, &metrics, fixed_wrap, window, None)
                 .expect("regular viewport layout does not wait for shaping")
@@ -2081,3 +2116,72 @@ fn register_mouse(view: &Entity<CodeView>, frame: &Frame, window: &mut Window, l
 }
 
 const LINE_NUMBERS_MIN_CHARS: u32 = 5;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::code_view::{folding::FoldMap, scroll::ViewZones, wrap::VisualMap};
+
+    #[test]
+    fn a_matching_scroll_top_can_resolve_to_a_different_wrapped_start() {
+        let mut map = VisualMap::new(FoldMap::new([(1, 3)], 12), 12);
+        map.enable_wrap(12);
+        map.set_count(0, 3);
+        map.commit();
+
+        let target = ScrollPosition { top: 2.25, x: 0.0 };
+        let metrics = Metrics {
+            line_height: 20.0,
+            viewport_height: 80.0,
+            viewport_width: 800.0,
+            line_count: map.visual_count(),
+            padding_top: 0.0,
+            padding_bottom: 0.0,
+            scroll_beyond_last_line: true,
+            content_width: 0.0,
+            beyond_last_column: 0.0,
+            sticky_height: 0.0,
+        };
+        let zones = ViewZones::default();
+        let (first, y) = target.first_visible(&metrics, &zones);
+        let (first_doc, first_segment) = map.to_doc(first);
+        assert_eq!((first, first_doc, first_segment), (2, 0, 2));
+        let mut recorded = ViewportRows {
+            lines: Vec::new(),
+            first,
+            first_doc,
+            first_segment,
+            end: first + 1,
+            y0: y as f32,
+            stats: FrameStats::default(),
+            wrapped_width: 0.0,
+            overlay_width: 0.0,
+        };
+        assert!(recorded.matches_start(first, map.to_doc(first), y));
+
+        // Row zero loses two wraps while row one gains two. The same top now
+        // points into row one. The active fold still hides row two.
+        map.set_count(0, 1);
+        map.set_count(1, 3);
+        map.commit();
+        assert_eq!(map.visual_count(), metrics.line_count);
+        assert_eq!(target.first_visible(&metrics, &zones), (first, y));
+        assert_eq!(map.to_doc(first), (1, 1));
+        assert!(!recorded.matches_start(first, map.to_doc(first), y));
+
+        // A later redistribution keeps the document row but changes its segment.
+        (recorded.first_doc, recorded.first_segment) = map.to_doc(first);
+        map.set_count(0, 2);
+        map.set_count(1, 2);
+        map.commit();
+        assert_eq!(map.visual_count(), metrics.line_count);
+        assert_eq!(map.to_doc(first), (1, 0));
+        assert!(!recorded.matches_start(first, map.to_doc(first), y));
+
+        // Changing which row the fold hides can move the beginning again.
+        (recorded.first_doc, recorded.first_segment) = map.to_doc(first);
+        map.set_folds(FoldMap::new([(0, 2)], 12));
+        assert_eq!(map.to_doc(first), (2, 0));
+        assert!(!recorded.matches_start(first, map.to_doc(first), y));
+    }
+}

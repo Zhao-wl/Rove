@@ -71,16 +71,16 @@ pub(crate) type RevealRow = (Rc<LineEntry>, Rc<Shaped>);
 
 #[derive(Default)]
 pub(crate) struct RevealRows {
-    entries: HashMap<u64, Option<(RevealRow, usize)>>,
-    bytes: usize,
+    // Hold only the actual viewport's prepared ordinary rows. The regular LRU
+    // can evict them before the first target frame, especially for dense rows.
+    entries: HashMap<u64, Option<RevealRow>>,
+    // Continue past the already visited prefix when its decoration is invalidated again.
+    pub(crate) resume_from: Option<u64>,
 }
 
 impl RevealRows {
     pub(crate) fn get(&self, line: u64) -> Option<RevealRow> {
-        self.entries
-            .get(&line)?
-            .as_ref()
-            .map(|(row, _)| row.clone())
+        self.entries.get(&line)?.clone()
     }
 
     pub(crate) fn is_degraded(&self, line: u64) -> bool {
@@ -91,45 +91,24 @@ impl RevealRows {
         self.entries.insert(line, None);
     }
 
-    pub(crate) fn pin(&mut self, line: u64, row: RevealRow) -> bool {
-        let cost = row.0.cache_cost() + row.1.cache_cost(&row.0);
-        // Bound the temporary viewport using the existing combined cache budget.
-        // A row that does not fit uses the ordinary rendering/prefetch path.
-        // Remember that decision across slices so later rows can still progress.
-        if cost > DEFAULT_SHAPE_CACHE_BYTES + DEFAULT_LINE_CACHE_BYTES - self.bytes {
-            self.degrade(line);
-            return false;
-        }
-        self.entries.insert(line, Some((row, cost)));
-        self.bytes += cost;
-        true
+    pub(crate) fn pin(&mut self, line: u64, row: RevealRow) {
+        self.entries.insert(line, Some(row));
     }
 
-    pub(crate) fn retain(&mut self, range: Range<u64>) {
-        self.retain_entries(|line, _| range.contains(&line));
+    pub(crate) fn retain_visible(&mut self, visible: impl Fn(u64) -> bool) {
+        self.entries.retain(|line, _| visible(*line));
     }
 
     fn retain_current_decorations(&mut self, decorations: &DecorationStore) {
-        self.retain_entries(|line, entry| {
+        self.entries.retain(|line, row| {
             // Degraded rows have no cached styling to validate.
-            entry.is_none_or(|entry| decorations.is_current(line, entry.merged.as_ref()))
+            row.as_ref()
+                .is_none_or(|(entry, _)| decorations.is_current(*line, entry.merged.as_ref()))
         });
     }
 
     fn contains_prepared(&self, line: u64) -> bool {
         self.entries.get(&line).is_some_and(Option::is_some)
-    }
-
-    fn retain_entries(&mut self, mut keep: impl FnMut(u64, Option<&LineEntry>) -> bool) {
-        self.entries.retain(|line, entry| {
-            let keep = keep(*line, entry.as_ref().map(|((entry, _), _)| entry.as_ref()));
-            if !keep {
-                if let Some((_, cost)) = entry {
-                    self.bytes -= *cost;
-                }
-            }
-            keep
-        });
     }
 }
 
@@ -3572,13 +3551,47 @@ impl CodeView {
         if self.shapes.contains(&key) {
             return self.prepare_overlays(&entry, window);
         }
-        let shaped = self.shape(&entry, window);
-        let cost = shaped.cache_cost(&entry);
-        let xs = self.xs_for(&entry, Some(&shaped));
-        self.content_width = self.content_width.max(*xs.last().unwrap_or(&0.0) as f64);
-        self.shapes.insert(key, Rc::new(shaped), cost);
+        self.shape_and_store(&entry, key, window);
         self.prepare_overlays(&entry, window);
         true
+    }
+
+    pub(crate) fn cached_reveal_row(&self, line: u64) -> Option<RevealRow> {
+        let entry = self.lines.peek(&line)?.clone();
+        let shaped = self.shapes.peek(&self.shape_key(&entry))?.clone();
+        Some((entry, shaped))
+    }
+
+    pub(crate) fn prepare_reveal_row(
+        &mut self,
+        line: u64,
+        window: &mut Window,
+    ) -> Option<RevealRow> {
+        self.ensure_entry(line);
+        let entry = self.lines.peek(&line)?.clone();
+        let key = self.shape_key(&entry);
+        let shaped = match self.shapes.peek(&key) {
+            Some(shaped) => shaped.clone(),
+            None => self.shape_and_store(&entry, key, window),
+        };
+        // An overlay's insertion can evict the body from the shared cache.
+        // The target frame keeps the same body it just prepared.
+        self.prepare_overlays(&entry, window);
+        Some((entry, shaped))
+    }
+
+    fn shape_and_store(
+        &mut self,
+        entry: &LineEntry,
+        key: ShapeKey,
+        window: &mut Window,
+    ) -> Rc<Shaped> {
+        let shaped = Rc::new(self.shape(entry, window));
+        let cost = shaped.cache_cost(entry);
+        let xs = self.xs_for(entry, Some(&shaped));
+        self.content_width = self.content_width.max(*xs.last().unwrap_or(&0.0) as f64);
+        self.shapes.insert(key, shaped.clone(), cost);
+        shaped
     }
 
     fn prepare_overlays(&mut self, entry: &LineEntry, window: &mut Window) -> bool {
