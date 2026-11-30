@@ -52,7 +52,7 @@ pub(crate) struct MappedEncoding {
 }
 
 /// 打开时记下的文件状态，用来判断后来是追加还是改写。
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct FileStamp {
     len: u64,
     modified: Option<SystemTime>,
@@ -139,6 +139,7 @@ pub struct MappedText {
     path: Arc<BackingPath>,
     encoding: MappedEncoding,
     stamp: FileStamp,
+    verified_partial: Mutex<Option<FileStamp>>,
 }
 
 /// Shared-read snapshots open the file for each cold read so Windows can rename its parent.
@@ -294,6 +295,7 @@ impl MappedText {
             path,
             encoding,
             stamp,
+            verified_partial: Mutex::default(),
         })
     }
 
@@ -371,29 +373,30 @@ impl MappedText {
     /// 追加时新快照复用本快照已有的索引（冻结段共享），只扫描新增部分；本快照不受影响。
     /// GBK 与 UTF-16 的解码快照共享旧文本块，按磁盘字节偏移续读。
     pub fn reload(&self) -> Result<Reload> {
-        self.reload_with_replacement(true, true, &mut Default::default())?
+        self.reload_with_replacement(true, true, true, &mut Default::default())?
             .ok_or(Error::NotReady)
     }
 
     /// Check the append fast path without creating a replacement snapshot. The caller can
     /// run the normal open pipeline and detect encoding on the new file when this is `None`.
     pub fn reload_append(&self, track_truncation: bool) -> Result<Option<Reload>> {
-        self.reload_append_measured(track_truncation, &mut Default::default())
+        self.reload_with_replacement(false, track_truncation, false, &mut Default::default())
     }
 
     /// Records old bytes verified and suffix decoder work independently.
     pub fn reload_append_measured(
         &self,
-        append: bool,
+        is_poll: bool,
         metrics: &mut crate::save::tail::AppendMetrics,
     ) -> Result<Option<Reload>> {
-        self.reload_with_replacement(false, append, metrics)
+        self.reload_with_replacement(false, true, is_poll, metrics)
     }
 
     fn reload_with_replacement(
         &self,
         replace: bool,
         append: bool,
+        is_poll: bool,
         metrics: &mut crate::save::tail::AppendMetrics,
     ) -> Result<Option<Reload>> {
         let mut file = File::open(self.path())?;
@@ -421,6 +424,19 @@ impl MappedText {
         // Directory notifications can coalesce a middle rewrite and an append into one growth.
         // A followed snapshot reuses its line index only after verifying the entire old prefix.
         let shared_reads = self.storage.uses_shared_reads();
+        let mut stamp = FileStamp::from_metadata(&mut file, &metadata)?;
+        if appended
+            && is_poll
+            && len - old.len <= 3
+            && self
+                .verified_partial
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                == Some(&stamp)
+        {
+            return Ok(Some(Reload::Unchanged));
+        }
         if appended && shared_reads {
             appended = match old.follow_hash {
                 Some(hash) => {
@@ -441,7 +457,6 @@ impl MappedText {
         }
         // Later appends belong to the next observation. Decode, hash, and index the
         // same bounded prefix even when a writer grows the file during verification.
-        let mut stamp = FileStamp::from_metadata(&mut file, &metadata)?;
         let mut decoded = None;
         if appended && !self.storage.has_disk_bytes() {
             // An empty UTF-8 file has no disk-backed pages yet; open it normally when it grows.
@@ -456,6 +471,10 @@ impl MappedText {
                 if let Some(suffix) = crate::save::tail::DecodedAppend::decode(&encoding, &raw) {
                     metrics.decoded_utf8_bytes += suffix.text.len() as u64;
                     if suffix.raw_len == 0 {
+                        *self
+                            .verified_partial
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) = Some(stamp);
                         return Ok(Some(Reload::Unchanged));
                     }
                     if suffix.raw_len < raw.len() {

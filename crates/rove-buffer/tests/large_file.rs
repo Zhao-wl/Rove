@@ -580,6 +580,20 @@ fn followed_encoded_growth_decodes_only_new_bytes_and_preserves_split_characters
                 ));
                 assert_eq!(partial.verified_prefix_bytes, accepted_bytes);
                 assert_eq!(partial.decoder_input_bytes, 1);
+                let mut idle = rove_buffer::save::tail::AppendMetrics::default();
+                assert!(matches!(
+                    current.reload_append_measured(true, &mut idle).unwrap(),
+                    Some(Reload::Unchanged)
+                ));
+                assert_eq!(idle, Default::default());
+                let mut notified = rove_buffer::save::tail::AppendMetrics::default();
+                assert!(matches!(
+                    current
+                        .reload_append_measured(false, &mut notified)
+                        .unwrap(),
+                    Some(Reload::Unchanged)
+                ));
+                assert_eq!(notified.verified_prefix_bytes, accepted_bytes);
             }
             writer.write_all(&suffix[1..]).unwrap();
             drop(writer);

@@ -29,7 +29,7 @@ use std::{
 
 const SAMPLE: u64 = 4096;
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct TailFingerprint {
     len: u64,
     modified: Option<SystemTime>,

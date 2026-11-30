@@ -22,6 +22,7 @@ pub(super) struct OrdinaryBaseline {
     fingerprint: TailFingerprint,
     endings: Option<LineEndingCounts>,
     may_end_in_partial_character: bool,
+    verified_partial: Option<TailFingerprint>,
 }
 
 #[derive(Clone, Default)]
@@ -190,7 +191,7 @@ fn apply(job: &mut ReadJob, metrics: &mut AppendMetrics) -> Result<Change> {
     let force = job.request == ReloadRequest::ReopenPath;
     if let Some(mapped) = job.mapped.as_ref() {
         if !force {
-            match mapped.reload_append_measured(true, metrics)? {
+            match mapped.reload_append_measured(job.request == ReloadRequest::PollPath, metrics)? {
                 Some(Reload::Unchanged) => return Ok(Change::Unchanged),
                 Some(Reload::Appended(next)) => {
                     next.wait_complete(std::time::Duration::from_millis(50));
@@ -240,6 +241,7 @@ fn apply(job: &mut ReadJob, metrics: &mut AppendMetrics) -> Result<Change> {
                 fingerprint: TailFingerprint::capture(&mut file)?,
                 endings: None,
                 may_end_in_partial_character: false,
+                verified_partial: None,
             });
             if job.request == ReloadRequest::PollPath {
                 return Ok(Change::Unchanged);
@@ -253,6 +255,7 @@ fn apply(job: &mut ReadJob, metrics: &mut AppendMetrics) -> Result<Change> {
                     fingerprint: TailFingerprint::capture(&mut file)?,
                     endings: None,
                     may_end_in_partial_character: false,
+                    verified_partial: None,
                 });
             }
         }
@@ -283,6 +286,11 @@ fn apply(job: &mut ReadJob, metrics: &mut AppendMetrics) -> Result<Change> {
             ordinary_full(job, metrics)
         }
         ReadChange::Appended { bytes, next } => {
+            if job.request == ReloadRequest::PollPath
+                && current.verified_partial.as_ref() == Some(&next)
+            {
+                return Ok(Change::Unchanged);
+            }
             if current.may_end_in_partial_character {
                 job.ordinary = None;
                 return ordinary_full(job, metrics);
@@ -303,6 +311,7 @@ fn apply(job: &mut ReadJob, metrics: &mut AppendMetrics) -> Result<Change> {
             };
             metrics.decoded_utf8_bytes += suffix.text.len() as u64;
             if suffix.raw_len == 0 {
+                current.verified_partial = Some(next);
                 return Ok(Change::Unchanged);
             }
             let next = next.before_incomplete_suffix(&mut file, bytes.len() - suffix.raw_len)?;
@@ -323,6 +332,7 @@ fn apply(job: &mut ReadJob, metrics: &mut AppendMetrics) -> Result<Change> {
                 fingerprint: next,
                 endings: Some(endings),
                 may_end_in_partial_character: false,
+                verified_partial: None,
             };
             Ok(change)
         }
@@ -357,6 +367,7 @@ fn capture_ordinary_baseline(
         fingerprint,
         endings: job.can_append.then_some(endings),
         may_end_in_partial_character,
+        verified_partial: None,
     }))
 }
 
@@ -391,6 +402,83 @@ mod tests {
     use super::*;
     use std::io::Write as _;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn ordinary_idle_poll_skips_verified_partial_character_until_another_write() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("partial.log");
+        let mut raw = vec![0xff, 0xfe];
+        raw.extend(
+            "旧行\n"
+                .repeat(8192)
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes),
+        );
+        std::fs::write(&path, &raw).unwrap();
+        let settings = Arc::new(rove_config::DefaultSettings(
+            crate::app_settings::registry().unwrap(),
+        ));
+        let policy = SizePolicy::default();
+        let opened = rove_buffer::open_file(
+            &path,
+            &LoadOptions::new("plaintext", settings.as_ref()),
+            policy,
+        )
+        .unwrap();
+        let saved = DiskStamp::read(&path).unwrap().unwrap().0;
+        let mut job = ReadJob {
+            document: Arc::new(Document {
+                id: rove_base::DocumentId(1),
+                resource: rove_base::Resource::Workspace(
+                    rove_base::WorkspacePath::new("partial.log").unwrap(),
+                ),
+                metadata: opened.metadata,
+                text: opened.text.source(),
+            }),
+            path: path.clone(),
+            settings,
+            policy,
+            request: ReloadRequest::PollPath,
+            watch: PathWatch::default(),
+            mapped: None,
+            ordinary: None,
+            saved: Some(saved),
+            clean: true,
+            can_append: true,
+        };
+        assert!(matches!(
+            apply(&mut job, &mut AppendMetrics::default()).unwrap(),
+            Change::Unchanged
+        ));
+        let mut writer = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        writer.write_all(&[65]).unwrap();
+        let mut first = AppendMetrics::default();
+        assert!(matches!(
+            apply(&mut job, &mut first).unwrap(),
+            Change::Unchanged
+        ));
+        assert_eq!(first.verified_prefix_bytes, raw.len() as u64);
+        let mut idle = AppendMetrics::default();
+        assert!(matches!(
+            apply(&mut job, &mut idle).unwrap(),
+            Change::Unchanged
+        ));
+        assert_eq!(idle, AppendMetrics::default());
+        job.request = ReloadRequest::CheckAppend;
+        let mut notified = AppendMetrics::default();
+        assert!(matches!(
+            apply(&mut job, &mut notified).unwrap(),
+            Change::Unchanged
+        ));
+        assert_eq!(notified.verified_prefix_bytes, raw.len() as u64);
+        writer.write_all(&[0]).unwrap();
+        let Change::OrdinaryAppend { suffixed, .. } =
+            apply(&mut job, &mut AppendMetrics::default()).unwrap()
+        else {
+            panic!("expected the completed UTF-16 character");
+        };
+        assert_eq!(suffixed.text, "A");
+    }
 
     #[test]
     fn replaced_parent_is_rearmed_before_its_next_tail_snapshot() {

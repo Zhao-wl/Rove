@@ -194,11 +194,20 @@ fn replay(encoded: Option<(String, String)>) {
                     if !writing && lines == base_lines + 10_000 && at_end && follows
                     {
                         let output = child.wait_with_output().map_err(|e| e.to_string())?;
-                        if !output.status.success() || reopened != 0 || appended == 0 {
-                            return Err(format!("writer/append counters: {:?}, appends={appended} reopens={reopened}", output.status));
-                        }
                         println!("R66_NATIVE_WRITER {}", String::from_utf8_lossy(&output.stdout).trim());
                         println!("R66_APPEND_WORK full_read_attempts={} verified_prefix_bytes={} decoder_input_bytes={} decoded_utf8_bytes={}", metrics.full_read_attempts - base_metrics.full_read_attempts, metrics.verified_prefix_bytes - base_metrics.verified_prefix_bytes, metrics.decoder_input_bytes - base_metrics.decoder_input_bytes, metrics.decoded_utf8_bytes - base_metrics.decoded_utf8_bytes);
+                        if !output.status.success() || reopened != 0 || appended == 0 || metrics.full_read_attempts != base_metrics.full_read_attempts {
+                            return Err(format!("writer/append counters: {:?}, appends={appended} reopens={reopened} full_read_attempts={}", output.status, metrics.full_read_attempts - base_metrics.full_read_attempts));
+                        }
+                        if let Some((encoding, _)) = encoded.as_ref() {
+                            let row_bytes = if encoding == "gbk" { encoding_rs::GBK.encode(row).0.len() } else { row.encode_utf16().count() * 2 };
+                            let raw_appended = row_bytes as u64 * 10_000;
+                            let decoded_input = metrics.decoder_input_bytes - base_metrics.decoder_input_bytes;
+                            if decoded_input < raw_appended || metrics.decoded_utf8_bytes - base_metrics.decoded_utf8_bytes < 10_000 * row.len() as u64 {
+                                return Err(format!("decoder counters omit appended bytes: encoding={encoding}, raw_appended={raw_appended}, base={base_metrics:?} final={metrics:?}"));
+                            }
+                            println!("R381_APPEND_INPUT raw_appended={raw_appended} repeated_decoder_bytes={}", decoded_input - raw_appended);
+                        }
                         println!("R66_NATIVE_STATE base_bytes={base_bytes} final_bytes={bytes} base_lines={base_lines} final_lines={lines} append_indexes={appended} full_reopens={reopened} observed_updates={observed_updates} writer_active_updates_by_quartile={writer_updates:?} off_tail_frames={off_tail_frames}");
                         if writer_updates.iter().any(|&updates| updates < 3) || off_tail_frames != 0 {
                             return Err("writing must update the painted tail throughout all four quarters".into());
