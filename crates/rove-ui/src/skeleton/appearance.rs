@@ -41,6 +41,10 @@ pub fn strings() -> Result<StringTable> {
             "editors.fileUnavailable",
             "无法打开编辑器：文件可能正被占用，或路径无效。",
         ),
+        (
+            "editors.sharedFileUnavailable",
+            "无法打开用户配置文件 {path}（{reason}）",
+        ),
         ("editors.retry", "重试"),
         ("editors.reveal", "在资源管理器中显示"),
         // #209：二进制 / 不支持的文本编码（UX_SPEC §3.5）。文案与操作都登记在这里，

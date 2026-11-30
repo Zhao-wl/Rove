@@ -737,6 +737,23 @@ impl Workbench {
             .child(text)
     }
 
+    pub(super) fn editor_error_text(&self, resource: &Resource, error: &Error) -> String {
+        match (resource, error) {
+            (Resource::File(path), Error::Io { message, .. })
+                if self.welcome.is_shared_file(path) =>
+            {
+                self.label(
+                    "editors.sharedFileUnavailable",
+                    &[
+                        ("path", path.display().to_string()),
+                        ("reason", message.clone()),
+                    ],
+                )
+            }
+            _ => self.label(error_page_key(error, resource), &[]),
+        }
+    }
+
     fn error_page(
         &self,
         group: EditorGroupId,
@@ -790,7 +807,13 @@ impl Workbench {
             .items_center()
             .justify_center()
             .gap_3()
-            .child(self.label(key, &[]))
+            .child(
+                div()
+                    .w_full()
+                    .px_4()
+                    .text_center()
+                    .child(self.editor_error_text(&tab.resource, error)),
+            )
             .child(
                 div()
                     .flex()
