@@ -365,6 +365,15 @@ impl DecorationStore {
         self.merged.get(&line).map(|e| &e.merged)
     }
 
+    /// A held merge is still usable even if another document line was invalidated.
+    pub(crate) fn is_current(&self, line: u64, held: Option<&Rc<MergedLine>>) -> bool {
+        match (self.merged.get(&line), held) {
+            (Some(current), Some(held)) => !current.stale && Rc::ptr_eq(&current.merged, held),
+            (None, None) => self.layers.is_empty(),
+            _ => false,
+        }
+    }
+
     /// 是否需要（重新）计算。
     pub fn needs(&self, line: u64) -> bool {
         !self.layers.is_empty() && self.merged.get(&line).is_none_or(|e| e.stale)
@@ -431,12 +440,21 @@ impl DecorationStore {
 
     /// 丢弃远离视口的缓存（保持内存有界）。
     pub fn retain_near(&mut self, keep: Range<u64>) {
+        self.retain_near_with_prepared(keep, |_| false);
+    }
+
+    pub(crate) fn retain_near_with_prepared(
+        &mut self,
+        keep: Range<u64>,
+        prepared: impl Fn(u64) -> bool,
+    ) {
         if self.merged.len() < 4096 {
             return;
         }
-        self.merged.retain(|l, _| keep.contains(l));
+        let keep = |line: &u64| keep.contains(line) || prepared(*line);
+        self.merged.retain(|line, _| keep(line));
         for layer in &mut self.layers {
-            layer.lines.retain(|l, _| keep.contains(l));
+            layer.lines.retain(|line, _| keep(line));
         }
     }
 }
@@ -458,6 +476,39 @@ mod tests {
                 ..Default::default()
             },
         }
+    }
+
+    #[test]
+    fn held_merges_survive_unrelated_changes_and_reject_recomputed_entries() {
+        let mut store = DecorationStore::default();
+        assert!(store.is_current(9999, None));
+        let id = store
+            .add(
+                "test.pendingReveal",
+                priority::SYNTAX,
+                Rc::new(|_: u64, _: &str, out: &mut LineDecorations| {
+                    out.inline.push(fg(0..1, RED));
+                }),
+            )
+            .unwrap();
+        for line in 0..4096 {
+            store.prepare(line, "x");
+        }
+        store.prepare(9999, "x");
+        let held = store.cached(9999).unwrap().clone();
+
+        store.invalidate(&id, Some(0..1));
+        store.retain_near_with_prepared(0..4, |line| line == 9999);
+        assert!(store.cached(4095).is_none());
+        assert!(store.is_current(9999, Some(&held)));
+
+        store.invalidate(&id, Some(9999..10_000));
+        assert!(!store.is_current(9999, Some(&held)));
+        store.prepare(9999, "x");
+        let refreshed = store.cached(9999).unwrap();
+        assert_eq!(*held, **refreshed);
+        assert!(!store.is_current(9999, Some(&held)));
+        assert!(store.is_current(9999, Some(refreshed)));
     }
 
     #[test]

@@ -6,18 +6,21 @@
 //! 因此命中测试的期望值是确定的。真实 DirectWrite 下的命中测试走同一份“字素簇边界 x 表”。
 
 use gpui::{
-    point, px, Context, Entity, Focusable, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext,
-    Window,
+    point, px, App, Context, Entity, Focusable, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, TestAppContext,
+    VisualTestContext, Window,
 };
 use rove_base::*;
-use rove_buffer::{LineCount, RopeText, TextSource};
+use rove_buffer::{
+    edit::{EditBuffer, Transaction},
+    Eol, LineCount, LineEndings, RopeText, TextSource,
+};
 use rove_config::{DefaultSettings, Scope, SettingRegistry, Settings, SettingsChange};
 use rove_theme::{Color, ColorRegistry, DefaultTheme, ThemeKind};
 use rove_ui::code_view::{
     self, columns::DisplayLine, priority, scroll, selection::pos, CodeView, CodeViewEvent,
-    CodeViewServices, InlineDecoration, LineDecorations, LineStyle, Reveal, ScrollPosition,
-    Selection, SelectionSource, TextStyle, Viewport,
+    CodeViewServices, FrameStats, InlineDecoration, LineDecorations, LineStyle, Reveal,
+    ScrollPosition, Selection, SelectionSource, TextStyle, Viewport,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -484,7 +487,14 @@ fn placeholders_are_replaced_without_jumping(cx: &mut TestAppContext) {
         // 极小预算：每片只整形一行，制造多帧占位。
         v.set_prepare_budget(std::time::Duration::ZERO);
         v.record_frames(true);
-        v.reveal_line(2000, Reveal::Top, cx);
+        v.set_scroll_position(
+            ScrollPosition {
+                top: 2000.0,
+                x: 0.0,
+            },
+            false,
+            cx,
+        );
     });
     settle(cx);
     let frames = view.update(cx, |v, _| v.take_frame_samples());
@@ -505,18 +515,481 @@ fn placeholders_are_replaced_without_jumping(cx: &mut TestAppContext) {
 /// #132：正常预算下跳转一帧到位——目标帧就是正式字形，没有占位行也没有空白行。
 #[gpui::test]
 fn a_jump_paints_the_target_without_placeholders(cx: &mut TestAppContext) {
+    assert_complete_jump(cx, None);
+}
+
+#[gpui::test]
+fn a_jump_with_an_exhausted_budget_paints_the_target_without_placeholders(cx: &mut TestAppContext) {
+    assert_complete_jump(cx, Some(std::time::Duration::ZERO));
+}
+
+#[gpui::test]
+fn direct_scroll_supersedes_a_pending_jump(cx: &mut TestAppContext) {
     let text = (0..3000)
         .map(|i| format!("unique line {i} {}\n", i * 7919))
         .collect::<String>();
     let (view, cx) = open(cx, &text, vec![]);
     settle(cx);
     view.update(cx, |v, cx| {
+        v.set_prepare_budget(std::time::Duration::ZERO);
         v.record_frames(true);
         v.take_frame_samples();
         v.reveal_line(2000, Reveal::Top, cx);
+        v.set_scroll_position(ScrollPosition { top: 500.0, x: 0.0 }, false, cx);
     });
     settle(cx);
     let frames = view.update(cx, |v, _| v.take_frame_samples());
+    assert!(frames.iter().all(|frame| frame.first_line != 2000));
+    assert_eq!(frames.last().unwrap().first_line, 500);
+}
+
+#[gpui::test]
+fn a_long_line_does_not_expose_unprepared_jump_neighbors(cx: &mut TestAppContext) {
+    let text = (0..3000)
+        .map(|i| {
+            if i == 2001 {
+                format!("{}\n", "x".repeat(17 * 1024))
+            } else {
+                format!("unique line {i} {}\n", i * 7919)
+            }
+        })
+        .collect::<String>();
+    let (view, cx) = open(cx, &text, vec![]);
+    let visible_lines = view.read_with(cx, |v, _| v.last_frame().visible_lines);
+    view.update(cx, |v, cx| {
+        v.set_prepare_budget(std::time::Duration::ZERO);
+        v.record_frames(true);
+        v.reveal_line(2000, Reveal::Top, cx);
+    });
+    let frames =
+        cx.update(|window, cx| draw_until_target(window, cx, &view, 2000, visible_lines + 2));
+    let first = frames
+        .iter()
+        .find(|frame| frame.first_line == 2000)
+        .unwrap();
+    assert_eq!(first.visible_lines, visible_lines);
+    assert!(first.placeholders + first.missing <= 1, "{first:?}");
+    assert!(first.shaped >= visible_lines - 1, "{first:?}");
+}
+
+#[gpui::test]
+fn a_new_text_version_drops_a_pending_jump(cx: &mut TestAppContext) {
+    let text = (0..3000)
+        .map(|i| format!("unique line {i} {}\n", i * 7919))
+        .collect::<String>();
+    let mut buffer = EditBuffer::new(&text, LineEndings::Uniform(Eol::Lf));
+    let (view, cx) = open_source(cx, buffer.snapshot(), vec![]);
+    let old_version = buffer.version().0;
+    view.update(cx, |v, cx| {
+        v.set_prepare_budget(std::time::Duration::ZERO);
+        v.record_frames(true);
+        v.reveal_line(2000, Reveal::Top, cx);
+    });
+    settle(cx);
+    let first = view.update(cx, |v, _| v.take_frame_samples());
+    assert!(first
+        .iter()
+        .any(|f| f.first_line == 0 && f.text_version == old_version));
+    assert!(first.iter().all(|f| f.first_line != 2000));
+
+    let insertion = Span::new(ByteOffset(0), ByteOffset(0)).unwrap();
+    let applied = buffer
+        .apply(&Transaction::single(insertion, "inserted\n"))
+        .unwrap();
+    view.update(cx, |v, cx| v.apply_edits(buffer.snapshot(), &[applied], cx));
+    settle(cx);
+    let frames = view.update(cx, |v, _| v.take_frame_samples());
+    assert!(!frames.is_empty());
+    assert!(frames
+        .iter()
+        .all(|f| f.first_line == 0 && f.text_version == buffer.version().0));
+    assert_eq!(view.read_with(cx, |v, _| v.scroll_position().top), 0.0);
+}
+
+#[gpui::test]
+fn an_unrelated_decoration_invalidated_each_frame_does_not_starve_a_jump(cx: &mut TestAppContext) {
+    let text = (0..3000)
+        .map(|line| format!("unique line {line} {}\n", line * 7919))
+        .collect::<String>();
+    let (view, cx) = open(cx, &text, vec![]);
+    let layer = view
+        .update(cx, |v, cx| {
+            v.add_decorations(
+                "test.pendingReveal",
+                priority::SYNTAX,
+                Rc::new(|line: u64, _: &str, out: &mut LineDecorations| {
+                    if line == 0 {
+                        out.line.background = Some(Color(255, 0, 0, 255));
+                    }
+                }),
+                cx,
+            )
+        })
+        .unwrap();
+    settle(cx);
+    let old = view.read_with(cx, |v, _| {
+        assert!(v.merged_decorations(0).is_some());
+        assert!(!v.is_line_shaped(2000));
+        v.last_frame()
+    });
+    assert_eq!(old.first_line, 0);
+    assert!(old.visible_lines > 8 && old.last_line < 2000);
+
+    let frames = cx.update(|window, cx| {
+        let capacities = view.update(cx, |v, cx| {
+            let capacities = (
+                v.shape_cache_stats().capacity,
+                v.line_cache_stats().capacity,
+            );
+            v.set_prepare_budget(std::time::Duration::ZERO);
+            v.set_cache_capacity(2048, 2048);
+            v.record_frames(true);
+            v.reveal_line(2000, Reveal::Top, cx);
+            capacities
+        });
+
+        let mut frames = Vec::new();
+        for _ in 0..old.visible_lines + 2 {
+            view.update(cx, |v, cx| v.invalidate_decorations(&layer, Some(0..1), cx));
+            frames.extend(draw_until_target(window, cx, &view, 2000, 1));
+            if frames.last().is_some_and(|frame| frame.first_line == 2000) {
+                break;
+            }
+        }
+        view.update(cx, |v, _| v.set_cache_capacity(capacities.0, capacities.1));
+        frames
+    });
+
+    let (first, waiting) = frames.split_last().expect("draws were recorded");
+    assert!(!waiting.is_empty() && waiting.iter().all(|frame| frame.first_line == 0));
+    assert_eq!(
+        first.first_line,
+        2000,
+        "target starved after {} draws",
+        frames.len()
+    );
+    assert_eq!(first.visible_lines, old.visible_lines);
+    assert_eq!(first.missing + first.placeholders, 0);
+    assert_eq!(first.shaped, first.visible_lines);
+}
+
+#[gpui::test]
+fn a_jump_falls_back_when_the_whole_viewport_is_invalidated_each_frame(cx: &mut TestAppContext) {
+    // #369：整层装饰每帧失效时准备永远完成不了；超过上限后要落到目标位置，而不是永久停在原处。
+    let text = (0..3000)
+        .map(|line| {
+            format!(
+                "unique line {line} {}
+",
+                line * 7919
+            )
+        })
+        .collect::<String>();
+    let (view, cx) = open(cx, &text, vec![]);
+    let layer = view
+        .update(cx, |v, cx| {
+            v.add_decorations(
+                "test.wholeLayerReveal",
+                priority::SYNTAX,
+                Rc::new(|_: u64, _: &str, out: &mut LineDecorations| {
+                    out.line.background = Some(Color(255, 0, 0, 255));
+                }),
+                cx,
+            )
+        })
+        .unwrap();
+    settle(cx);
+    let frames = cx.update(|window, cx| {
+        let capacities = view.update(cx, |v, cx| {
+            let capacities = (
+                v.shape_cache_stats().capacity,
+                v.line_cache_stats().capacity,
+            );
+            v.set_prepare_budget(std::time::Duration::ZERO);
+            v.set_cache_capacity(2048, 2048);
+            v.record_frames(true);
+            v.reveal_line(2000, Reveal::Top, cx);
+            capacities
+        });
+        let mut frames = Vec::new();
+        // 兜底要求同时超过 250 ms 与 240 帧：先等过时长，再逐帧失效直到帧数也超限。
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        for _ in 0..400 {
+            view.update(cx, |v, cx| v.invalidate_decorations(&layer, None, cx));
+            frames.extend(draw_until_target(window, cx, &view, 2000, 1));
+            if frames.last().is_some_and(|frame| frame.first_line == 2000) {
+                break;
+            }
+        }
+        view.update(cx, |v, _| v.set_cache_capacity(capacities.0, capacities.1));
+        frames
+    });
+    assert!(frames.len() > 200, "the jump should wait while preparing");
+    assert!(frames[..200].iter().all(|frame| frame.first_line == 0));
+    assert_eq!(frames.last().map(|frame| frame.first_line), Some(2000));
+}
+
+#[gpui::test]
+fn a_target_row_invalidated_each_frame_does_not_starve_new_rows(cx: &mut TestAppContext) {
+    const TARGET: u64 = 2000;
+    const RED: Color = Color(255, 0, 0, 255);
+    const BLUE: Color = Color(0, 0, 255, 255);
+    let text = (0..3000)
+        .map(|line| format!("unique line {line} {}\n", line * 7919))
+        .collect::<String>();
+    let (view, cx) = open(cx, &text, vec![]);
+    let colour = Rc::new(RefCell::new(RED));
+    let provider_colour = colour.clone();
+    let layer = view
+        .update(cx, |v, cx| {
+            v.add_decorations(
+                "test.targetReveal",
+                priority::SYNTAX,
+                Rc::new(move |line: u64, _: &str, out: &mut LineDecorations| {
+                    if line == TARGET {
+                        out.inline.push(InlineDecoration {
+                            range: 0..1,
+                            style: TextStyle {
+                                foreground: Some(*provider_colour.borrow()),
+                                ..Default::default()
+                            },
+                        });
+                    }
+                }),
+                cx,
+            )
+        })
+        .unwrap();
+    settle(cx);
+    let old = view.read_with(cx, |v, _| {
+        assert!(!v.is_line_shaped(TARGET));
+        v.last_frame()
+    });
+    assert_eq!(old.first_line, 0);
+    assert!(old.visible_lines > 8 && old.last_line < TARGET);
+
+    let (frames, applied_colour) = cx.update(|window, cx| {
+        let capacities = view.update(cx, |v, cx| {
+            let capacities = (
+                v.shape_cache_stats().capacity,
+                v.line_cache_stats().capacity,
+            );
+            v.set_prepare_budget(std::time::Duration::ZERO);
+            v.set_cache_capacity(2048, 2048);
+            v.record_frames(true);
+            v.reveal_line(TARGET, Reveal::Top, cx);
+            capacities
+        });
+        let mut frames = Vec::new();
+        for draw in 0..old.visible_lines + 2 {
+            *colour.borrow_mut() = if draw % 2 == 0 { RED } else { BLUE };
+            view.update(cx, |v, cx| {
+                v.invalidate_decorations(&layer, Some(TARGET..TARGET + 1), cx)
+            });
+            frames.extend(draw_until_target(window, cx, &view, TARGET, 1));
+            if frames
+                .last()
+                .is_some_and(|frame| frame.first_line == TARGET)
+            {
+                break;
+            }
+        }
+        let applied_colour = view.update(cx, |v, _| {
+            v.set_cache_capacity(capacities.0, capacities.1);
+            v.merged_decorations(TARGET)
+                .and_then(|merged| merged.runs.first().and_then(|run| run.style.foreground))
+        });
+        (frames, applied_colour)
+    });
+    let (first, waiting) = frames.split_last().expect("draws were recorded");
+    assert!(!waiting.is_empty() && waiting.iter().all(|frame| frame.first_line == 0));
+    assert_eq!(
+        first.first_line,
+        TARGET,
+        "target starved after {} draws",
+        frames.len()
+    );
+    assert_eq!(first.visible_lines, old.visible_lines);
+    assert_eq!(first.missing + first.placeholders, 0);
+    assert_eq!(first.shaped, first.visible_lines);
+    assert_eq!(applied_colour, Some(*colour.borrow()));
+}
+
+#[gpui::test]
+fn a_dense_normal_viewport_paints_all_rows_after_eviction_from_shared_caches(
+    cx: &mut TestAppContext,
+) {
+    const TARGET: u64 = 1000;
+    let payload = "a".repeat(9_996);
+    let text = (0..1200)
+        .map(|line| {
+            if (TARGET..TARGET + 70).contains(&line) {
+                format!("{line:04}{payload}\n")
+            } else {
+                format!("ordinary line {line}\n")
+            }
+        })
+        .collect::<String>();
+    assert!(text.len() < 1 << 20);
+    let (view, cx) = open(cx, &text, vec![]);
+    settle(cx);
+    let old = view.read_with(cx, |v, _| {
+        assert!(!v.is_line_shaped(TARGET));
+        v.last_frame()
+    });
+    // Each dense test-system row accounts for about 630 kB of entry and
+    // shaping estimates. 41 or more cannot fit in the former 24 MiB pool.
+    assert!((41..=70).contains(&old.visible_lines));
+
+    cx.update(|window, cx| {
+        let capacities = view.update(cx, |v, cx| {
+            let capacities = (
+                v.shape_cache_stats().capacity,
+                v.line_cache_stats().capacity,
+            );
+            v.set_prepare_budget(std::time::Duration::ZERO);
+            v.set_cache_capacity(2048, 2048);
+            v.record_frames(true);
+            v.reveal_line(TARGET, Reveal::Top, cx);
+            capacities
+        });
+        let frames = draw_until_target(window, cx, &view, TARGET, old.visible_lines + 2);
+
+        let evicted = !view.read(cx).is_line_shaped(TARGET);
+        assert!(evicted, "the first target row must leave the shared LRU");
+        let (first, waiting) = frames.split_last().expect("draws were recorded");
+        assert!(!waiting.is_empty() && waiting.iter().all(|frame| frame.first_line == 0));
+        assert_eq!(first.first_line, TARGET);
+        // Real horizontal scrolling may make the target viewport shorter.
+        assert!((41..=70).contains(&first.visible_lines));
+        assert_eq!(
+            first.last_line - first.first_line + 1,
+            u64::from(first.visible_lines)
+        );
+        assert_eq!(first.missing + first.placeholders, 0);
+        assert_eq!(first.shaped, first.visible_lines);
+
+        // Keep the dense first-frame evidence as captured above. Any ordinary
+        // prefetch queued by that frame can now work on the original short rows.
+        view.update(cx, |v, cx| {
+            v.set_cache_capacity(capacities.0, capacities.1);
+            v.set_prepare_budget(code_view::view::PREPARE_SLICE);
+            v.record_frames(false);
+            v.set_scroll_position(ScrollPosition::default(), false, cx);
+        });
+        window.refresh();
+        window.draw(cx).clear();
+        assert_eq!(view.read(cx).last_frame().first_line, old.first_line);
+    });
+}
+
+#[gpui::test]
+fn a_pending_wrapped_jump_keeps_the_old_document_viewport(cx: &mut TestAppContext) {
+    let text = (0..1800)
+        .map(|line| {
+            if line == 300 {
+                format!("{}\n", "界".repeat(180))
+            } else {
+                format!("unique line {line} {}\n", line * 7919)
+            }
+        })
+        .collect::<String>();
+    let (view, cx) = open(
+        cx,
+        &text,
+        vec![
+            ("editor.wordWrap", Value::String("on".into())),
+            ("editor.wrappingStrategy", Value::String("advanced".into())),
+        ],
+    );
+    view.update(cx, |v, cx| v.reveal_line(1200, Reveal::Top, cx));
+    settle(cx);
+    let old_frame = view.read_with(cx, |v, _| v.last_frame());
+    assert_eq!(old_frame.first_line, 1200);
+
+    let frames = cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_prepare_budget(std::time::Duration::ZERO);
+            v.record_frames(true);
+            v.reveal_line(300, Reveal::Top, cx);
+        });
+        draw_until_target(window, cx, &view, 300, old_frame.visible_lines + 4)
+    });
+    let (target, waiting) = frames.split_last().expect("painted target");
+    assert_eq!(target.first_line, 300);
+    assert_eq!(target.missing + target.placeholders, 0);
+    assert!(!waiting.is_empty());
+    assert!(waiting.iter().all(|frame| frame.first_line == 1200));
+}
+
+fn draw_until_target(
+    window: &mut Window,
+    cx: &mut App,
+    view: &Entity<CodeView>,
+    target: u64,
+    frame_limit: u32,
+) -> Vec<FrameStats> {
+    // TestWindow 不派发原生下一帧回调；逐帧绘制根视图，无需排空普通预取任务。
+    let mut frames = Vec::new();
+    for _ in 0..frame_limit {
+        window.refresh();
+        window.draw(cx).clear();
+        frames.extend(view.update(cx, |v, _| v.take_frame_samples()));
+        if frames.iter().any(|frame| frame.first_line == target) {
+            break;
+        }
+    }
+    frames
+}
+
+fn assert_complete_jump(cx: &mut TestAppContext, prepare_budget: Option<std::time::Duration>) {
+    let text = (0..3000)
+        .map(|i| format!("界 unique line {i} {}\n", i * 7919))
+        .collect::<String>();
+    let (view, cx) = open(cx, &text, vec![]);
+    settle(cx);
+    let visible_lines = view.read_with(cx, |v, _| v.last_frame().visible_lines);
+    let frames = if let Some(budget) = prepare_budget {
+        // 零预算一帧仍可准备一行，小缓存也不能让同一行无限重复准备。
+        let caret = pos(2001, 4);
+        let (frames, painted_point, clicked) = cx.update(|window, cx| {
+            let (shape_capacity, line_capacity) = view.update(cx, |v, cx| {
+                let shape_capacity = v.shape_cache_stats().capacity;
+                let line_capacity = v.line_cache_stats().capacity;
+                v.set_prepare_budget(budget);
+                v.set_cache_capacity(2048, 2048);
+                v.record_frames(true);
+                v.reveal_line(2000, Reveal::Top, cx);
+                (shape_capacity, line_capacity)
+            });
+            let frames = draw_until_target(window, cx, &view, 2000, visible_lines + 2);
+            let (painted_point, clicked) = view.update(cx, |v, _| {
+                let at = v.point_for_position(caret);
+                let clicked = at.and_then(|at| {
+                    v.position_for_point(at + point(px(0.), px(v.line_height() / 2.)))
+                });
+                (at, clicked)
+            });
+            // 普通预取在测试结束后继续执行，先恢复默认容量。
+            view.update(cx, |v, _| {
+                v.set_cache_capacity(shape_capacity, line_capacity)
+            });
+            (frames, painted_point, clicked)
+        });
+        assert!(frames.iter().any(|frame| frame.first_line == 0));
+        assert_eq!(clicked, Some(caret));
+        settle(cx);
+        let warm_point = view.update(cx, |v, _| v.point_for_position(caret));
+        assert_eq!(painted_point, warm_point);
+        frames
+    } else {
+        view.update(cx, |v, cx| {
+            v.record_frames(true);
+            v.reveal_line(2000, Reveal::Top, cx);
+        });
+        settle(cx);
+        view.update(cx, |v, _| v.take_frame_samples())
+    };
     let at_target: Vec<_> = frames.iter().filter(|f| f.first_line == 2000).collect();
     assert!(!at_target.is_empty(), "画了目标位置的帧：{frames:?}");
     assert!(
