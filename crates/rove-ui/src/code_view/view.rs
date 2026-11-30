@@ -1263,6 +1263,15 @@ impl CodeView {
         }
     }
 
+    pub(crate) fn horizontal_content_width(&self) -> f64 {
+        let width = if self.word_wrap_enabled() {
+            self.wrap.content_width
+        } else {
+            self.content_width
+        };
+        width.max(self.overlay_width)
+    }
+
     /// 上一帧的文本区宽度（切换换行时还没有新布局，先用它）。
     fn wrap_width_hint(&self) -> f64 {
         self.layout
@@ -2362,6 +2371,10 @@ impl CodeView {
         request.from = request.from.clamped(metrics, &self.zones);
         let mut target = self.reveal_position_for(request, metrics);
         if let RevealDestination::Position(position) = request.destination {
+            // Preparing the target rows can discover a wider line in this same frame.
+            if self.horizontal_scroll_allowed(metrics.viewport_width) {
+                metrics.content_width = self.horizontal_content_width();
+            }
             let line = position.line.0;
             let geometry = pending
                 .rows
@@ -2473,10 +2486,12 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         let target = self.scroll_target(position);
+        let needs_column_layout = matches!(request.destination, RevealDestination::Position(p)
+            if p.column.0 > 0 && (self.layout.metrics.is_none() || position.x > target.x));
         if self.effective_level() == SizeClass::Normal
             && self.text.as_ref().is_some_and(|text| text.lines().complete)
             && self.composition.is_none()
-            && (target.top - self.current_top()).abs() > 1e-9
+            && ((target.top - self.current_top()).abs() > 1e-9 || needs_column_layout)
         {
             let origin = self
                 .metrics()
@@ -2524,21 +2539,24 @@ impl CodeView {
         let p = self.clamp_position(p);
         let surrounding = self.options.cursor_surrounding_lines;
         self.unfold_to_reveal(p.line.0, cx);
+        let request = RevealRequest {
+            destination: RevealDestination::Position(p),
+            reveal,
+            surrounding,
+            from: self.scroll_position(),
+        };
         if let Some(m) = self.metrics() {
-            // 保留实际位置，以便软换行重排后仍能找到光标所在的续行。
-            let request = RevealRequest {
-                destination: RevealDestination::Position(p),
-                reveal,
-                surrounding,
-                from: self.scroll_position(),
-            };
             let mut target = self.reveal_position_for(request, &m);
             if let Some((x0, x1)) = self.caret_x_range(p) {
                 target = target.reveal_x(x0, x1 + self.font.cell_width as f64, &m);
             }
             self.reveal_scroll_target(target, request, true, cx);
         } else {
-            self.reveal_line(p.line.0, reveal, cx);
+            let target = ScrollPosition {
+                top: self.view_line(p.line.0) as f64,
+                x: request.from.x,
+            };
+            self.reveal_scroll_target(target, request, false, cx);
         }
     }
 
