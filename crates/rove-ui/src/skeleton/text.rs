@@ -251,6 +251,9 @@ impl FileDocuments {
         document: &Arc<Document>,
     ) {
         let mut index = self.cache.lock().unwrap();
+        if let Some(mapped) = index.mapped.get(&document.id).and_then(Weak::upgrade) {
+            mapped.follow_rename(&canonical);
+        }
         if let Some(old) = index.aliases.remove(original) {
             index.documents.remove(&old);
             index.aliases.retain(|_, path| *path != old);

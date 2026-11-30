@@ -3,7 +3,6 @@ use std::{
     collections::VecDeque,
     fs::File,
     ops::Range,
-    path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, Weak,
@@ -23,7 +22,7 @@ pub(super) enum Storage {
 }
 
 pub(super) struct DiskBytes {
-    path: PathBuf,
+    path: Arc<super::BackingPath>,
     identity: Option<(u64, u64)>,
     skip: u64,
     len: u64,
@@ -42,7 +41,7 @@ enum Mapping {
 
 impl Storage {
     pub(super) fn disk(
-        path: PathBuf,
+        path: Arc<super::BackingPath>,
         file: File,
         identity: Option<(u64, u64)>,
         skip: u64,
@@ -203,7 +202,7 @@ impl DiskBytes {
         }
         // A persistent child handle can block rename of an ancestor on Windows
         // even when it shares deletion. Only keep the handle for an actual read.
-        let Ok(file) = File::open(&self.path) else {
+        let Ok(file) = File::open(self.path.snapshot().0) else {
             return 0;
         };
         if let Some(expected) = self.identity {

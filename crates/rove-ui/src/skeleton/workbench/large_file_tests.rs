@@ -1422,6 +1422,57 @@ fn r66_same_turn_follow_exit_allows_an_external_rename(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn closed_follow_keeps_cold_pages_readable_after_file_and_folder_renames(cx: &mut TestAppContext) {
+    let fixture = Fixture::new(SETTINGS);
+    let root = fixture.folder.path();
+    std::fs::create_dir(root.join("Logs")).unwrap();
+    let (view, cx) = fixture.open(cx);
+    let content: String = (0..80_000)
+        .map(|i| format!("日志 {i:05} original content\n"))
+        .collect();
+    for (source, from, to, target) in [
+        ("big.log", "big.log", "archive.log", "archive.log"),
+        ("Logs/Editor.log", "Logs", "Rotated", "Rotated/Editor.log"),
+    ] {
+        std::fs::write(root.join(source), &content).unwrap();
+        open_file(&view, source, cx);
+        view.update(cx, |view, cx| view.command(crate::follow_tail::FOLLOW, cx));
+        wait_tail(cx, |cx| {
+            status(&view, crate::follow_tail::FOLLOW_STATUS, cx).is_some()
+                && document(&view, cx).text.lines().complete
+        });
+        view.update(cx, |view, cx| view.command(crate::follow_tail::FOLLOW, cx));
+        wait_tail(cx, |cx| {
+            status(&view, crate::follow_tail::FOLLOW_STATUS, cx).is_none()
+        });
+        std::fs::rename(root.join(from), root.join(to)).unwrap();
+        std::fs::create_dir_all(root.join(source).parent().unwrap()).unwrap();
+        std::fs::write(root.join(source), "wrong file\n").unwrap();
+        view.update(cx, |view, cx| {
+            view.apply_explorer_workspace_events(
+                vec![FileEvent::Renamed {
+                    from: WorkspacePath::new(from).unwrap(),
+                    to: WorkspacePath::new(to).unwrap(),
+                }],
+                cx,
+            )
+        });
+        let doc = document(&view, cx);
+        assert_eq!(
+            doc.resource,
+            Resource::Workspace(WorkspacePath::new(target).unwrap())
+        );
+        for n in [20_000, 40_000, 60_000] {
+            let range = doc.text.line_range(Line(n)).unwrap();
+            assert_eq!(
+                decoded(&doc, range),
+                format!("日志 {n:05} original content")
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn r66_follow_status_and_readonly_notice_coexist_with_index_progress(cx: &mut TestAppContext) {
     let fixture = Fixture::new(SETTINGS);
     let (view, cx) = fixture.open(cx);

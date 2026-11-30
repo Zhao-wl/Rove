@@ -130,9 +130,44 @@ pub struct MappedText {
     storage: Arc<Storage>,
     len: u64,
     shared: Arc<Shared>,
-    path: PathBuf,
+    path: Arc<BackingPath>,
     encoding: MappedEncoding,
     stamp: FileStamp,
+}
+
+/// Shared-read snapshots open the file for each cold read so Windows can rename its parent.
+#[derive(Debug)]
+struct BackingPath {
+    current: Mutex<(PathBuf, u64)>,
+    renamed: Condvar,
+}
+
+impl BackingPath {
+    fn snapshot(&self) -> (PathBuf, u64) {
+        self.current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn rebind(&self, path: &Path) {
+        let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        *current = (path.to_owned(), current.1.wrapping_add(1));
+        self.renamed.notify_all();
+    }
+
+    fn wait_for_rename(&self, generation: u64, readers: &Weak<Shared>) -> bool {
+        let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        while current.1 == generation && readers.strong_count() != 0 {
+            // Dropping the last snapshot cancels an indexer even if no rename ever arrives.
+            current = self
+                .renamed
+                .wait_timeout(current, Duration::from_secs(1))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        readers.strong_count() != 0
+    }
 }
 
 impl std::fmt::Debug for MappedText {
@@ -159,10 +194,14 @@ impl MappedText {
     ) -> Result<Arc<Self>> {
         let mut file = File::open(path)?;
         let stamp = FileStamp::read(&mut file)?;
-        let storage = Arc::new(load_storage(path, &file, &stamp, encoding, shared_reads)?);
+        let path = Arc::new(BackingPath {
+            current: Mutex::new((path.to_owned(), 0)),
+            renamed: Condvar::new(),
+        });
+        let storage = Arc::new(load_storage(&path, &file, &stamp, encoding, shared_reads)?);
         let len = storage.len();
         Ok(Self::start(
-            path.to_path_buf(),
+            path,
             encoding,
             stamp,
             storage,
@@ -173,7 +212,7 @@ impl MappedText {
     }
 
     fn start(
-        path: PathBuf,
+        path: Arc<BackingPath>,
         encoding: MappedEncoding,
         stamp: FileStamp,
         storage: Arc<Storage>,
@@ -181,15 +220,20 @@ impl MappedText {
         mut index: LineIndex,
         from: u64,
     ) -> Arc<Self> {
-        let sync_end = from.saturating_add(SYNC_INDEX_BYTES).min(len);
+        let mut sync_end = from.saturating_add(SYNC_INDEX_BYTES).min(len);
         if from < sync_end {
             let window_start = from.saturating_sub(1);
             let window_end = sync_end.saturating_add(1).min(len);
             let mut starts = Vec::new();
             let trailing_cr = storage.with_range(window_start..window_end, |window| {
-                scan_chunk(window, window_start, from, sync_end, len, &mut starts)
+                (window.len() as u64 == window_end - window_start)
+                    .then(|| scan_chunk(window, window_start, from, sync_end, len, &mut starts))
             });
-            index.publish(&starts, sync_end, trailing_cr);
+            if let Some(trailing_cr) = trailing_cr {
+                index.publish(&starts, sync_end, trailing_cr);
+            } else {
+                sync_end = from;
+            }
         }
         if sync_end >= len {
             index.complete = true;
@@ -203,6 +247,7 @@ impl MappedText {
         if !complete {
             let job = Arc::new(IndexJob {
                 storage: storage.clone(),
+                path: path.clone(),
                 shared: Arc::downgrade(&shared),
                 from: sync_end,
                 len,
@@ -233,8 +278,14 @@ impl MappedText {
     }
 
     /// 文件路径（重新加载时使用）。
-    pub fn path(&self) -> &Path {
-        &self.path
+    pub fn path(&self) -> PathBuf {
+        self.path.snapshot().0
+    }
+
+    /// Update the path shared by cold-page readers and the background indexer
+    /// when their open document follows a filesystem rename.
+    pub fn follow_rename(&self, path: &Path) {
+        self.path.rebind(path);
     }
 
     /// 内容是否仍由内存映射提供。其余快照使用文件读取或堆上的解码副本。
@@ -311,7 +362,7 @@ impl MappedText {
     }
 
     fn reload_with_replacement(&self, replace: bool, append: bool) -> Result<Option<Reload>> {
-        let mut file = File::open(&self.path)?;
+        let mut file = File::open(self.path())?;
         let metadata = file.metadata()?;
         let len = metadata.len();
         let old = &self.stamp;
@@ -482,7 +533,7 @@ impl MappedText {
 }
 
 fn load_storage(
-    path: &Path,
+    path: &Arc<BackingPath>,
     file: &File,
     stamp: &FileStamp,
     encoding: MappedEncoding,
@@ -548,6 +599,7 @@ struct Pending {
 /// 工作线程只持有索引的弱引用：快照全部释放后，正在扫描的块结束即退出。
 struct IndexJob {
     storage: Arc<Storage>,
+    path: Arc<BackingPath>,
     shared: Weak<Shared>,
     from: u64,
     len: u64,
@@ -570,9 +622,22 @@ impl IndexJob {
             // 窗口多带前后各一个字节，判断跨块的 CRLF。
             let window_start = from.saturating_sub(1);
             let window_end = to.saturating_add(1).min(self.len);
-            let window = self.storage.read(window_start, window_end, &mut buffer);
             let mut starts = Vec::new();
-            let trailing_cr = scan_chunk(window, window_start, from, to, self.len, &mut starts);
+            let trailing_cr = loop {
+                let generation = self
+                    .path
+                    .current
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .1;
+                let window = self.storage.read(window_start, window_end, &mut buffer);
+                if window.len() as u64 == window_end - window_start {
+                    break scan_chunk(window, window_start, from, to, self.len, &mut starts);
+                }
+                if !self.path.wait_for_rename(generation, &self.shared) {
+                    return;
+                }
+            };
             if !self.publish(chunk, starts, trailing_cr) {
                 return;
             }
@@ -767,6 +832,40 @@ mod tests {
 
     fn span(start: u64, end: u64) -> ByteRange {
         Span::new(ByteOffset(start), ByteOffset(end)).unwrap()
+    }
+
+    #[test]
+    fn indexing_short_reads_do_not_publish_missing_lines_before_a_rename_is_delivered() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.log");
+        let new = dir.path().join("new.log");
+        std::fs::write(&old, "行数校验\n".repeat(150_000)).unwrap();
+        let mut file = File::open(&old).unwrap();
+        let stamp = FileStamp::read(&mut file).unwrap();
+        let path = Arc::new(BackingPath {
+            current: Mutex::new((old.clone(), 0)),
+            renamed: Condvar::new(),
+        });
+        let encoding = MappedEncoding {
+            encoding: UTF_8,
+            bom_len: 0,
+        };
+        let storage = Arc::new(load_storage(&path, &file, &stamp, encoding, true).unwrap());
+        drop(file);
+        std::fs::rename(&old, &new).unwrap();
+        std::fs::write(&old, "different file").unwrap();
+        let len = stamp.len;
+        let text = MappedText::start(path, encoding, stamp, storage, len, LineIndex::new(), 0);
+        assert_eq!(text.lines().indexed_bytes, ByteOffset(0));
+        assert!(!text.wait_complete(Duration::from_millis(30)).complete);
+        text.follow_rename(&new);
+        let count = text.wait_complete(Duration::from_secs(10));
+        assert!(count.complete);
+        assert_eq!(count.known, 150_001);
+        assert_eq!(
+            collect(text.as_ref(), text.line_range(Line(120_000)).unwrap()),
+            "行数校验"
+        );
     }
 
     #[test]
