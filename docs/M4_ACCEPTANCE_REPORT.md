@@ -50,6 +50,21 @@ B 在两工程均未达到逐帧 <1 ms 的要求。这项实验保留在独立�
 
 独立离线解包确认安装器内五个文件共 56,534,945 字节均与候选相同；两种索引包内 78 个文件逐一相同。主程序和安装器各六档图标与同提交源 ICO 逐帧匹配。记录位于 `target/v040-377-independent-offline-f004cf6/independent-package-verification.json`。安装后系统界面的实际显示另行验收。
 
+### 场景 24 的复跑入口
+
+在当前代码上运行 `cargo test -p rove-ui --lib large_file_tests::m4_size::` 检查开启与关闭大文件优化后的折叠、软换行、搜索替换、输入与只读行为。`cargo test -p rove-ui --lib m4_large_document_shows_plain_text` 使用可控制完成时机的语法分析器，检查达到 300,000 行的文档在分析结束前已经能读到首行。
+
+真实工程用例名为 `m4_scenario_24_real_workspace_threshold_probe`，用 `cargo test -p rove-ui --lib m4_scenario_24_real_workspace_threshold_probe -- --ignored --nocapture` 运行。两份 Unity 工程通过 `ROVE_TEST_UNITY_MEDIUM`、`ROVE_TEST_UNITY_LARGE` 指定。每格单独启动进程，设置以下变量。
+
+| 变量 | 取值 |
+| --- | --- |
+| `ROVE_M4_SCENARIO24_PROJECT` | `medium` 或 `large`，选择工作台打开的工程 |
+| `ROVE_M4_SCENARIO24_OPTIMIZE` | `true` 或 `false`，分别使用默认优化与关闭优化 |
+| `ROVE_M4_SCENARIO24_AXIS` | `bytes`（20 MiB）、`lines`（300,000 行）、`huge-default`（64 MiB） |
+| `ROVE_M4_SCENARIO24_SCRATCH` | 与两个项目根互不包含的独立暂存目录。`APPDATA`、`LOCALAPPDATA`、`TEMP`、`TMP` 指向该目录下已创建的测试子目录 |
+
+检查 12 个组合的退出码及各自唯一一行 `M4_SIZE_PROJECT` 结果，逐条核对工程、优化开关、测试轴和精确边界。工作台在 GPUI 测试窗口中打开真实工程，阈值文件由测试在暂存目录中构造和编辑。
+
 ## 历史候选与逐项记录
 
 验收基线为 #67 合并后的候选 `bd03c15719bccf77c0a3c823ade143cb53b856d7`，树对象为 `6d11fd1908c895eabf2ec1f5da938f07ba17cdc2`。本报告处于验收中。#346 合并后，main 为 `63f2abb482d1a52ea1f676f2213e5340fe09c583`，各项结果按其实际测试提交记录。冷启动与空窗口内存已在 SSD 通过。五装饰同窗滚动仍有帧达到 1 ms。大型工程快速打开的逐键序列 P99 高于 16 ms，首键预算通过。双项目场景和原生专项仍需补齐。

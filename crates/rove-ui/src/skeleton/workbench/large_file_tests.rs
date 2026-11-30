@@ -1651,3 +1651,5 @@ fn r66_real_unity_manifest_opens_a_formatted_readonly_copy(cx: &mut TestAppConte
     assert_eq!(std::fs::read(path).unwrap(), before);
     println!("R66_UNITY_MANIFEST source_bytes={} preview_bytes={} unchanged_disk_fnv64={input_hash:016x}", before.len(), preview.text.byte_len());
 }
+
+mod m4_size;

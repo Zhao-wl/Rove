@@ -162,6 +162,42 @@ fn large_files_are_readable_first_and_highlighted_in_the_background(cx: &mut Tes
 }
 
 #[gpui::test]
+fn m4_large_document_shows_plain_text_while_background_syntax_is_pending(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let first_line = "class VisibleBeforeHighlight {}";
+    let text = format!("{first_line}{}", "\n".repeat(299_999));
+    std::fs::write(folder.path().join("Threshold.cs"), text).unwrap();
+    let (view, cx) =
+        cx.add_window_view(|_, cx| Workbench::new(folder.path().into(), Instant::now(), cx));
+    cx.run_until_parked();
+    let (highlighter, release) = gated(None);
+    view.update(cx, |v, _| v.editor.set_syntax(highlighter));
+    open(&view, cx, "Threshold.cs", OpenTarget::Active);
+    let opened = current(&view, cx);
+    assert_eq!(opened.document.metadata.size, rove_buffer::SizeClass::Large);
+    view.read_with(cx, |v, cx| {
+        let code = v.code_view().read(cx);
+        assert!(v.editor.highlighting(opened.document.id));
+        assert!(code.syntax_snapshot().is_none());
+        let text = code.text().unwrap();
+        let mut displayed = String::new();
+        text.visit_chunks(text.line_range(rove_base::Line(0)).unwrap(), &mut |s| {
+            displayed.push_str(s)
+        })
+        .unwrap();
+        assert_eq!(displayed, first_line);
+    });
+    release.try_send(()).unwrap();
+    cx.run_until_parked();
+    assert!(current(&view, cx).syntax.is_some());
+    release.try_send(()).unwrap();
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert!(!v.editor.highlighting(opened.document.id))
+    });
+}
+
+#[gpui::test]
 fn results_for_another_version_or_a_closed_document_are_not_applied(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();
     large_csharp(folder.path(), "A.cs");
