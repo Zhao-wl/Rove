@@ -947,6 +947,9 @@ impl Workbench {
             );
         }
 
+        let tooltip_bg = self.ui_color("editorHoverWidget.background");
+        let tooltip_fg = self.ui_color("editorHoverWidget.foreground");
+        let tooltip_border = self.ui_color("editorHoverWidget.border");
         let rows = page::recent_rows(&self.welcome.recent);
         let mut recent = div().flex().flex_col().gap_1();
         if rows.is_empty() {
@@ -1003,8 +1006,13 @@ impl Workbench {
                                     ),
                             )
                             .tooltip(move |_, cx| {
-                                cx.new(|_| WelcomeTooltip(tooltip_path.clone().into()))
-                                    .into()
+                                cx.new(|_| WelcomeTooltip {
+                                    text: tooltip_path.clone().into(),
+                                    background: tooltip_bg,
+                                    foreground: tooltip_fg,
+                                    border: tooltip_border,
+                                })
+                                .into()
                             })
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 let entry = v.welcome.recent.entries().get(index).cloned();
@@ -1028,8 +1036,13 @@ impl Workbench {
                             .hover(move |s| s.bg(row_hover).text_color(foreground))
                             .child(codicon("close", px(14.0), None))
                             .tooltip(move |_, cx| {
-                                cx.new(|_| WelcomeTooltip(remove_label.clone().into()))
-                                    .into()
+                                cx.new(|_| WelcomeTooltip {
+                                    text: remove_label.clone().into(),
+                                    background: tooltip_bg,
+                                    foreground: tooltip_fg,
+                                    border: tooltip_border,
+                                })
+                                .into()
                             })
                             .on_click(cx.listener(move |v, _, _, cx| v.remove_recent(index, cx))),
                     ),
@@ -1153,11 +1166,24 @@ impl Workbench {
     }
 }
 
-struct WelcomeTooltip(SharedString);
+struct WelcomeTooltip {
+    text: SharedString,
+    background: gpui::Hsla,
+    foreground: gpui::Hsla,
+    border: gpui::Hsla,
+}
 
 impl Render for WelcomeTooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().max_w(px(520.0)).px_2().py_1().child(self.0.clone())
+        div()
+            .max_w(px(520.0))
+            .px_2()
+            .py_1()
+            .bg(self.background)
+            .text_color(self.foreground)
+            .border_1()
+            .border_color(self.border)
+            .child(self.text.clone())
     }
 }
 
