@@ -73,6 +73,11 @@ pub(super) struct Welcome {
 }
 
 impl Welcome {
+    pub(super) fn is_shared_file(&self, path: &Path) -> bool {
+        self.settings_path.as_deref() == Some(path)
+            || self.keybindings_path.as_deref() == Some(path)
+    }
+
     pub(super) fn new(store: &LayoutStore) -> Self {
         let (settings_path, keybindings_path) = if cfg!(test) {
             // 单元测试不碰真实的用户目录；测试用 `set_shared_paths` 指定临时目录。

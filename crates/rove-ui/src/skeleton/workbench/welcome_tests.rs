@@ -415,15 +415,24 @@ fn opening_missing_shared_files_keeps_the_command_target_and_focus(cx: &mut Test
 fn retrying_a_failed_shared_open_retries_initialization(cx: &mut TestAppContext) {
     let fx = Fixture::with_shared_files(None);
     let blocked_parent = fx.user.parent().unwrap();
-    std::fs::write(blocked_parent, "a file where the Code directory should be").unwrap();
+    let original = "a file where the Code directory should be";
+    std::fs::write(blocked_parent, original).unwrap();
+    let settings = fx.user.join("settings.json");
     let (view, cx) = fx.open(cx);
 
     run(&view, cx, reg::OPEN_SETTINGS);
     let (group, tab) = view.read_with(cx, |v, _| {
         let tab = v.editor.active().current().unwrap();
-        assert!(matches!(tab.content, Content::Failed(_)));
+        assert_eq!(tab.resource, Resource::File(settings.clone()));
+        let Content::Failed(error @ Error::Io { message, .. }) = &tab.content else {
+            panic!("expected the settings directory I/O error");
+        };
+        let page = v.editor_error_text(&tab.resource, error);
+        assert!(page.contains(&settings.display().to_string()), "{page}");
+        assert!(page.contains(message), "{page}");
         (v.editor.focused, tab.id)
     });
+    assert_eq!(std::fs::read_to_string(blocked_parent).unwrap(), original);
 
     std::fs::remove_file(blocked_parent).unwrap();
     view.update(cx, |v, cx| {
@@ -432,6 +441,60 @@ fn retrying_a_failed_shared_open_retries_initialization(cx: &mut TestAppContext)
     });
     cx.run_until_parked();
     assert_editable_shared_file(&view, cx, fx.user.join("settings.json"));
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn shared_settings_error_page_shows_the_windows_mount_error(cx: &mut TestAppContext) {
+    let fx = Fixture::new("{}");
+    let (view, cx) = fx.open(cx);
+    let settings = fx.user.join("settings.json");
+    // ERROR_MOUNT_POINT_NOT_RESOLVED, reproduced without changing any system junctions.
+    let windows_error = std::io::Error::from_raw_os_error(649);
+    let reason = windows_error.to_string();
+    let error = Error::from(windows_error);
+    view.read_with(cx, |v, _| {
+        let page = v.editor_error_text(&Resource::File(settings.clone()), &error);
+        assert!(page.contains(&settings.display().to_string()), "{page}");
+        assert!(page.contains(&reason), "{page}");
+
+        let other = Resource::File(fx.folder.path().join("settings.json"));
+        assert_eq!(
+            v.editor_error_text(&other, &error),
+            v.label("editors.fileUnavailable", &[])
+        );
+    });
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn opening_locked_shared_settings_preserves_the_existing_file(cx: &mut TestAppContext) {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let original = "{\n  // Existing settings\n  \"editor.fontSize\": 17,\n}\n";
+    let fx = Fixture::new(original);
+    let (view, cx) = fx.open(cx);
+    let settings = fx.user.join("settings.json");
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&settings)
+        .unwrap();
+
+    run(&view, cx, reg::OPEN_SETTINGS);
+    view.read_with(cx, |v, _| {
+        let tab = v.editor.active().current().unwrap();
+        assert_eq!(tab.resource, Resource::File(settings.clone()));
+        let Content::Failed(error @ Error::Io { message, .. }) = &tab.content else {
+            panic!("expected the settings file I/O error");
+        };
+        let page = v.editor_error_text(&tab.resource, error);
+        assert!(page.contains(&settings.display().to_string()), "{page}");
+        assert!(page.contains(message), "{page}");
+    });
+
+    drop(lock);
+    assert_eq!(fx.settings_text(), original);
 }
 
 #[gpui::test]
