@@ -153,11 +153,12 @@ fn replay(encoded: Option<(String, String)>) {
                     view.code_view().update(cx, |code, _| code.record_frames(true));
                 }).map_err(|e| e.to_string())?;
                 executor.timer(Duration::from_millis(350)).await;
-                let started = Instant::now();
+                let launch = Instant::now();
                 let mut command = Command::new("python");
                 command.arg(&writer).arg(&path);
+                let ready = writer.with_extension("ready");
                 if let Some((encoding, _)) = encoded.as_ref() {
-                    command.arg(encoding);
+                    command.arg(encoding).arg(&ready).stdin(Stdio::piped());
                 } else {
                     command.args(["--seconds", "10"]);
                 }
@@ -165,6 +166,23 @@ fn replay(encoded: Option<(String, String)>) {
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .spawn().map_err(|e| e.to_string())?;
+                let started = if encoded.is_some() {
+                    while !ready.exists() {
+                        if child.try_wait().map_err(|e| e.to_string())?.is_some()
+                            || launch.elapsed() >= Duration::from_secs(60) {
+                            let _ = child.kill();
+                            let output = child.wait_with_output().map_err(|e| e.to_string())?;
+                            return Err(format!("writer failed to arm: {} {}", output.status, String::from_utf8_lossy(&output.stderr)));
+                        }
+                        executor.timer(Duration::from_millis(20)).await;
+                    }
+                    let start = Instant::now();
+                    std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"G").map_err(|e| e.to_string())?;
+                    println!("R381_WRITER_STARTUP elapsed_ms={}", launch.elapsed().as_millis());
+                    start
+                } else {
+                    launch
+                };
                 let mut samples = Vec::new();
                 let mut off_tail_frames = 0;
                 let mut writer_updates = [0; 4];
