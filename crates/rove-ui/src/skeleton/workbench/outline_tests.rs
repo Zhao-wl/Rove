@@ -618,6 +618,36 @@ fn structured_format_command_creates_one_undo_step(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn jsonc_minify_command_keeps_the_closing_brace_outside_the_line_comment(cx: &mut TestAppContext) {
+    use rove_docview::structure::{ParsedStructure, StructuredLanguage};
+    let fx = Fixture::new("{}");
+    std::fs::write(
+        fx.folder.path().join("comment.jsonc"),
+        "{\"a\": 1 // keep\n, }",
+    )
+    .unwrap();
+    let (view, cx) = fx.open(cx);
+    open_file(&view, "comment.jsonc", None, cx);
+    view.update(cx, |v, cx| v.command(crate::outline::structure::MINIFY, cx));
+    refresh(cx);
+    view.read_with(cx, |v, _| {
+        let (_, doc, _) = v.focused_text().unwrap();
+        let cancel = Cancellation::default();
+        let text = super::structured_host::document_text(&*doc.text, None, &cancel).unwrap();
+        assert_eq!(text, "{\"a\":1// keep\n,}");
+        let structure = ParsedStructure::parse(
+            StructuredLanguage::Jsonc,
+            doc.text.version(),
+            text.into(),
+            100,
+            &cancel,
+        )
+        .unwrap();
+        assert!(structure.diagnostics(&cancel).unwrap().is_empty());
+    });
+}
+
+#[gpui::test]
 fn structured_paste_formats_in_context_and_preserves_outer_bytes(cx: &mut TestAppContext) {
     let fx = Fixture::new(
         r#"{"editor.formatOnPaste":true,"editor.tabSize":2,"editor.detectIndentation":false}"#,

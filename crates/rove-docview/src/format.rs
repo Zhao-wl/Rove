@@ -312,6 +312,12 @@ impl Formatter<'_> {
                     let output_start = self.output.len();
                     let (previous_kind, gap) = if comments {
                         if let Some(comma) = gap.find(',') {
+                            // JSONC trailing commas are recovered from the gap between leaves.
+                            // Terminate a preceding line comment before emitting that comma.
+                            if prev.kind == TokenKind::LineComment {
+                                let indent = if mode == FormatMode::Pretty { depth } else { 0 };
+                                self.breaks(&gap[..comma], indent)?;
+                            }
                             self.output.push(',')?;
                             (TokenKind::Comma, &gap[comma + 1..])
                         } else {
