@@ -25,6 +25,8 @@ flate2.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Networking_WinHttp",
+    # #380：读安装器登记的安装目录（HKCU 的卸载信息），识别自定义目录的安装版。
+    "Win32_System_Registry",
     "Win32_System_Threading",
 ] }
 

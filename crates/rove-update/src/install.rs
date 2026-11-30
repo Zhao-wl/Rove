@@ -26,7 +26,8 @@
 //! 没有尝试记录 = 用户只是点了稍后，待安装记录照旧有效；有尝试记录而版本号没变 = 这次装失败了，
 //! 报告失败并把记录与下载一起清掉，用户可以明确重试。
 //!
-//! 便携版不走这条路：它只提示有新版本并打开发布页（[`is_portable`]）。
+//! 便携版不走这条路：它只提示有新版本并打开发布页（[`is_portable`]）。安装时自定义了目录的
+//! 安装版（#380）照常走这条路：Inno Setup 升级时沿用上次的安装目录，重启用的是当前 `rove.exe`。
 
 use crate::{
     log::timestamp,
@@ -41,26 +42,126 @@ use std::{
 /// 安装器里装 Rove 的目录（#76 的 `DefaultDirName={localappdata}\Programs\Rove`）。
 const INSTALL_DIR_TAIL: [&str; 2] = ["Programs", "Rove"];
 
+/// 安装器的 `AppId`（`packaging/windows/rove.iss`，由本模块的测试核对两边一致）。
+/// Inno Setup 用它命名卸载信息的注册表键：`HKCU\…\Uninstall\<AppId>_is1`。
+pub const INSTALLER_APP_ID: &str = "{8E6F6E52-1C4A-4F0B-9E2E-5C1A9E7D4B10}";
+
 /// 当前这份 Rove 是不是便携版（= 不是安装器装出来的）。
 ///
-/// 判定只看一件事：`rove.exe` 在不在 `%LOCALAPPDATA%\Programs\Rove` 下面。
-/// 便携版「解压即用」，放在哪里都行，所以**只要不在安装目录里就按便携版对待**——
-/// 宁可少装一次（提示用户自己去下载），也不要把文件覆盖到用户自己摆放的目录里。
-pub fn is_portable(exe: &Path, local_app_data: Option<&Path>) -> bool {
-    let Some(local) = local_app_data else {
-        return true;
-    };
-    let mut expected = local.to_path_buf();
-    for part in INSTALL_DIR_TAIL {
-        expected.push(part);
-    }
+/// 两种情况算安装版：`rove.exe` 在默认安装目录 `%LOCALAPPDATA%\Programs\Rove` 下面；
+/// 或者它所在的目录正是安装器在卸载信息里登记的安装目录（#380：安装时自定义了目录，
+/// 例如 `D:\Tools\Rove`）。其余一律按便携版对待——宁可少装一次（提示用户自己去下载），
+/// 也不要把文件覆盖到用户自己摆放的目录里。
+///
+/// `registered` 由调用方用 [`registered_install_dir`] 读出；这里保持纯函数，便于测试。
+pub fn is_portable(exe: &Path, local_app_data: Option<&Path>, registered: Option<&Path>) -> bool {
     let Some(dir) = exe.parent() else {
         return true;
     };
-    // 大小写不敏感地比（Windows 路径）。
-    !dir.to_string_lossy()
-        .to_lowercase()
-        .starts_with(&expected.to_string_lossy().to_lowercase())
+    let dir = normalized(dir);
+    // 默认目录本身或它的子目录（沿用 #149 的判定）。按路径分量比：`Programs\Rove2`
+    // 这样的兄弟目录不算，否则会对一份装不到的副本跑安装器。
+    let in_default = local_app_data.is_some_and(|local| {
+        let expected = normalized(&install_dir(local));
+        dir == expected || dir.starts_with(&format!("{expected}\\"))
+    });
+    // 登记的目录必须完全相同：安装器把 rove.exe 直接放在 {app} 下。
+    let in_registered = registered.is_some_and(|reg| dir == normalized(reg));
+    !(in_default || in_registered)
+}
+
+/// 大小写不敏感（Windows 路径）、分隔符统一成 `\`、去掉末尾的分隔符（`InstallLocation` 以 `\` 结尾）。
+fn normalized(path: &Path) -> String {
+    let normalized = path
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase();
+    if let Some(unc) = normalized.strip_prefix(r"\\?\unc\") {
+        return format!(r"\\{unc}");
+    }
+    if let Some(drive) = normalized.strip_prefix(r"\\?\") {
+        if drive.as_bytes().get(1..3) == Some(b":\\") {
+            return drive.to_owned();
+        }
+    }
+    normalized
+}
+
+/// 安装器登记的安装目录：`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<AppId>_is1`
+/// 的 `InstallLocation`。没有安装过、已经卸载或读不到时为 `None`。
+///
+/// 只读 HKCU：为所有用户安装（HKLM）的副本升级要 UAC，走不了无人值守的静默升级，
+/// 继续按便携版对待。
+#[cfg(windows)]
+pub fn registered_install_dir() -> Option<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows::{
+        core::PCWSTR,
+        Win32::{
+            Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS},
+            System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ},
+        },
+    };
+    let wide = |s: &str| -> Vec<u16> { std::ffi::OsStr::new(s).encode_wide().chain([0]).collect() };
+    let key = wide(&format!(
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{INSTALLER_APP_ID}_is1"
+    ));
+    let value = wide("InstallLocation");
+    let mut bytes = 0u32;
+    // SAFETY: 两个字符串都以 0 结尾、在调用期间存活；这一次只取长度。
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut bytes),
+        )
+    };
+    if status != ERROR_SUCCESS || bytes < 2 {
+        return None;
+    }
+    // 两次调用之间值可能变长（重新安装到更长的目录）：ERROR_MORE_DATA 时 `bytes` 已更新为
+    // 所需大小，按它重新分配再读，最多试三次。
+    let mut buffer = Vec::new();
+    let mut read = false;
+    for _ in 0..3 {
+        buffer = vec![0u16; (bytes as usize).div_ceil(2)];
+        // SAFETY: 缓冲区的字节容量不小于传入的 `bytes`；RegGetValueW 保证 REG_SZ 结果以 0 结尾。
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                PCWSTR(key.as_ptr()),
+                PCWSTR(value.as_ptr()),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buffer.as_mut_ptr().cast()),
+                Some(&mut bytes),
+            )
+        };
+        if status == ERROR_SUCCESS {
+            read = true;
+            break;
+        }
+        if status != ERROR_MORE_DATA {
+            return None;
+        }
+    }
+    if !read {
+        return None;
+    }
+    let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len]));
+    (!path.as_os_str().is_empty()).then_some(path)
+}
+
+/// 非 Windows 没有安装器。
+#[cfg(not(windows))]
+pub fn registered_install_dir() -> Option<PathBuf> {
+    None
 }
 
 /// 把安装器的退出码写进文件的那一小段 `cmd` 语句。
@@ -135,7 +236,10 @@ pub fn prepare(paths: &UpdatePaths, pending: &Pending, exe: &Path) -> Result<Str
 /// 拉起安装器并安排装完重启。调用方应当在**窗口已经关掉、会话已经存好**之后调用它，
 /// 然后立刻退出进程（安装器要等 `rove.exe` 退出才能替换文件）。
 pub fn launch(paths: &UpdatePaths, pending: &Pending, exe: &Path) -> Result<()> {
-    spawn(&prepare(paths, pending, exe)?)
+    // cmd expands a variable once. Keeping the actual executable path out of the
+    // command text preserves literal percent signs in a custom installation path.
+    let command = prepare(paths, pending, Path::new("%ROVE_UPDATE_RESTART_EXE%"))?;
+    spawn(&command, exe)
 }
 
 /// 安装失败的原因（给日志、通知与「关于」对话框看的短句）。
@@ -147,12 +251,14 @@ pub fn failure_reason(exit_code: Option<i32>) -> String {
 }
 
 #[cfg(windows)]
-fn spawn(command_line: &str) -> Result<()> {
+fn spawn(command_line: &str, exe: &Path) -> Result<()> {
     use std::os::windows::process::CommandExt;
     // CREATE_NO_WINDOW：别在用户眼前闪一个黑框。
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     std::process::Command::new("cmd.exe")
+        .env("ROVE_UPDATE_RESTART_EXE", exe)
+        .raw_arg("/V:OFF")
         .raw_arg(command_line)
         .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
         .spawn()
@@ -161,7 +267,7 @@ fn spawn(command_line: &str) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn spawn(_command_line: &str) -> Result<()> {
+fn spawn(_command_line: &str, _exe: &Path) -> Result<()> {
     Err(UpdateError::Unavailable("只有 Windows 上有安装器".into()))
 }
 
@@ -303,22 +409,94 @@ mod tests {
         let local = Path::new(r"C:\Users\z\AppData\Local");
         assert!(!is_portable(
             Path::new(r"C:\Users\z\AppData\Local\Programs\Rove\rove.exe"),
-            Some(local)
+            Some(local),
+            None
         ));
         // 大小写不影响判定。
         assert!(!is_portable(
             Path::new(r"c:\users\z\appdata\local\programs\rove\rove.exe"),
-            Some(local)
+            Some(local),
+            None
         ));
         assert!(is_portable(
             Path::new(r"D:\Tools\Rove\rove.exe"),
-            Some(local)
+            Some(local),
+            None
         ));
-        assert!(is_portable(Path::new(r"D:\rove.exe"), None));
+        assert!(is_portable(Path::new(r"D:\rove.exe"), None, None));
+        // 默认目录的兄弟目录（名字前缀相同）不是安装目录。
+        for exe in [
+            r"C:\Users\z\AppData\Local\Programs\Rove2\rove.exe",
+            r"C:\Users\z\AppData\Local\Programs\Rove-portable\rove.exe",
+        ] {
+            assert!(is_portable(Path::new(exe), Some(local), None), "{exe}");
+        }
         assert_eq!(
             install_dir(local),
             Path::new(r"C:\Users\z\AppData\Local\Programs\Rove")
         );
+    }
+
+    /// #380：安装时自定义的目录以安装器登记的位置为准，其余目录仍是便携版。
+    #[test]
+    fn an_installed_build_in_a_custom_directory_is_not_portable() {
+        let local = Path::new(r"C:\Users\z\AppData\Local");
+        // `InstallLocation` 以 `\` 结尾，大小写也可能和进程路径不同。
+        let registered = Path::new(r"d:\tools\rove\");
+        assert!(!is_portable(
+            Path::new(r"D:\Tools\Rove\rove.exe"),
+            Some(local),
+            Some(registered)
+        ));
+        assert!(!is_portable(
+            Path::new(r"D:\Tools\Rove\rove.exe"),
+            None,
+            Some(registered)
+        ));
+        // 解压到别处的副本、登记目录的子目录与上级目录都还是便携版。
+        for exe in [
+            r"D:\Tools\Rove-portable\rove.exe",
+            r"D:\Tools\Rove\old\rove.exe",
+            r"D:\Tools\rove.exe",
+        ] {
+            assert!(
+                is_portable(Path::new(exe), Some(local), Some(registered)),
+                "{exe}"
+            );
+        }
+        // 默认目录的判定不受登记目录影响。
+        assert!(!is_portable(
+            Path::new(r"C:\Users\z\AppData\Local\Programs\Rove\rove.exe"),
+            Some(local),
+            Some(registered)
+        ));
+    }
+
+    /// 注册表键名里的 AppId 必须与安装器脚本一致，否则自定义目录永远读不到登记信息。
+    #[test]
+    fn the_app_id_matches_the_installer_script() {
+        let script = include_str!("../../../packaging/windows/rove.iss");
+        let app_id = script
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("AppId="))
+            .expect("rove.iss 里有 AppId");
+        // Inno Setup 里 `{{` 是转义的 `{`。
+        assert_eq!(app_id.trim().replacen("{{", "{", 1), INSTALLER_APP_ID);
+        // 自定义目录的静默升级靠安装器沿用上次的目录（清单的静默参数里没有 /DIR=）。
+        assert!(
+            script
+                .lines()
+                .any(|line| line.trim().eq_ignore_ascii_case("UsePreviousAppDir=yes")),
+            "rove.iss 必须显式写 UsePreviousAppDir=yes"
+        );
+    }
+
+    /// 本机读注册表不出错；装过安装版时读到的是一个目录（不在 CI 上断言具体值）。
+    #[test]
+    fn reading_the_registered_install_dir_does_not_fail() {
+        if let Some(dir) = registered_install_dir() {
+            assert!(dir.is_absolute(), "{}", dir.display());
+        }
     }
 
     /// 失败原因是给人看的短句，没有退出码时也说得清楚。

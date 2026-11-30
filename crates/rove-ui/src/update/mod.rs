@@ -106,7 +106,20 @@ impl UpdateService {
         );
         let exe = std::env::current_exe().unwrap_or_default();
         let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-        let portable = install::is_portable(&exe, local.as_deref());
+        let registered = install::registered_install_dir();
+        let portable = install::is_portable(&exe, local.as_deref(), registered.as_deref());
+        if updater.mode().may_connect() {
+            // #380：「检测到新版本却一直不升级」时，一眼看出是不是被判成了便携版。
+            updater.log().line(&format!(
+                "install kind: {}（exe 目录 {}，安装器登记的目录 {}）",
+                if portable { "便携版" } else { "安装版" },
+                exe.parent()
+                    .map_or_else(String::new, |d| d.display().to_string()),
+                registered
+                    .as_deref()
+                    .map_or_else(|| "无".to_string(), |d| d.display().to_string()),
+            ));
+        }
         let mut service = Self::with_updater(updater, portable);
         // 组件的位置按 #43 的规则从环境取（只有应用入口这样做）。
         service.component_roots = cs_component::Roots::current();
