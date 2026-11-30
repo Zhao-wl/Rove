@@ -121,11 +121,23 @@ fn replay(encoded: Option<(String, String)>) {
                         let follows = view.shell.status_bar.get(crate::follow_tail::FOLLOW_STATUS).is_some();
                         let at_end = view.code_view().read(cx).viewport()
                             .is_some_and(|viewport| viewport.last_line + 1 >= lines.known);
-                        let state = (lines.complete && follows && at_end && view.follow_tail.has_disk_baseline(doc.id)).then(|| (
+                        let mapped = view.metadata.files.mapped(doc.id).is_some();
+                        let ordinary = view.follow_tail.has_ordinary_baseline(doc.id);
+                        let storage_matches = if let Some((encoding, size)) = &encoded {
+                            let expected = if encoding == "gbk" { rove_buffer::Encoding::Gbk } else { rove_buffer::Encoding::Utf16Le };
+                            let huge = size == "huge";
+                            let saves = view.editing.saves.borrow();
+                            let ordinary_ready = ordinary && saves.file(doc.id).is_some_and(|file| file.disk_stamp().is_some() && file.encoding() == &expected);
+                            doc.metadata.encoding == expected && (doc.metadata.size == rove_buffer::SizeClass::Huge) == huge
+                                && if huge { mapped } else { ordinary_ready && !mapped }
+                        } else {
+                            mapped
+                        };
+                        let state = (lines.complete && follows && at_end && storage_matches && view.follow_tail.has_disk_baseline(doc.id)).then(|| (
                             doc.id, doc.text.version(), doc.text.byte_len(), lines.known,
                             view.follow_tail.counts.appends, view.follow_tail.counts.reopens, view.follow_tail.counts.metrics,
                         ));
-                        (state, format!("lines={lines:?}, follows={follows}, at_end={at_end}, reopens={}", view.follow_tail.counts.reopens))
+                        (state, format!("lines={lines:?}, follows={follows}, at_end={at_end}, encoding={:?}, size={:?}, mapped={mapped}, ordinary_baseline={ordinary}, reopens={}", doc.metadata.encoding, doc.metadata.size, view.follow_tail.counts.reopens))
                     }).map_err(|e| e.to_string())?;
                     if let (Some(value), _) = value { break value; }
                     if initial.elapsed() >= Duration::from_secs(30) {
@@ -218,7 +230,16 @@ fn replay(encoded: Option<(String, String)>) {
                     if Instant::now() >= until {
                         let _ = child.kill();
                         let output = child.wait_with_output().map_err(|e| e.to_string())?;
-                        return Err(format!("tail did not settle: {lines} vs {}; follows={follows} at_end={at_end}; writer={}", base_lines + 10_000, String::from_utf8_lossy(&output.stderr)));
+                        let disk_len = path.metadata().map(|meta| meta.len()).ok();
+                        return Err(format!(
+                            "tail did not settle: {lines} vs {}; disk_bytes={disk_len:?} visible_bytes={bytes} follows={follows} at_end={at_end} appends={appended} reopens={reopened} verified_prefix_bytes={} decoder_input_bytes={} writing_at_timeout={writing} writer_status={} stdout={} stderr={}",
+                            base_lines + 10_000,
+                            metrics.verified_prefix_bytes - base_metrics.verified_prefix_bytes,
+                            metrics.decoder_input_bytes - base_metrics.decoder_input_bytes,
+                            output.status,
+                            String::from_utf8_lossy(&output.stdout),
+                            String::from_utf8_lossy(&output.stderr),
+                        ));
                     }
                 }
                 window.update(cx, |view, _, cx| {
