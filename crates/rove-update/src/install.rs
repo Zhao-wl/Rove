@@ -39,6 +39,9 @@ use std::{
     time::SystemTime,
 };
 
+mod restart;
+pub use restart::restore_launch_arguments;
+
 /// 安装器里装 Rove 的目录（#76 的 `DefaultDirName={localappdata}\Programs\Rove`）。
 const INSTALL_DIR_TAIL: [&str; 2] = ["Programs", "Rove"];
 
@@ -256,7 +259,9 @@ fn spawn(command_line: &str, exe: &Path) -> Result<()> {
     // CREATE_NO_WINDOW：别在用户眼前闪一个黑框。
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
-    std::process::Command::new("cmd.exe")
+    let mut command = std::process::Command::new("cmd.exe");
+    restart::carry_arguments(&mut command, std::env::args_os().skip(1));
+    command
         .env("ROVE_UPDATE_RESTART_EXE", exe)
         .raw_arg("/V:OFF")
         .raw_arg(command_line)
