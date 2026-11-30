@@ -181,6 +181,34 @@ fn ctrl_f_opens_with_seed_and_escape_clears(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn find_match_count_stays_on_one_line(cx: &mut TestAppContext) {
+    let fx = Fixture::new(r#"{"editor.find.cursorMoveOnType":false}"#);
+    let query = "CheckShowJumpToBottom";
+    std::fs::write(
+        fx.folder.path().join("notes.txt"),
+        format!("{query}\n").repeat(7),
+    )
+    .unwrap();
+    let (view, cx) = fx.open(cx);
+    press("ctrl-f", cx);
+    type_text(query, cx);
+    assert_eq!(
+        label(&view, cx),
+        CountLabel::Matches {
+            index: None,
+            total: 7,
+            over_limit: false,
+        }
+    );
+
+    let count = cx.debug_bounds("find-count").unwrap();
+    let close = cx.debug_bounds("find-close").unwrap();
+    assert!(count.size.width > gpui::px(30.0), "{count:?}");
+    assert!(count.size.height <= close.size.height, "{count:?}");
+    assert_eq!(count.center().y, close.center().y);
+}
+
+#[gpui::test]
 fn long_find_query_scrolls_without_covering_controls_in_a_narrow_split(cx: &mut TestAppContext) {
     let fx = Fixture::new(r#"{"editor.find.addExtraSpaceOnTop":true}"#);
     let query = format!("{}Z", "W".repeat(80));
@@ -233,6 +261,8 @@ fn long_find_query_scrolls_without_covering_controls_in_a_narrow_split(cx: &mut 
             assert!(field.right() <= case.left());
         }
         assert!(count.top() >= field.bottom());
+        let close = cx.debug_bounds("find-close").unwrap();
+        assert!(count.size.height <= close.size.height, "{count:?}");
         for control in [
             "find-case",
             "find-word",
