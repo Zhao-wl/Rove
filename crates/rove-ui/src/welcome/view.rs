@@ -34,6 +34,8 @@ pub const START_TILES: &[(&str, &str)] = &[
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecentRow {
     pub index: usize,
+    /// 文件或文件夹名。
+    pub name: String,
     /// 完整路径（UX_SPEC §1.6）。
     pub path: String,
     pub is_folder: bool,
@@ -45,6 +47,11 @@ pub fn recent_rows(list: &RecentList) -> Vec<RecentRow> {
         .enumerate()
         .map(|(index, e)| RecentRow {
             index,
+            name: e
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| e.display()),
             path: e.display(),
             is_folder: matches!(e.kind, super::recent::RecentKind::Folder),
         })
