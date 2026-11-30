@@ -426,6 +426,68 @@ fn m4_write_byte_axis_block_comment(path: &std::path::Path, bytes: u64) {
     assert!(prefix_lines + HEAD_LINES + full_lines + 3 < rove_buffer::size::LARGE_FILE_LINES);
 }
 
+fn m4_close_size_document(
+    view: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    trace: &M4SizeTrace<'_>,
+) {
+    use crate::save::registry as save_ids;
+
+    let (group, tab, document, dirty) = view.read_with(cx, |view, _| {
+        let tab = view.editor.active().current().unwrap();
+        (
+            view.editor.focused,
+            tab.id,
+            tab.opened().unwrap().document.id,
+            tab.dirty,
+        )
+    });
+    trace.stage("tab-close-start");
+    view.update(cx, |view, cx| view.close_tab_checked(group, tab, cx));
+    trace.stage("tab-close-request-returned");
+    if dirty {
+        let key = format!("{}{}", save_ids::KEY_CLOSE, document.0);
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.shell.feedback.modal().map(|modal| modal.key.as_ref()),
+                Some(key.as_str()),
+                "脏测试文件走生产关闭确认",
+            );
+        });
+        trace.stage("tab-discard-start");
+        view.update(cx, |view, cx| {
+            // Route through the same feedback action as the rendered button so
+            // the modal is dismissed before the close event reaches the workbench.
+            view.shell
+                .feedback
+                .act(&key, save_ids::ACTION_DONT_SAVE)
+                .unwrap();
+            cx.notify();
+        });
+        trace.stage("tab-discard-returned");
+        wait_tail(cx, |cx| {
+            view.read_with(cx, |view, _| {
+                view.shell.feedback.modal().is_none()
+                    && view.open_document(document).is_none()
+                    && !view.editor.highlighting(document)
+            })
+        });
+        trace.stage("tab-discard-modal-cleared");
+    }
+    view.read_with(cx, |view, _| {
+        assert!(
+            view.shell.feedback.modal().is_none(),
+            "测试标签关闭后没有模态框保留焦点"
+        );
+        assert!(view.open_document(document).is_none(), "已关闭测试标签");
+        assert!(
+            !view.editor.highlighting(document),
+            "最后一个标签关闭后移除语法任务"
+        );
+    });
+    trace.stage("tab-closed-analysis-released");
+}
+
 fn m4_read_canonical_dir(variable: &str) -> PathBuf {
     let path = std::env::var_os(variable).unwrap_or_else(|| panic!("缺少 {variable}"));
     let path = std::fs::canonicalize(path).unwrap_or_else(|e| panic!("{variable} 无法解析：{e}"));
@@ -520,9 +582,12 @@ fn m4_scenario_24_real_workspace_threshold_probe(cx: &mut TestAppContext) {
     std::fs::write(&by_lines, text).unwrap();
     trace.stage("fixtures-ready");
     trace.stage("window-start");
-    let (view, cx) = cx.add_window_view(|_, cx| {
-        Workbench::with_settings(root, Instant::now(), LayoutStore::disabled(), settings, cx)
-            .unwrap()
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view =
+            Workbench::with_settings(root, Instant::now(), LayoutStore::disabled(), settings, cx)
+                .unwrap();
+        edit_host::attach_close_confirmation(&mut view, window, cx);
+        view
     });
     trace.stage("window-created");
     cx.run_until_parked();
@@ -541,6 +606,7 @@ fn m4_scenario_24_real_workspace_threshold_probe(cx: &mut TestAppContext) {
         let axis_trace = M4SizeTrace { axis, ..trace };
         m4_check_large(&view, cx, resource, optimize, Some(&axis_trace));
         println!("M4_SIZE_PROJECT {project} optimize={optimize} axis={axis} boundary={expected} result=ok");
+        m4_close_size_document(&view, cx, &axis_trace);
     }
     if selected_axis
         .as_deref()
@@ -554,5 +620,28 @@ fn m4_scenario_24_real_workspace_threshold_probe(cx: &mut TestAppContext) {
         println!(
             "M4_SIZE_PROJECT {project} optimize={optimize} axis=huge-default boundary={DEFAULT_HUGE_FILE_BYTES} result=ok"
         );
+        m4_close_size_document(&view, cx, &axis_trace);
     }
+
+    trace.stage("window-close-start");
+    assert!(cx.simulate_close(), "生产关闭回调应接受关闭已清空的工作台");
+    trace.stage("window-close-accepted");
+    let handle = cx.update(|window, _| {
+        let handle = window.window_handle();
+        window.remove_window();
+        handle
+    });
+    assert!(handle.update(&mut cx.cx, |_, _, _| ()).is_err());
+    trace.stage("window-removed");
+
+    trace.stage("workbench-drop-start");
+    drop(view);
+    trace.stage("workbench-drop-returned");
+    trace.stage("fixture-dir-drop-start");
+    drop(fixtures);
+    trace.stage("fixture-dir-drop-returned");
+    trace.stage("user-dir-drop-start");
+    drop(user);
+    trace.stage("user-dir-drop-returned");
+    trace.stage("test-body-complete");
 }
