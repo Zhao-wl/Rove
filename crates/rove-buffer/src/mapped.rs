@@ -164,15 +164,15 @@ impl BackingPath {
     }
 
     fn wait_for_rename(&self, generation: u64, readers: &Weak<Shared>) -> bool {
-        let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
-        while current.1 == generation && readers.strong_count() != 0 {
-            // Dropping the last snapshot cancels an indexer even if no rename ever arrives.
-            current = self
-                .renamed
-                .wait_timeout(current, Duration::from_secs(1))
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
-        }
+        let current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        // A writer may release an exclusive handle without a rename notification.
+        // Retry that same path after the timeout, or the new path as soon as it arrives.
+        let _wait = self
+            .renamed
+            .wait_timeout_while(current, Duration::from_secs(1), |current| {
+                current.1 == generation && readers.strong_count() != 0
+            })
+            .unwrap_or_else(|e| e.into_inner());
         readers.strong_count() != 0
     }
 }
@@ -982,6 +982,15 @@ mod tests {
 
     #[test]
     fn indexing_short_reads_do_not_publish_missing_lines_before_a_rename_is_delivered() {
+        check_indexing_resumes_after_short_read(true);
+    }
+
+    #[test]
+    fn indexing_retries_when_the_original_path_becomes_readable_without_notification() {
+        check_indexing_resumes_after_short_read(false);
+    }
+
+    fn check_indexing_resumes_after_short_read(notify_rename: bool) {
         let dir = tempfile::tempdir().unwrap();
         let old = dir.path().join("old.log");
         let new = dir.path().join("new.log");
@@ -1004,7 +1013,12 @@ mod tests {
         let text = MappedText::start(path, encoding, stamp, storage, len, LineIndex::new(), 0);
         assert_eq!(text.lines().indexed_bytes, ByteOffset(0));
         assert!(!text.wait_complete(Duration::from_millis(30)).complete);
-        text.follow_rename(&new);
+        if notify_rename {
+            text.follow_rename(&new);
+        } else {
+            std::fs::remove_file(&old).unwrap();
+            std::fs::rename(&new, &old).unwrap();
+        }
         let count = text.wait_complete(Duration::from_secs(10));
         assert!(count.complete);
         assert_eq!(count.known, 150_001);
