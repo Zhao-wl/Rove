@@ -236,7 +236,10 @@ pub fn prepare(paths: &UpdatePaths, pending: &Pending, exe: &Path) -> Result<Str
 /// 拉起安装器并安排装完重启。调用方应当在**窗口已经关掉、会话已经存好**之后调用它，
 /// 然后立刻退出进程（安装器要等 `rove.exe` 退出才能替换文件）。
 pub fn launch(paths: &UpdatePaths, pending: &Pending, exe: &Path) -> Result<()> {
-    spawn(&prepare(paths, pending, exe)?)
+    // cmd expands a variable once. Keeping the actual executable path out of the
+    // command text preserves literal percent signs in a custom installation path.
+    let command = prepare(paths, pending, Path::new("%ROVE_UPDATE_RESTART_EXE%"))?;
+    spawn(&command, exe)
 }
 
 /// 安装失败的原因（给日志、通知与「关于」对话框看的短句）。
@@ -248,12 +251,14 @@ pub fn failure_reason(exit_code: Option<i32>) -> String {
 }
 
 #[cfg(windows)]
-fn spawn(command_line: &str) -> Result<()> {
+fn spawn(command_line: &str, exe: &Path) -> Result<()> {
     use std::os::windows::process::CommandExt;
     // CREATE_NO_WINDOW：别在用户眼前闪一个黑框。
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     std::process::Command::new("cmd.exe")
+        .env("ROVE_UPDATE_RESTART_EXE", exe)
+        .raw_arg("/V:OFF")
         .raw_arg(command_line)
         .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
         .spawn()
@@ -262,7 +267,7 @@ fn spawn(command_line: &str) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn spawn(_command_line: &str) -> Result<()> {
+fn spawn(_command_line: &str, _exe: &Path) -> Result<()> {
     Err(UpdateError::Unavailable("只有 Windows 上有安装器".into()))
 }
 
