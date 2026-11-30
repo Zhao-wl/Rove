@@ -42,6 +42,8 @@ Windows IP Helper 在该轮试跑采样 645 次，未观察到非回环或无法
 
 Windows 11 上的候选 `eb5d017` 实窗完整显示了 `UnifyWorldBossNameplate.Para(`。独立复核核对了左侧源码和行号、右侧选中的引用，以及历史正确帧。实窗截图为 `netwatch-layout-eb5d017-20261201-040652984229/scene09-large-peek-real-preview-5.png`，SHA-256 为 `e6a178f27f506ffa5c13e0e3bc8f9de9b75e6c670e1cbf95882bd5c64b086236`。目标行较历史帧上移 3 个物理像素，原观察器停在此处，因此大型工程这一轮只确认目标列修复。中型工程在同一会话中完成了场景 9 的后续导航。
 
+同一候选的后续会话 `netwatch-layout-eb5d017-20261201-050413297936` 完成了大型工程从 Peek 到主编辑器的跳转。独立复核确认连续六帧的主编辑器面包屑均指向 `Assets/X1/ScriptGame/Map/MapEntity/MapWorldBoss/RMapWorldBoss.cs`，状态栏为第 382 行、第 57 列，正文选中 `Para` 四个字符，与源码和生产索引一致。最后一帧 `scene09-large-peek-target-5.png` 的 SHA-256 为 `12340283dec0e32337a9aa0a9f57da48d3ca66dc321a27ea2bd764c166731bc5`。作为负对照，跳转前帧虽已在 Peek 显示目标，主编辑器仍在原文件第 76 行、第 61 列。大型场景 9 的自动回执因面包屑 OCR 误读而停在跳转后，记为部分完成。
+
 集成提交 `74a24e7` 通过格式检查和全工作区严格 Clippy。全工作区 97 组测试共 2,515 项通过、0 项失败、29 项忽略。
 
 ### 五层装饰同窗滚动
