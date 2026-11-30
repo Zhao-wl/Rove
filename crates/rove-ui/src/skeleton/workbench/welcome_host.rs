@@ -891,58 +891,129 @@ impl Workbench {
         tab: TabId,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let tile = self.ui_color("welcomePage.tileBackground");
-        let hover = self.ui_color("welcomePage.tileHoverBackground");
         let background = self.ui_color("welcomePage.background");
-        // 只用登记过的 welcomePage.* 与工作台已登记的标签前景色（#16 的 P0 键）。
-        let muted = self.ui_color("tab.inactiveForeground");
-        let link = self.ui_color("tab.activeForeground");
-        let mut start = div().flex().flex_col().gap_2();
-        for (i, (text, command)) in page::START_TILES.iter().enumerate() {
-            let command = *command;
-            let keys = crate::keys::key_label(command, cx).unwrap_or_default();
+        let tile = self.ui_color("welcomePage.tileBackground");
+        let tile_hover = self.ui_color("welcomePage.tileHoverBackground");
+        let row_hover = self.ui_color("list.hoverBackground");
+        let foreground = self.ui_color("foreground");
+        let muted = self.ui_color("descriptionForeground");
+        let accent = self.ui_color("textLink.foreground");
+        let codicon = crate::outline::view::codicon;
+
+        let mut start = div().flex().flex_wrap().gap_3();
+        for (i, &(text, command)) in page::START_TILES.iter().enumerate() {
+            let keys = crate::keys::key_label(command, cx);
+            let icon = if command == reg::OPEN_FOLDER {
+                "folder-opened"
+            } else {
+                "file"
+            };
             start = start.child(
                 div()
                     .id(SharedString::from(format!("welcome-start-{i}")))
+                    .debug_selector(|| format!("welcome-start-{i}"))
                     .flex()
-                    .gap_2()
-                    .px_3()
-                    .py_1()
-                    .cursor_pointer()
+                    .flex_basis(px(220.0))
+                    .flex_grow()
+                    .min_w_0()
+                    .min_h(px(68.0))
+                    .items_center()
+                    .gap_3()
+                    .rounded_md()
+                    .px_4()
+                    .py_3()
                     .bg(tile)
-                    .hover(move |s| s.bg(hover))
-                    .child(self.label(text, &[]))
-                    .child(div().text_color(muted).child(keys))
+                    .hover(move |s| s.bg(tile_hover))
+                    .cursor_pointer()
+                    .child(codicon(icon, px(20.0), Some(accent)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(self.label(text, &[])),
+                            )
+                            .when_some(keys, |s, keys| {
+                                s.child(div().text_xs().text_color(muted).child(keys))
+                            }),
+                    )
                     .on_click(
                         cx.listener(move |v, _, window, cx| v.welcome_command(command, window, cx)),
                     ),
             );
         }
-        let mut recent = div().flex().flex_col().gap_1();
+
+        let tooltip_bg = self.ui_color("editorHoverWidget.background");
+        let tooltip_fg = self.ui_color("editorHoverWidget.foreground");
+        let tooltip_border = self.ui_color("editorHoverWidget.border");
         let rows = page::recent_rows(&self.welcome.recent);
+        let mut recent = div().flex().flex_col().gap_1();
         if rows.is_empty() {
             recent = recent.child(
                 div()
+                    .rounded_md()
+                    .bg(tile)
+                    .px_4()
+                    .py_3()
                     .text_color(muted)
-                    .child(self.label("welcome.noRecent", &[])),
+                    .child(self.label("welcome.recent.empty", &[])),
             );
         }
         for item in rows {
             let index = item.index;
-            let path = item.path.clone();
+            let path = item.path;
+            let tooltip_path = path.clone();
+            let remove_label = self.label("welcome.remove", &[]);
+            let icon = if item.is_folder { "folder" } else { "file" };
             recent = recent.child(
                 div()
                     .flex()
-                    .gap_2()
                     .items_center()
+                    .gap_1()
                     .child(
                         div()
                             .id(SharedString::from(format!("welcome-recent-{index}")))
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_3()
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
                             .cursor_pointer()
-                            .text_color(link)
-                            .hover(move |s| s.bg(hover))
-                            // 显示完整路径（UX_SPEC §1.6）。
-                            .child(path)
+                            .hover(move |s| s.bg(row_hover))
+                            .child(codicon(icon, px(16.0), Some(muted)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .child(item.name),
+                                    )
+                                    .child(
+                                        div().truncate().text_xs().text_color(muted).child(path),
+                                    ),
+                            )
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| WelcomeTooltip {
+                                    text: tooltip_path.clone().into(),
+                                    background: tooltip_bg,
+                                    foreground: tooltip_fg,
+                                    border: tooltip_border,
+                                })
+                                .into()
+                            })
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 let entry = v.welcome.recent.entries().get(index).cloned();
                                 if let Some(entry) = entry {
@@ -953,26 +1024,65 @@ impl Workbench {
                     .child(
                         div()
                             .id(SharedString::from(format!("welcome-remove-{index}")))
+                            .debug_selector(|| format!("welcome-remove-{index}"))
+                            .flex()
+                            .flex_shrink_0()
+                            .size(px(32.0))
+                            .items_center()
+                            .justify_center()
+                            .rounded_md()
                             .cursor_pointer()
                             .text_color(muted)
-                            .child(self.label("welcome.remove", &[]))
+                            .hover(move |s| s.bg(row_hover).text_color(foreground))
+                            .child(codicon("close", px(14.0), None))
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| WelcomeTooltip {
+                                    text: remove_label.clone().into(),
+                                    background: tooltip_bg,
+                                    foreground: tooltip_fg,
+                                    border: tooltip_border,
+                                })
+                                .into()
+                            })
                             .on_click(cx.listener(move |v, _, _, cx| v.remove_recent(index, cx))),
                     ),
             );
         }
-        recent = recent.child(
-            div()
-                .id(SharedString::from(format!(
-                    "welcome-more-{}-{tab}",
-                    group.0
-                )))
-                .cursor_pointer()
-                .text_color(link)
-                .child(self.label("welcome.more", &[]))
-                .on_click(
-                    cx.listener(|v, _, window, cx| v.welcome_command(reg::OPEN_RECENT, window, cx)),
-                ),
-        );
+        let recent_heading = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(self.label("welcome.section.recent", &[])),
+            )
+            .when(!self.welcome.recent.is_empty(), |header| {
+                header.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "welcome-more-{}-{tab}",
+                            group.0
+                        )))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .rounded_md()
+                        .px_2()
+                        .py_1()
+                        .cursor_pointer()
+                        .text_color(accent)
+                        .hover(move |s| s.bg(row_hover))
+                        .child(self.label("welcome.more", &[]))
+                        .child(codicon("chevron-right", px(14.0), None))
+                        .on_click(cx.listener(|v, _, window, cx| {
+                            v.welcome_command(reg::OPEN_RECENT, window, cx)
+                        })),
+                )
+            });
+
         let checked = page::show_on_startup(&*self.settings);
         let checkbox = div()
             .id(SharedString::from(format!(
@@ -980,8 +1090,14 @@ impl Workbench {
                 group.0
             )))
             .flex()
+            .items_center()
             .gap_2()
+            .rounded_md()
+            .px_2()
+            .py_1()
             .cursor_pointer()
+            .text_color(muted)
+            .hover(move |s| s.bg(row_hover).text_color(foreground))
             .child(self.label(
                 if checked {
                     "list.checkbox.checked"
@@ -992,26 +1108,82 @@ impl Workbench {
             ))
             .child(self.label("welcome.showOnStartup", &[]))
             .on_click(cx.listener(move |v, _, _, cx| v.set_show_on_startup(!checked, cx)));
+
         div()
+            .id(SharedString::from(format!(
+                "welcome-page-{}-{tab}",
+                group.0
+            )))
             .absolute()
             .inset_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_4()
-            .p_8()
+            .items_center()
             .bg(background)
-            .child(div().text_xl().child(self.label("welcome.heading", &[])))
+            .text_color(foreground)
             .child(
                 div()
-                    .text_color(muted)
-                    .child(self.label("welcome.subtitle", &[])),
+                    .w_full()
+                    .max_w(px(720.0))
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .gap_6()
+                    .px_6()
+                    .pt_8()
+                    .pb_6()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(38.0))
+                                    .line_height(px(46.0))
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .child(self.label("welcome.heading", &[])),
+                            )
+                            .child(
+                                div()
+                                    .text_color(muted)
+                                    .child(self.label("welcome.subtitle", &[])),
+                            ),
+                    )
+                    .child(start)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(recent_heading)
+                            .child(recent),
+                    )
+                    .child(div().flex().child(checkbox)),
             )
-            .child(div().child(self.label("welcome.section.start", &[])))
-            .child(start)
-            .child(div().child(self.label("welcome.section.recent", &[])))
-            .child(recent)
-            .child(checkbox)
             .into_any_element()
+    }
+}
+
+struct WelcomeTooltip {
+    text: SharedString,
+    background: gpui::Hsla,
+    foreground: gpui::Hsla,
+    border: gpui::Hsla,
+}
+
+impl Render for WelcomeTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(520.0))
+            .px_2()
+            .py_1()
+            .bg(self.background)
+            .text_color(self.foreground)
+            .border_1()
+            .border_color(self.border)
+            .child(self.text.clone())
     }
 }
 

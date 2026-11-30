@@ -174,6 +174,34 @@ fn the_welcome_page_can_be_reopened_by_command(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn welcome_start_cards_stack_when_the_editor_is_narrow(cx: &mut TestAppContext) {
+    let fx = Fixture::new("{}");
+    let (_, cx) = fx.open_empty(cx);
+
+    let resize = |cx: &mut VisualTestContext, width| {
+        cx.simulate_resize(gpui::size(px(width), px(650.0)));
+        cx.update(|window, cx| {
+            window.refresh();
+            cx.refresh_windows();
+        });
+        cx.run_until_parked();
+    };
+
+    resize(cx, 1100.0);
+    let file = cx.debug_bounds("welcome-start-0").unwrap();
+    let folder = cx.debug_bounds("welcome-start-1").unwrap();
+    assert_eq!(file.origin.y, folder.origin.y);
+    assert!(folder.origin.x > file.origin.x);
+    assert!(folder.right() - file.origin.x <= px(720.0));
+
+    resize(cx, 425.0);
+    let file = cx.debug_bounds("welcome-start-0").unwrap();
+    let folder = cx.debug_bounds("welcome-start-1").unwrap();
+    assert_eq!(file.origin.x, folder.origin.x);
+    assert!(folder.origin.y >= file.bottom());
+}
+
 // ---------------------------------------------------------------- 最近打开
 
 #[gpui::test]
@@ -190,6 +218,7 @@ fn recent_list_shows_full_paths_is_removable_and_survives_a_restart(cx: &mut Tes
         let rows = page::recent_rows(v.recent_entries());
         assert_eq!(rows.len(), 2);
         // 完整路径，最近的在最前。
+        assert_eq!(rows[0].name, "sub");
         assert_eq!(rows[0].path, other.display().to_string());
         assert!(rows[0].is_folder);
     });
@@ -200,7 +229,11 @@ fn recent_list_shows_full_paths_is_removable_and_survives_a_restart(cx: &mut Tes
         assert_eq!(v.recent_entries().entries()[0].path, other);
     });
     // 从列表中移除后也落盘。
-    restarted.update(cx, |v, cx| v.remove_recent(0, cx));
+    let remove = cx
+        .debug_bounds("welcome-remove-0")
+        .expect("最近记录上的移除按钮");
+    cx.simulate_click(remove.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
     let (again, cx) = fx.open_empty(cx);
     again.read_with(cx, |v, _| {
         assert_eq!(v.recent_entries().entries().len(), 1);
