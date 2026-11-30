@@ -249,14 +249,21 @@ fn replay(encoded: Option<(String, String)>) {
                     window.update(cx, |view, _, _| {
                         let document = view.active_large_file_document().unwrap();
                         let huge = document.metadata.size == rove_buffer::SizeClass::Huge;
-                        assert_eq!(huge, size == "huge");
+                        if huge != (size == "huge") {
+                            return Err(format!("unexpected final size class: {:?}", document.metadata.size));
+                        }
                         let expected = row.repeat(8192 + 10000);
                         let range = rove_base::Span::new(rove_base::ByteOffset(0), rove_base::ByteOffset(document.text.byte_len())).unwrap();
                         let mut actual = String::new();
-                        document.text.visit_chunks(range, &mut |chunk| actual.push_str(chunk)).unwrap();
-                        assert_eq!(actual, expected);
+                        document.text.visit_chunks(range, &mut |chunk| actual.push_str(chunk)).map_err(|e| e.to_string())?;
+                        if actual != expected {
+                            let mismatch = actual.bytes().zip(expected.bytes()).position(|(a, b)| a != b)
+                                .unwrap_or(actual.len().min(expected.len()));
+                            return Err(format!("final UTF-8 text differs at byte {mismatch}; actual_bytes={} expected_bytes={}", actual.len(), expected.len()));
+                        }
                         println!("R381_NATIVE encoding={encoding} size={size} raw_bytes={} utf8_bytes={}", path.metadata().unwrap().len(), actual.len());
-                    }).map_err(|e| e.to_string())?;
+                        Ok(())
+                    }).map_err(|e| e.to_string())??;
                     return Ok(samples);
                 }
                 let mut rotation = Command::new("python")

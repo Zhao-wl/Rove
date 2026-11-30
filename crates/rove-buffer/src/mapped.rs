@@ -583,14 +583,11 @@ impl MappedText {
         while from < end {
             let boundary = (from / PAGE_BYTES + 1) * PAGE_BYTES;
             let mut to = end.min(boundary);
-            if to < end {
-                let limit = from.max(to.saturating_sub(3));
-                while to > limit && !self.is_boundary(to as usize) {
-                    to -= 1;
-                }
-                if to == from {
-                    to = end.min(from + 4);
-                }
+            // Keep a scalar crossing the page in this chunk. Up to three
+            // continuation bytes fit in the backing page's lookahead.
+            let limit = end.min(to.saturating_add(3));
+            while to < limit && !self.is_boundary(to as usize) {
+                to += 1;
             }
             let keep_going = self.storage.with_range(from..to, |bytes| {
                 if bytes.len() as u64 != to - from {
@@ -963,6 +960,24 @@ mod tests {
 
     fn span(start: u64, end: u64) -> ByteRange {
         Span::new(ByteOffset(start), ByteOffset(end)).unwrap()
+    }
+
+    #[test]
+    fn visiting_pages_preserves_adjacent_multibyte_characters() {
+        for scalar in ["é", "行", "🦀"] {
+            for before_boundary in 1..scalar.len() {
+                let prefix = "a".repeat(PAGE_BYTES as usize - before_boundary);
+                let expected = format!("{prefix}{scalar}日志");
+                let (_dir, text) = open(expected.as_bytes());
+                assert_eq!(
+                    collect(
+                        text.as_ref(),
+                        span(prefix.len() as u64, expected.len() as u64)
+                    ),
+                    format!("{scalar}日志")
+                );
+            }
+        }
     }
 
     #[test]
