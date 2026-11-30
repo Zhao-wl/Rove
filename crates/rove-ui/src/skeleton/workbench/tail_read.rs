@@ -6,8 +6,8 @@ use rove_buffer::{
     open_follow_file,
     save::{
         tail::{
-            extend_disk_hash, utf8_append, LineEndingCounts, ReadChange, TailFingerprint,
-            Utf8Append,
+            extend_disk_hash, AppendMetrics, DecodedAppend, LineEndingCounts, ReadChange,
+            TailFingerprint,
         },
         DiskStamp,
     },
@@ -21,6 +21,7 @@ pub(super) struct OrdinaryBaseline {
     stamp: DiskStamp,
     fingerprint: TailFingerprint,
     endings: Option<LineEndingCounts>,
+    may_end_in_partial_character: bool,
 }
 
 #[derive(Clone, Default)]
@@ -112,7 +113,7 @@ pub(super) struct ReadJob {
     pub ordinary: Option<OrdinaryBaseline>,
     pub saved: Option<DiskStamp>,
     pub clean: bool,
-    /// Only a clean UTF-8 editing session can consume a suffix as an external edit.
+    /// Only a clean session with an independently decodable suffix can consume a suffix as an external edit.
     pub can_append: bool,
 }
 
@@ -125,12 +126,13 @@ pub(super) enum Change {
     OrdinaryAppend {
         base: DiskStamp,
         next: DiskStamp,
-        suffixed: String,
+        suffixed: DecodedAppend,
         endings: LineEndingCounts,
     },
 }
 
 pub(super) struct ReadResult {
+    pub metrics: AppendMetrics,
     pub origin: Version,
     pub storage_ready: bool,
     pub watch: PathWatch,
@@ -153,8 +155,9 @@ pub(super) fn read(mut job: ReadJob) -> ReadResult {
         }
         ready
     });
+    let mut metrics = AppendMetrics::default();
     let changes = if storage_ready {
-        let result = apply(&mut job);
+        let result = apply(&mut job, &mut metrics);
         #[cfg(windows)]
         let result = result.and_then(|change| {
             job.watch
@@ -173,6 +176,7 @@ pub(super) fn read(mut job: ReadJob) -> ReadResult {
         other => other,
     };
     ReadResult {
+        metrics,
         origin: job.document.text.version(),
         storage_ready,
         watch: job.watch,
@@ -182,11 +186,11 @@ pub(super) fn read(mut job: ReadJob) -> ReadResult {
     }
 }
 
-fn apply(job: &mut ReadJob) -> Result<Change> {
+fn apply(job: &mut ReadJob, metrics: &mut AppendMetrics) -> Result<Change> {
     let force = job.request == ReloadRequest::ReopenPath;
     if let Some(mapped) = job.mapped.as_ref() {
         if !force {
-            match mapped.reload_append(job.watch.generation().is_some())? {
+            match mapped.reload_append_measured(true, metrics)? {
                 Some(Reload::Unchanged) => return Ok(Change::Unchanged),
                 Some(Reload::Appended(next)) => {
                     next.wait_complete(std::time::Duration::from_millis(50));
@@ -197,17 +201,17 @@ fn apply(job: &mut ReadJob) -> Result<Change> {
                 Some(Reload::Replaced(_)) | None => {}
             }
         }
-        return opened(job);
+        return opened(job, metrics);
     }
 
     let mut file = File::open(&job.path)?;
     let metadata = file.metadata()?;
     if metadata.len() >= job.policy.huge_bytes && job.clean {
-        return opened(job);
+        return opened(job, metrics);
     }
     if force {
         job.ordinary = None;
-        let change = ordinary_full(job)?;
+        let change = ordinary_full(job, metrics)?;
         if let Change::Disk(stamp, _) = &change {
             if job.saved.as_ref() == Some(stamp) && stamp.same_metadata(&metadata) {
                 job.ordinary = capture_ordinary_baseline(job, &mut file, stamp)?;
@@ -235,18 +239,20 @@ fn apply(job: &mut ReadJob) -> Result<Change> {
                 stamp: saved.clone(),
                 fingerprint: TailFingerprint::capture(&mut file)?,
                 endings: None,
+                may_end_in_partial_character: false,
             });
             if job.request == ReloadRequest::PollPath {
                 return Ok(Change::Unchanged);
             }
         }
-        let change = ordinary_full(job)?;
+        let change = ordinary_full(job, metrics)?;
         if let Change::Disk(stamp, _) = &change {
             if stamp.same_metadata(&file.metadata()?) {
                 job.ordinary = Some(OrdinaryBaseline {
                     stamp: stamp.clone(),
                     fingerprint: TailFingerprint::capture(&mut file)?,
                     endings: None,
+                    may_end_in_partial_character: false,
                 });
             }
         }
@@ -258,11 +264,11 @@ fn apply(job: &mut ReadJob) -> Result<Change> {
         .is_none_or(|current| current.stamp != *saved || current.endings.is_none())
     {
         if !saved.same_metadata(&metadata) {
-            return ordinary_full(job);
+            return ordinary_full(job, metrics);
         }
         job.ordinary = capture_ordinary_baseline(job, &mut file, saved)?;
         if job.ordinary.is_none() {
-            return ordinary_full(job);
+            return ordinary_full(job, metrics);
         }
     }
     let current = job.ordinary.as_mut().unwrap();
@@ -274,38 +280,49 @@ fn apply(job: &mut ReadJob) -> Result<Change> {
         ReadChange::Unchanged => Ok(Change::Unchanged),
         ReadChange::Replaced => {
             job.ordinary = None;
-            ordinary_full(job)
+            ordinary_full(job, metrics)
         }
         ReadChange::Appended { bytes, next } => {
-            if job.watch.generation().is_none()
-                && !current
-                    .fingerprint
-                    .matches_prefix(&mut file, current.stamp.hash)?
-            {
+            if current.may_end_in_partial_character {
                 job.ordinary = None;
-                return ordinary_full(job);
+                return ordinary_full(job, metrics);
             }
-            let text = match utf8_append(&bytes) {
-                Utf8Append::Complete(text) => text,
-                Utf8Append::Incomplete => return Ok(Change::Unchanged),
-                Utf8Append::Invalid => {
-                    job.ordinary = None;
-                    return ordinary_full(job);
-                }
+            let matches = current
+                .fingerprint
+                .matches_prefix(&mut file, current.stamp.hash)?;
+            metrics.verified_prefix_bytes += current.stamp.len;
+            if !matches {
+                job.ordinary = None;
+                return ordinary_full(job, metrics);
+            }
+            metrics.decoder_input_bytes += bytes.len() as u64;
+            let Some(suffix) = DecodedAppend::decode(&job.document.metadata.encoding, &bytes)
+            else {
+                job.ordinary = None;
+                return ordinary_full(job, metrics);
             };
-            let stamp = next.disk_stamp(extend_disk_hash(current.stamp.hash, &bytes));
+            metrics.decoded_utf8_bytes += suffix.text.len() as u64;
+            if suffix.raw_len == 0 {
+                return Ok(Change::Unchanged);
+            }
+            let next = next.before_incomplete_suffix(&mut file, bytes.len() - suffix.raw_len)?;
+            let stamp = next.disk_stamp(extend_disk_hash(
+                current.stamp.hash,
+                &bytes[..suffix.raw_len],
+            ));
             let mut endings = current.endings.unwrap();
-            endings.add(text);
+            endings.add(&suffix.text);
             let change = Change::OrdinaryAppend {
                 base: current.stamp.clone(),
                 next: stamp.clone(),
-                suffixed: text.to_owned(),
+                suffixed: suffix,
                 endings,
             };
             *current = OrdinaryBaseline {
                 stamp,
                 fingerprint: next,
                 endings: Some(endings),
+                may_end_in_partial_character: false,
             };
             Ok(change)
         }
@@ -322,21 +339,29 @@ fn capture_ordinary_baseline(
         return Ok(None);
     }
     let mut endings = LineEndingCounts::default();
+    let mut may_end_in_partial_character = false;
     if job.can_append {
         let text = job.document.text.as_ref();
         text.visit_chunks(
             Span::new(ByteOffset(0), ByteOffset(text.byte_len()))?,
-            &mut |chunk| endings.add(chunk),
+            &mut |chunk| {
+                endings.add(chunk);
+                if !chunk.is_empty() {
+                    may_end_in_partial_character = chunk.ends_with('\u{fffd}');
+                }
+            },
         )?;
     }
     Ok(Some(OrdinaryBaseline {
         stamp: saved.clone(),
         fingerprint,
         endings: job.can_append.then_some(endings),
+        may_end_in_partial_character,
     }))
 }
 
-fn opened(job: &ReadJob) -> Result<Change> {
+fn opened(job: &ReadJob, metrics: &mut AppendMetrics) -> Result<Change> {
+    metrics.full_read_attempts += 1;
     let mut options = LoadOptions::new(&job.document.metadata.language, job.settings.as_ref());
     options.read_only = job
         .document
@@ -353,7 +378,8 @@ fn opened(job: &ReadJob) -> Result<Change> {
     Ok(Change::Reopened(opened))
 }
 
-fn ordinary_full(job: &ReadJob) -> Result<Change> {
+fn ordinary_full(job: &ReadJob, metrics: &mut AppendMetrics) -> Result<Change> {
+    metrics.full_read_attempts += 1;
     let Some((stamp, bytes)) = DiskStamp::read(&job.path)? else {
         return Ok(Change::Missing);
     };

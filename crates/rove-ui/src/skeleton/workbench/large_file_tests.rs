@@ -1310,6 +1310,46 @@ fn r66_ordinary_tail_appends_and_custom_command_bindings_work(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn followed_ordinary_growth_with_a_middle_rewrite_updates_jump_offsets(cx: &mut TestAppContext) {
+    use std::io::{Seek, SeekFrom, Write};
+    let fixture = Fixture::new(r#"{ "rove.largeFile.threshold": 65536 }"#);
+    let path = fixture.folder.path().join("small.txt");
+    let mut expected = "1234567\n".repeat(4096);
+    std::fs::write(&path, &expected).unwrap();
+    let (view, cx) = fixture.open(cx);
+    open_file(&view, "small.txt", cx);
+    let initial = document(&view, cx);
+    assert_ne!(initial.metadata.size, rove_buffer::SizeClass::Huge);
+    view.update(cx, |view, cx| view.command(crate::follow_tail::FOLLOW, cx));
+    wait_tail(cx, |cx| {
+        view.read_with(cx, |view, _| {
+            view.follow_tail.has_ordinary_baseline(initial.id)
+        })
+    });
+
+    let middle = expected.len() / 2;
+    let mut writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    writer.seek(SeekFrom::Start(middle as u64)).unwrap();
+    writer.write_all(b"X\n").unwrap();
+    writer.seek(SeekFrom::End(0)).unwrap();
+    writer.write_all(b"tail\n").unwrap();
+    drop(writer);
+    expected.replace_range(middle..middle + 2, "X\n");
+    expected.push_str("tail\n");
+    wait_tail(cx, |cx| tail_has_line(&document(&view, cx), "tail"));
+    let after = document(&view, cx);
+    assert_eq!(after.id, initial.id);
+    let range = Span::new(ByteOffset(0), ByteOffset(after.text.byte_len())).unwrap();
+    assert_eq!(decoded(&after, range), expected);
+    let next_line = after.text.line_range(rove_base::Line(2049)).unwrap();
+    assert_eq!(next_line.start(), ByteOffset(middle as u64 + 2));
+    assert_eq!(
+        after.text.lines().known,
+        expected.lines().count() as u64 + 1
+    );
+}
+
+#[gpui::test]
 fn r66_external_parent_rotation_keeps_the_log_path_and_updates_other_tabs(cx: &mut TestAppContext) {
     let fixture = Fixture::new(
         r#"{ "rove.largeFile.threshold": 4096, "workbench.editor.closeOnFileDelete": true, "workbench.editor.enablePreview": false }"#,

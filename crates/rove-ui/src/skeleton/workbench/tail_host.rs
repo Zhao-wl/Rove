@@ -28,6 +28,12 @@ pub(super) struct FollowTail {
 
 #[cfg(test)]
 impl FollowTail {
+    pub(super) fn has_disk_baseline(&self, id: DocumentId) -> bool {
+        self.documents
+            .get(&id)
+            .is_some_and(|state| state.watch.has_baseline)
+    }
+
     pub(super) fn has_ordinary_baseline(&self, id: DocumentId) -> bool {
         self.documents
             .get(&id)
@@ -274,7 +280,7 @@ use super::{
     tail_read::{self, Change as TailChange, OrdinaryBaseline, PathWatch, ReadJob, ReadResult},
     tail_state::{path_request, FollowMode, PathEvent, Refresh, ReloadQueue, ReloadRequest},
 };
-use rove_buffer::{Encoding, FileText};
+use rove_buffer::FileText;
 
 struct FollowView {
     document: DocumentId,
@@ -294,6 +300,7 @@ struct FollowDocument {
 
 #[derive(Default)]
 pub(super) struct FollowCounts {
+    pub(super) metrics: rove_buffer::save::tail::AppendMetrics,
     pub(super) appends: u64,
     pub(super) reopens: u64,
 }
@@ -653,7 +660,7 @@ impl Workbench {
                 (
                     file.disk_stamp().cloned(),
                     clean,
-                    clean && *file.encoding() == Encoding::Utf8,
+                    clean && rove_buffer::save::tail::DecodedAppend::supports(file.encoding()),
                 )
             })
         };
@@ -686,6 +693,11 @@ impl Workbench {
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |view, cx| {
+                let metrics = &mut view.follow_tail.counts.metrics;
+                metrics.full_read_attempts += result.metrics.full_read_attempts;
+                metrics.verified_prefix_bytes += result.metrics.verified_prefix_bytes;
+                metrics.decoder_input_bytes += result.metrics.decoder_input_bytes;
+                metrics.decoded_utf8_bytes += result.metrics.decoded_utf8_bytes;
                 if matches!(
                     result.change,
                     Ok(TailChange::Unchanged | TailChange::Missing) | Err(_)
@@ -796,7 +808,7 @@ impl Workbench {
                     .borrow_mut()
                     .file_mut(id)
                     .is_some_and(|file| {
-                        file.append_from_disk(
+                        file.append_decoded_from_disk(
                             &base,
                             next,
                             &suffixed,

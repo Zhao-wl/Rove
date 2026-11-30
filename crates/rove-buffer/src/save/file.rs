@@ -686,13 +686,47 @@ impl TextFile {
         now: Instant,
     ) -> Result<AppliedEdit> {
         let bom_bytes = if self.bom { 3 } else { 0 };
-        if self.is_dirty()
-            || self.disk.as_ref() != Some(base)
-            || self.encoding != Encoding::Utf8
-            || self.deleted
-            || self.external.is_some()
+        if self.encoding != Encoding::Utf8
             || self.snapshot().byte_len() + bom_bytes != base.len
             || base.len.checked_add(suffix.len() as u64) != Some(next.len)
+        {
+            return Err(Error::Stale);
+        }
+        self.append_verified_from_disk(base, next, suffix, endings, now)
+    }
+
+    /// Apply text decoded on the worker, checking its original disk-byte span independently.
+    pub fn append_decoded_from_disk(
+        &mut self,
+        base: &DiskStamp,
+        next: DiskStamp,
+        suffix: &super::tail::DecodedAppend,
+        endings: LineEndings,
+        now: Instant,
+    ) -> Result<AppliedEdit> {
+        if self.encoding != suffix.encoding
+            || base.len.checked_add(suffix.raw_len as u64) != Some(next.len)
+        {
+            return Err(Error::Stale);
+        }
+        if self.encoding == Encoding::Utf8 {
+            return self.append_from_disk(base, next, &suffix.text, endings, now);
+        }
+        self.append_verified_from_disk(base, next, &suffix.text, endings, now)
+    }
+
+    fn append_verified_from_disk(
+        &mut self,
+        base: &DiskStamp,
+        next: DiskStamp,
+        suffix: &str,
+        endings: LineEndings,
+        now: Instant,
+    ) -> Result<AppliedEdit> {
+        if self.is_dirty()
+            || self.disk.as_ref() != Some(base)
+            || self.deleted
+            || self.external.is_some()
         {
             return Err(Error::Stale);
         }

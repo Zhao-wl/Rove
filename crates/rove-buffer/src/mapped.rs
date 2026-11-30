@@ -59,16 +59,22 @@ struct FileStamp {
     identity: Option<(u64, u64)>,
     head: u64,
     tail: u64,
+    follow_hash: Option<u64>,
 }
 
 impl FileStamp {
     fn read(file: &mut File) -> std::io::Result<Self> {
         let metadata = file.metadata()?;
+        Self::from_metadata(file, &metadata)
+    }
+
+    fn from_metadata(file: &mut File, metadata: &std::fs::Metadata) -> std::io::Result<Self> {
         let len = metadata.len();
         Ok(Self {
             len,
             modified: metadata.modified().ok(),
-            identity: crate::save::tail::file_identity(file, &metadata),
+            follow_hash: None,
+            identity: crate::save::tail::file_identity(file, metadata),
             head: sample_hash(file, 0, len.min(STAMP_SAMPLE))?,
             tail: sample_hash(file, len.saturating_sub(STAMP_SAMPLE), len)?,
         })
@@ -193,12 +199,26 @@ impl MappedText {
         shared_reads: bool,
     ) -> Result<Arc<Self>> {
         let mut file = File::open(path)?;
-        let stamp = FileStamp::read(&mut file)?;
+        let mut stamp = FileStamp::read(&mut file)?;
+        if shared_reads && encoding.encoding == UTF_8 {
+            stamp.follow_hash = Some(crate::save::tail::hash_disk_range(
+                &mut file,
+                0,
+                stamp.len,
+                crate::save::content_hash(&[]),
+            )?);
+        }
         let path = Arc::new(BackingPath {
             current: Mutex::new((path.to_owned(), 0)),
             renamed: Condvar::new(),
         });
-        let storage = Arc::new(load_storage(&path, &file, &stamp, encoding, shared_reads)?);
+        let storage = Arc::new(load_storage(
+            &path,
+            &file,
+            &mut stamp,
+            encoding,
+            shared_reads,
+        )?);
         let len = storage.len();
         Ok(Self::start(
             path,
@@ -349,19 +369,33 @@ impl MappedText {
     /// 重新检查磁盘上的文件：没变、只在末尾追加、还是被截断/改写。
     ///
     /// 追加时新快照复用本快照已有的索引（冻结段共享），只扫描新增部分；本快照不受影响。
-    /// 非 UTF-8 编码的超大文件（内容是解码副本）不做增量，按改写处理。
+    /// GBK 与 UTF-16 的解码快照共享旧文本块，按磁盘字节偏移续读。
     pub fn reload(&self) -> Result<Reload> {
-        self.reload_with_replacement(true, true)?
+        self.reload_with_replacement(true, true, &mut Default::default())?
             .ok_or(Error::NotReady)
     }
 
     /// Check the append fast path without creating a replacement snapshot. The caller can
     /// run the normal open pipeline and detect encoding on the new file when this is `None`.
     pub fn reload_append(&self, track_truncation: bool) -> Result<Option<Reload>> {
-        self.reload_with_replacement(false, track_truncation)
+        self.reload_append_measured(track_truncation, &mut Default::default())
     }
 
-    fn reload_with_replacement(&self, replace: bool, append: bool) -> Result<Option<Reload>> {
+    /// Records old bytes verified and suffix decoder work independently.
+    pub fn reload_append_measured(
+        &self,
+        append: bool,
+        metrics: &mut crate::save::tail::AppendMetrics,
+    ) -> Result<Option<Reload>> {
+        self.reload_with_replacement(false, append, metrics)
+    }
+
+    fn reload_with_replacement(
+        &self,
+        replace: bool,
+        append: bool,
+        metrics: &mut crate::save::tail::AppendMetrics,
+    ) -> Result<Option<Reload>> {
         let mut file = File::open(self.path())?;
         let metadata = file.metadata()?;
         let len = metadata.len();
@@ -376,22 +410,97 @@ impl MappedText {
         if len == old.len && metadata.modified().ok() == old.modified && head_same {
             return Ok(Some(Reload::Unchanged));
         }
-        let appended = append
+        let encoding = crate::settings::metadata_encoding(self.encoding.encoding);
+        let mut appended = append
             && len > old.len
             && head_same
             && sample_hash(&mut file, old.len.saturating_sub(STAMP_SAMPLE), old.len)? == old.tail
-            && self.storage.has_disk_bytes();
+            && (self.storage.has_disk_bytes()
+                || (crate::save::tail::DecodedAppend::supports(&encoding)
+                    && !self.storage.ends_in_replacement()));
+        // Directory notifications can coalesce a middle rewrite and an append into one growth.
+        // A followed snapshot reuses its line index only after verifying the entire old prefix.
+        let shared_reads = self.storage.uses_shared_reads();
+        if appended && shared_reads {
+            appended = match old.follow_hash {
+                Some(hash) => {
+                    let actual = crate::save::tail::hash_disk_range(
+                        &mut file,
+                        0,
+                        old.len,
+                        crate::save::content_hash(&[]),
+                    )?;
+                    metrics.verified_prefix_bytes += old.len;
+                    actual == hash
+                }
+                None => false,
+            };
+        }
         if !appended && !replace {
             return Ok(None);
         }
-        let stamp = FileStamp::read(&mut file)?;
-        let storage = Arc::new(load_storage(
-            &self.path,
-            &file,
-            &stamp,
-            self.encoding,
-            self.storage.uses_shared_reads(),
-        )?);
+        // Later appends belong to the next observation. Decode, hash, and index the
+        // same bounded prefix even when a writer grows the file during verification.
+        let mut stamp = FileStamp::from_metadata(&mut file, &metadata)?;
+        let mut decoded = None;
+        if appended && !self.storage.has_disk_bytes() {
+            // An empty UTF-8 file has no disk-backed pages yet; open it normally when it grows.
+            if encoding != crate::Encoding::Utf8 {
+                file.seek(SeekFrom::Start(old.len))?;
+                let mut raw = Vec::new();
+                (&mut file).take(len - old.len).read_to_end(&mut raw)?;
+                if raw.len() as u64 != len - old.len {
+                    return Ok(None);
+                }
+                metrics.decoder_input_bytes += raw.len() as u64;
+                if let Some(suffix) = crate::save::tail::DecodedAppend::decode(&encoding, &raw) {
+                    metrics.decoded_utf8_bytes += suffix.text.len() as u64;
+                    if suffix.raw_len == 0 {
+                        return Ok(Some(Reload::Unchanged));
+                    }
+                    if suffix.raw_len < raw.len() {
+                        stamp.len = old.len + suffix.raw_len as u64;
+                        stamp.head = sample_hash(&mut file, 0, stamp.len.min(STAMP_SAMPLE))?;
+                        stamp.tail = sample_hash(
+                            &mut file,
+                            stamp.len.saturating_sub(STAMP_SAMPLE),
+                            stamp.len,
+                        )?;
+                    }
+                    if let Some(hash) = old.follow_hash {
+                        stamp.follow_hash = Some(crate::save::tail::extend_disk_hash(
+                            hash,
+                            &raw[..suffix.raw_len],
+                        ));
+                    }
+                    decoded = self.storage.with_decoded_append(&suffix.text);
+                } else {
+                    appended = false;
+                    if !replace {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        if shared_reads && self.encoding.encoding == UTF_8 && stamp.follow_hash.is_none() {
+            let (from, hash) = old
+                .follow_hash
+                .filter(|_| appended)
+                .map_or((0, crate::save::content_hash(&[])), |hash| (old.len, hash));
+            stamp.follow_hash = Some(crate::save::tail::hash_disk_range(
+                &mut file, from, stamp.len, hash,
+            )?);
+        }
+        let storage = Arc::new(match decoded {
+            Some(decoded) => decoded,
+            None => load_storage(
+                &self.path,
+                &file,
+                &mut stamp,
+                self.encoding,
+                self.storage.uses_shared_reads(),
+            )?,
+        });
         let new_len = storage.len();
         if appended && new_len >= self.len {
             let mut index = self.shared.read().clone();
@@ -535,14 +644,17 @@ impl MappedText {
 fn load_storage(
     path: &Arc<BackingPath>,
     file: &File,
-    stamp: &FileStamp,
+    stamp: &mut FileStamp,
     encoding: MappedEncoding,
     shared_reads: bool,
 ) -> Result<Storage> {
     let file_len = stamp.len;
     let skip = encoding.bom_len.min(file_len as usize);
     if file_len == 0 {
-        return Ok(Storage::owned(Box::default(), shared_reads));
+        if shared_reads {
+            stamp.follow_hash = Some(crate::save::content_hash(&[]));
+        }
+        return Ok(Storage::owned("", shared_reads));
     }
     if shared_reads && encoding.encoding == UTF_8 {
         return Ok(Storage::disk(
@@ -557,13 +669,16 @@ fn load_storage(
     if shared_reads {
         let mut input = Vec::new();
         let mut file = file.try_clone()?;
-        file.seek(SeekFrom::Start(skip as u64))?;
-        file.read_to_end(&mut input)?;
-        let (text, _) = encoding.encoding.decode_without_bom_handling(&input);
-        return Ok(Storage::owned(
-            text.into_owned().into_bytes().into_boxed_slice(),
-            true,
-        ));
+        file.seek(SeekFrom::Start(0))?;
+        file.take(file_len).read_to_end(&mut input)?;
+        if input.len() as u64 != file_len {
+            return Err(Error::NotReady);
+        }
+        stamp.follow_hash = Some(crate::save::content_hash(&input));
+        let (text, _) = encoding
+            .encoding
+            .decode_without_bom_handling(&input[skip..]);
+        return Ok(Storage::owned(&text, true));
     }
     // SAFETY: the mapping is read-only. Readers check byte boundaries and tolerate
     // invalid text. A following editor switches to shared reads before allowing truncation.
@@ -582,10 +697,7 @@ fn load_storage(
     let (text, _) = encoding
         .encoding
         .decode_without_bom_handling(map.get(skip..).unwrap_or_default());
-    Ok(Storage::owned(
-        text.into_owned().into_bytes().into_boxed_slice(),
-        false,
-    ))
+    Ok(Storage::owned(&text, false))
 }
 
 /// 已扫描、等待按顺序发布的块。
@@ -841,7 +953,7 @@ mod tests {
         let new = dir.path().join("new.log");
         std::fs::write(&old, "行数校验\n".repeat(150_000)).unwrap();
         let mut file = File::open(&old).unwrap();
-        let stamp = FileStamp::read(&mut file).unwrap();
+        let mut stamp = FileStamp::read(&mut file).unwrap();
         let path = Arc::new(BackingPath {
             current: Mutex::new((old.clone(), 0)),
             renamed: Condvar::new(),
@@ -850,7 +962,7 @@ mod tests {
             encoding: UTF_8,
             bom_len: 0,
         };
-        let storage = Arc::new(load_storage(&path, &file, &stamp, encoding, true).unwrap());
+        let storage = Arc::new(load_storage(&path, &file, &mut stamp, encoding, true).unwrap());
         drop(file);
         std::fs::rename(&old, &new).unwrap();
         std::fs::write(&old, "different file").unwrap();

@@ -535,3 +535,144 @@ fn crlf_split_across_parallel_chunks_counts_once() {
         rope.line_range(Line(last - 1))
     );
 }
+
+#[test]
+fn followed_encoded_growth_decodes_only_new_bytes_and_preserves_split_characters() {
+    let directory = tempfile::tempdir().unwrap();
+    let settings = default_settings();
+    for codec in [
+        encoding_rs::GBK,
+        encoding_rs::UTF_16LE,
+        encoding_rs::UTF_16BE,
+    ] {
+        let path = directory.path().join(codec.name());
+        let mut options = LoadOptions::new("plaintext", &settings);
+        options.explicit_encoding = Some(codec.name());
+        let encode = |text: &str| -> Vec<u8> {
+            if codec == encoding_rs::GBK {
+                codec.encode(text).0.into_owned()
+            } else if codec == encoding_rs::UTF_16LE {
+                text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+            } else {
+                text.encode_utf16().flat_map(u16::to_be_bytes).collect()
+            }
+        };
+        let base = "原文\r\n".repeat(32);
+        let raw = encode(&base);
+        std::fs::write(&path, &raw).unwrap();
+        let open = rove_buffer::open_follow_file(&path, &options, huge_policy()).unwrap();
+        let mut current = mapped(&open.text);
+        current.wait_complete(WAIT);
+        let mut expected = base;
+        let mut accepted_bytes = raw.len() as u64;
+        for added in ["新增\r", "\n末行"] {
+            let suffix = encode(added);
+            let mut writer = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            writer.write_all(&suffix[..1]).unwrap();
+            let mut partial = rove_buffer::save::tail::AppendMetrics::default();
+            if !added.starts_with('\n') || codec != encoding_rs::GBK {
+                assert!(matches!(
+                    current.reload_append_measured(true, &mut partial).unwrap(),
+                    Some(Reload::Unchanged)
+                ));
+                assert_eq!(partial.verified_prefix_bytes, accepted_bytes);
+                assert_eq!(partial.decoder_input_bytes, 1);
+            }
+            writer.write_all(&suffix[1..]).unwrap();
+            drop(writer);
+            let mut metrics = rove_buffer::save::tail::AppendMetrics::default();
+            let Some(Reload::Appended(next)) =
+                current.reload_append_measured(true, &mut metrics).unwrap()
+            else {
+                panic!("{} should append", codec.name());
+            };
+            assert_eq!(metrics.verified_prefix_bytes, accepted_bytes);
+            assert_eq!(metrics.decoder_input_bytes, suffix.len() as u64);
+            assert_eq!(metrics.decoded_utf8_bytes, added.len() as u64);
+            accepted_bytes += suffix.len() as u64;
+            expected.push_str(added);
+            next.wait_complete(WAIT);
+            assert_same_lines(next.as_ref(), &expected);
+            assert_eq!(
+                collect(
+                    next.as_ref(),
+                    Span::new(ByteOffset(0), ByteOffset(next.byte_len())).unwrap()
+                ),
+                expected
+            );
+            current = next;
+        }
+    }
+}
+
+#[test]
+fn followed_partial_initial_utf16_character_is_redecoded_when_completed() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("partial.log");
+    std::fs::write(&path, [0xff, 0xfe, 65, 0, 66]).unwrap();
+    let settings = default_settings();
+    let mut options = LoadOptions::new("plaintext", &settings);
+    options.force_open = true;
+    let opened = rove_buffer::open_follow_file(&path, &options, huge_policy()).unwrap();
+    let before = mapped(&opened.text);
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(&[0, 67, 0])
+        .unwrap();
+    assert!(before.reload_append(true).unwrap().is_none());
+    let reopened = rove_buffer::open_follow_file(&path, &options, huge_policy()).unwrap();
+    let after = mapped(&reopened.text);
+    assert_eq!(
+        collect(
+            after.as_ref(),
+            Span::new(ByteOffset(0), ByteOffset(after.byte_len())).unwrap()
+        ),
+        "ABC"
+    );
+}
+
+#[test]
+fn followed_growth_with_a_middle_rewrite_rebuilds_text_and_line_offsets() {
+    use std::io::{Seek, SeekFrom};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rewrite.log");
+    let mut expected = "1234567\n".repeat(8192);
+    std::fs::write(&path, &expected).unwrap();
+    let settings = default_settings();
+    let options = LoadOptions::new("plaintext", &settings);
+    let opened = rove_buffer::open_follow_file(&path, &options, huge_policy()).unwrap();
+    let before = mapped(&opened.text);
+    before.wait_complete(WAIT);
+    let middle = expected.len() / 2;
+    let mut writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    writer.seek(SeekFrom::Start(middle as u64)).unwrap();
+    writer.write_all(b"X\n").unwrap();
+    writer.seek(SeekFrom::End(0)).unwrap();
+    writer.write_all(b"tail\n").unwrap();
+    drop(writer);
+    let mut metrics = rove_buffer::save::tail::AppendMetrics::default();
+    assert!(before
+        .reload_append_measured(true, &mut metrics)
+        .unwrap()
+        .is_none());
+    assert_eq!(metrics.verified_prefix_bytes, expected.len() as u64);
+    assert_eq!(metrics.decoder_input_bytes, 0);
+    expected.replace_range(middle..middle + 2, "X\n");
+    expected.push_str("tail\n");
+    let reopened = rove_buffer::open_follow_file(&path, &options, huge_policy()).unwrap();
+    let after = mapped(&reopened.text);
+    after.wait_complete(WAIT);
+    assert_same_lines(after.as_ref(), &expected);
+    assert_eq!(
+        collect(
+            after.as_ref(),
+            Span::new(ByteOffset(0), ByteOffset(after.byte_len())).unwrap()
+        ),
+        expected
+    );
+}

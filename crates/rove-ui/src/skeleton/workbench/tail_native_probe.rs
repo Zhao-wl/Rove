@@ -10,18 +10,60 @@ const TAIL_FRAME_CPU_P99_BUDGET: Duration = Duration::from_millis(3);
 #[test]
 #[ignore = "requires a native Windows window and a 200 MiB log fixture"]
 fn r66_native_tail_replay() {
+    replay(None);
+}
+
+#[test]
+#[ignore = "requires a native Windows window; set ROVE_TAIL_PROBE_ENCODING and ROVE_TAIL_PROBE_SIZE"]
+fn r381_native_encoded_tail_replay() {
+    let encoding = std::env::var("ROVE_TAIL_PROBE_ENCODING").unwrap();
+    let size = std::env::var("ROVE_TAIL_PROBE_SIZE").unwrap();
+    assert!(matches!(encoding.as_str(), "gbk" | "utf-16le"));
+    assert!(matches!(size.as_str(), "ordinary" | "huge"));
+    replay(Some((encoding, size)));
+}
+
+fn replay(encoded: Option<(String, String)>) {
     let fixture =
         PathBuf::from(std::env::var_os("ROVE_TAIL_PROBE_FIXTURE").expect("fixture directory"));
     let temp = tempfile::tempdir_in(&fixture).expect("disposable fixture on the same drive");
     let source = fixture.join("Editor.scale.log");
-    let source_bytes = source.metadata().unwrap().len();
-    assert!(source_bytes >= 200 * 1024 * 1024);
     let path = temp.path().join("replay-rove.log");
-    std::fs::copy(source, &path).expect("copy the immutable fixture");
     let writer = temp.path().join("append-log.py");
-    std::fs::copy(fixture.join("append-log.py"), &writer).expect("copy the append driver");
     let root = temp.path().to_owned();
     let user = tempfile::tempdir().unwrap();
+    let row = "日志测试行 ABC\r\n";
+    let source_bytes = if let Some((encoding, size)) = encoded.as_ref() {
+        let threshold = if size == "huge" {
+            4096
+        } else {
+            64 * 1024 * 1024
+        };
+        let setting = if encoding == "gbk" { "gbk" } else { "utf16le" };
+        std::fs::write(
+            user.path().join("settings.json"),
+            format!(r#"{{"files.encoding":"{setting}","rove.largeFile.threshold":{threshold}}}"#),
+        )
+        .unwrap();
+        let initial = row.repeat(8192);
+        let raw = if encoding == "gbk" {
+            encoding_rs::GBK.encode(&initial).0.into_owned()
+        } else {
+            [0xff, 0xfe]
+                .into_iter()
+                .chain(initial.encode_utf16().flat_map(u16::to_le_bytes))
+                .collect()
+        };
+        std::fs::write(&path, raw).unwrap();
+        std::fs::write(&writer, include_str!("tail_encoded_writer.py")).unwrap();
+        initial.len() as u64
+    } else {
+        let bytes = source.metadata().unwrap().len();
+        assert!(bytes >= 200 * 1024 * 1024);
+        std::fs::copy(source, &path).expect("copy the immutable fixture");
+        std::fs::copy(fixture.join("append-log.py"), &writer).expect("copy the append driver");
+        bytes
+    };
     let mut settings = rove_config::SettingsOptions::new(user.path(), user.path().join("backup"));
     settings.watch = None;
     let settings = Arc::new(rove_config::SettingsService::open(
@@ -71,16 +113,16 @@ fn r66_native_tail_replay() {
                     let action = crate::keys::action_for(crate::follow_tail::FOLLOW).unwrap();
                     window.dispatch_action(action, cx);
                 }).map_err(|e| e.to_string())?;
-                let (base_document, base_version, base_bytes, base_lines, base_appends, base_reopens) = loop {
+                let (base_document, base_version, base_bytes, base_lines, base_appends, base_reopens, base_metrics) = loop {
                     let value = window.update(cx, |view, _, cx| {
                         let Some(doc) = view.active_large_file_document() else { return (None, "no active large file".to_owned()) };
                         let lines = doc.text.lines();
                         let follows = view.shell.status_bar.get(crate::follow_tail::FOLLOW_STATUS).is_some();
                         let at_end = view.code_view().read(cx).viewport()
                             .is_some_and(|viewport| viewport.last_line + 1 >= lines.known);
-                        let state = (lines.complete && follows && at_end).then(|| (
+                        let state = (lines.complete && follows && at_end && view.follow_tail.has_disk_baseline(doc.id)).then(|| (
                             doc.id, doc.text.version(), doc.text.byte_len(), lines.known,
-                            view.follow_tail.counts.appends, view.follow_tail.counts.reopens,
+                            view.follow_tail.counts.appends, view.follow_tail.counts.reopens, view.follow_tail.counts.metrics,
                         ));
                         (state, format!("lines={lines:?}, follows={follows}, at_end={at_end}, reopens={}", view.follow_tail.counts.reopens))
                     }).map_err(|e| e.to_string())?;
@@ -90,7 +132,8 @@ fn r66_native_tail_replay() {
                     }
                     executor.timer(Duration::from_millis(20)).await;
                 };
-                if base_bytes != source_bytes || base_lines < 1_000_000 {
+                let valid_lines = if encoded.is_some() { base_lines == 8193 } else { base_lines >= 1_000_000 };
+                if base_bytes != source_bytes || !valid_lines {
                     return Err(format!("unexpected fixture baseline: {base_bytes} bytes, {base_lines} lines"));
                 }
                 window.update(cx, |view, _, cx| {
@@ -98,10 +141,14 @@ fn r66_native_tail_replay() {
                 }).map_err(|e| e.to_string())?;
                 executor.timer(Duration::from_millis(350)).await;
                 let started = Instant::now();
-                let mut child = Command::new("python")
-                    .arg(&writer)
-                    .arg(&path)
-                    .args(["--seconds", "10"])
+                let mut command = Command::new("python");
+                command.arg(&writer).arg(&path);
+                if let Some((encoding, _)) = encoded.as_ref() {
+                    command.arg(encoding);
+                } else {
+                    command.args(["--seconds", "10"]);
+                }
+                let mut child = command
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .spawn().map_err(|e| e.to_string())?;
@@ -113,7 +160,7 @@ fn r66_native_tail_replay() {
                 let until = started + Duration::from_secs(15);
                 loop {
                     executor.timer(Duration::from_millis(40)).await;
-                    let (frames, lines, bytes, follows, appended, reopened, at_end) = window
+                    let (frames, lines, bytes, follows, appended, reopened, metrics, at_end) = window
                         .update(cx, |view, _, cx| {
                             let document = view.active_large_file_document().unwrap();
                             let lines = document.text.lines().known;
@@ -122,7 +169,7 @@ fn r66_native_tail_replay() {
                             let code = view.code_view();
                             let at_end = code.read(cx).viewport().is_some_and(|vp| vp.last_line + 1 >= lines);
                             let frames = code.update(cx, |code, _| code.take_frame_samples());
-                            (frames, lines, document.text.byte_len(), follows, view.follow_tail.counts.appends, view.follow_tail.counts.reopens, at_end)
+                            (frames, lines, document.text.byte_len(), follows, view.follow_tail.counts.appends, view.follow_tail.counts.reopens, view.follow_tail.counts.metrics, at_end)
                         }).map_err(|e| e.to_string())?;
                     let appended = appended - base_appends;
                     let reopened = reopened - base_reopens;
@@ -151,6 +198,7 @@ fn r66_native_tail_replay() {
                             return Err(format!("writer/append counters: {:?}, appends={appended} reopens={reopened}", output.status));
                         }
                         println!("R66_NATIVE_WRITER {}", String::from_utf8_lossy(&output.stdout).trim());
+                        println!("R66_APPEND_WORK full_read_attempts={} verified_prefix_bytes={} decoder_input_bytes={} decoded_utf8_bytes={}", metrics.full_read_attempts - base_metrics.full_read_attempts, metrics.verified_prefix_bytes - base_metrics.verified_prefix_bytes, metrics.decoder_input_bytes - base_metrics.decoder_input_bytes, metrics.decoded_utf8_bytes - base_metrics.decoded_utf8_bytes);
                         println!("R66_NATIVE_STATE base_bytes={base_bytes} final_bytes={bytes} base_lines={base_lines} final_lines={lines} append_indexes={appended} full_reopens={reopened} observed_updates={observed_updates} writer_active_updates_by_quartile={writer_updates:?} off_tail_frames={off_tail_frames}");
                         if writer_updates.iter().any(|&updates| updates < 3) || off_tail_frames != 0 {
                             return Err("writing must update the painted tail throughout all four quarters".into());
@@ -166,6 +214,20 @@ fn r66_native_tail_replay() {
                 window.update(cx, |view, _, cx| {
                     view.code_view().update(cx, |code, _| code.record_frames(false));
                 }).map_err(|e| e.to_string())?;
+                if let Some((encoding, size)) = encoded.as_ref() {
+                    window.update(cx, |view, _, _| {
+                        let document = view.active_large_file_document().unwrap();
+                        let huge = document.metadata.size == rove_buffer::SizeClass::Huge;
+                        assert_eq!(huge, size == "huge");
+                        let expected = row.repeat(8192 + 10000);
+                        let range = rove_base::Span::new(rove_base::ByteOffset(0), rove_base::ByteOffset(document.text.byte_len())).unwrap();
+                        let mut actual = String::new();
+                        document.text.visit_chunks(range, &mut |chunk| actual.push_str(chunk)).unwrap();
+                        assert_eq!(actual, expected);
+                        println!("R381_NATIVE encoding={encoding} size={size} raw_bytes={} utf8_bytes={}", path.metadata().unwrap().len(), actual.len());
+                    }).map_err(|e| e.to_string())?;
+                    return Ok(samples);
+                }
                 let mut rotation = Command::new("python")
                     .arg(writer)
                     .arg(&path)

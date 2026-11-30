@@ -16,7 +16,7 @@ const UTF8_LOOKAHEAD: u64 = 3;
 pub(super) enum Storage {
     File(Box<DiskBytes>),
     Owned {
-        bytes: Box<[u8]>,
+        text: ropey::Rope,
         shared_reads: AtomicBool,
     },
 }
@@ -67,11 +67,23 @@ impl Storage {
         }))
     }
 
-    pub(super) fn owned(bytes: Box<[u8]>, shared_reads: bool) -> Self {
+    pub(super) fn owned(text: &str, shared_reads: bool) -> Self {
         Self::Owned {
-            bytes,
+            text: ropey::Rope::from_str(text),
             shared_reads: AtomicBool::new(shared_reads),
         }
+    }
+
+    pub(super) fn with_decoded_append(&self, suffix: &str) -> Option<Self> {
+        let Self::Owned { text, shared_reads } = self else {
+            return None;
+        };
+        let mut next = text.clone();
+        next.insert(next.len_chars(), suffix);
+        Some(Self::Owned {
+            text: next,
+            shared_reads: AtomicBool::new(shared_reads.load(Ordering::Acquire)),
+        })
     }
 
     pub(super) fn uses_shared_reads(&self) -> bool {
@@ -84,12 +96,19 @@ impl Storage {
     pub(super) fn len(&self) -> u64 {
         match self {
             Self::File(disk) => disk.len,
-            Self::Owned { bytes, .. } => bytes.len() as u64,
+            Self::Owned { text, .. } => text.len_bytes() as u64,
         }
     }
 
     pub(super) fn has_disk_bytes(&self) -> bool {
         matches!(self, Self::File(_))
+    }
+
+    pub(super) fn ends_in_replacement(&self) -> bool {
+        match self {
+            Self::Owned { text, .. } => text.chars_at(text.len_chars()).prev() == Some('\u{fffd}'),
+            Self::File(_) => false,
+        }
     }
 
     pub(super) fn is_mapped(&self) -> bool {
@@ -131,10 +150,8 @@ impl Storage {
             return visitor(&[]);
         }
         let Self::File(disk) = self else {
-            let Self::Owned { bytes, .. } = self else {
-                unreachable!()
-            };
-            return visitor(slice(bytes, range));
+            let mut buffer = Vec::new();
+            return visitor(self.read(range.start, range.end, &mut buffer));
         };
         if let Some(map) = disk.mapping_handle() {
             let raw = range.start + disk.skip..range.end + disk.skip;
@@ -159,7 +176,28 @@ impl Storage {
     // the small viewport cache.
     pub(super) fn read<'a>(&'a self, from: u64, to: u64, buffer: &'a mut Vec<u8>) -> &'a [u8] {
         match self {
-            Self::Owned { bytes, .. } => slice(bytes, from..to),
+            Self::Owned { text, .. } => {
+                let start = (from as usize).min(text.len_bytes());
+                let end = (to as usize).min(text.len_bytes());
+                if start >= end {
+                    return &[];
+                }
+                let (mut chunks, base, _, _) = text.chunks_at_byte(start);
+                let first = chunks.next().expect("nonempty rope range").as_bytes();
+                if end <= base + first.len() {
+                    return &first[start - base..end - base];
+                }
+                buffer.clear();
+                buffer.extend_from_slice(&first[start - base..]);
+                for chunk in chunks {
+                    let take = (end - start - buffer.len()).min(chunk.len());
+                    buffer.extend_from_slice(&chunk.as_bytes()[..take]);
+                    if buffer.len() == end - start {
+                        break;
+                    }
+                }
+                buffer
+            }
             Self::File(disk) => {
                 buffer.resize((to - from) as usize, 0);
                 let filled = disk.read_at(buffer, from + disk.skip);
