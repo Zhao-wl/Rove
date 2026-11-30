@@ -1410,3 +1410,44 @@ fn save_as_keeps_encoding_and_moves_the_document() {
     assert_eq!(file.path(), Some(to.as_path()));
     assert_eq!(file.snapshot().byte_len(), 1);
 }
+
+#[test]
+fn save_receipt_tracks_retry_after_transforms_but_separates_later_user_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("retry.txt");
+    std::fs::write(&path, "before").unwrap();
+    let mut file = load(&path, &defaults());
+    let now = Instant::now();
+    replace_first(&mut file, "before", "after", now);
+    let version = file.snapshot().version();
+    let options = SaveOptions {
+        insert_final_newline: true,
+        ..Default::default()
+    };
+    let fail = WriteOptions {
+        fail_point: Some(save::FailPoint(Arc::new(|_| {
+            Err(std::io::Error::other("test write failure"))
+        }))),
+        ..Default::default()
+    };
+    let begin = |file: &mut TextFile, write: &WriteOptions| {
+        file.begin_save(&SaveRequest::default(), &options, None, write, now)
+            .unwrap()
+            .run()
+    };
+    let failed = begin(&mut file, &fail);
+    assert!(failed.written_snapshot().is_none());
+    file.complete_save(failed);
+    assert_ne!(file.snapshot().version(), version);
+    let success = begin(&mut file, &WriteOptions::default());
+    let (source, target, bytes) = success.written_snapshot().unwrap();
+    assert_eq!(source, version);
+    assert_eq!(target, path);
+    assert_eq!(bytes.as_ref(), std::fs::read(&path).unwrap());
+    file.complete_save(success);
+    replace_first(&mut file, "after", "manual", now);
+    let manual = file.snapshot().version();
+    assert_ne!(manual, version);
+    let next = begin(&mut file, &WriteOptions::default());
+    assert_eq!(next.written_snapshot().unwrap().0, manual);
+}

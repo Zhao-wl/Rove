@@ -286,6 +286,7 @@ impl OpenDiskUndo {
     pub fn restore(
         &mut self,
         after: &dyn TextSource,
+        written: Option<&[u8]>,
         write: &WriteOptions,
         cancel: &Cancellation,
     ) -> Result<()> {
@@ -294,8 +295,14 @@ impl OpenDiskUndo {
         {
             return Err(Failure::Changed);
         }
-        let saved = self.format.encode(after)?;
-        let expected = DiskStamp::from_bytes(&self.path, &saved);
+        let encoded;
+        let saved = if let Some(written) = written {
+            written
+        } else {
+            encoded = self.format.encode(after)?;
+            &encoded
+        };
+        let expected = DiskStamp::from_bytes(&self.path, saved);
         let size_limit = self.baseline.len.max(expected.len).saturating_add(1);
         let current = DiskSnapshot::read(&self.path, size_limit)?;
         if current.matches(&self.baseline) {

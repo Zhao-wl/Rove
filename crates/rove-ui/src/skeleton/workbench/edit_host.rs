@@ -635,6 +635,7 @@ impl Workbench {
         result: SaveResult,
         cx: &mut Context<Self>,
     ) {
+        self.note_replacement_save(document, &result);
         let effects = self.editing.saves.borrow_mut().complete_save(
             document,
             result,

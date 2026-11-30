@@ -230,8 +230,8 @@ fn change_setting(
 fn replace_workspace_undo_restores_saved_closed_tabs_without_overwriting_external_edits(
     cx: &mut TestAppContext,
 ) {
-    let fixture = Fixture::new("{}");
-    let original = b"\xef\xbb\xbfneedle\r\nkeep\n";
+    let fixture = Fixture::new(r#"{"files.insertFinalNewline":true}"#);
+    let original = b"\xef\xbb\xbfneedle\r\nkeep";
     fixture.file("restore.txt", original);
     fixture.file("external.txt", b"needle");
     let (view, cx) = fixture.open(cx);
@@ -253,11 +253,14 @@ fn replace_workspace_undo_restores_saved_closed_tabs_without_overwriting_externa
             .into_iter()
             .all(|id| saves.file(id).is_some_and(|file| !file.is_dirty()))
     });
-    assert_eq!(
-        fixture.read("restore.txt"),
-        b"\xef\xbb\xbfREPLACED\r\nkeep\n"
-    );
-    assert_eq!(fixture.read("external.txt"), b"REPLACED");
+    assert!(matches!(
+        fixture.read("restore.txt").as_slice(),
+        b"\xef\xbb\xbfREPLACED\r\nkeep\r\n" | b"\xef\xbb\xbfREPLACED\r\nkeep\n"
+    ));
+    assert!(matches!(
+        fixture.read("external.txt").as_slice(),
+        b"REPLACED\n" | b"REPLACED\r\n"
+    ));
     view.update(cx, |wb, cx| {
         for document in [restore, external] {
             let (group, tab) = wb

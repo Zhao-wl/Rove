@@ -1038,7 +1038,7 @@ impl Workbench {
                         .filter(|file| file.snapshot().version() == version)
                     {
                         let transaction = Transaction::single(range, formatted).verbatim();
-                        let _ = file.session_mut().edit(transaction, Instant::now());
+                        let _ = file.apply_save_format(transaction, Instant::now());
                     }
                 }
                 view.start_save_without_format(id, request, cx);
