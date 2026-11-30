@@ -1921,6 +1921,9 @@ impl FindHost {
             .flex_shrink_0()
             .min_w_0()
             .max_w(gpui::relative(1.0))
+            // 窗格太窄时裁切计数，让控件换行，计数文字始终保持单行。
+            .overflow_hidden()
+            .whitespace_nowrap()
             .px(px(4.0))
             .text_size(px(12.0))
             .text_color(paint(c.widget_foreground))
