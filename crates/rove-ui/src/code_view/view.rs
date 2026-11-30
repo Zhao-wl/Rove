@@ -129,6 +129,9 @@ pub(crate) struct PendingReveal {
     pub(crate) source_version: Version,
     pub(crate) rows: RevealRows,
     row_generation: RevealRowGeneration,
+    /// 跳转发起的时刻与已经尝试准备的帧数；两者都超过上限仍未完成就退回渐进绘制。
+    pub(crate) started: Instant,
+    pub(crate) attempts: u32,
 }
 
 struct PresentedReveal {
@@ -142,6 +145,11 @@ pub const PREPARE_SLICE: Duration = Duration::from_millis(3);
 /// #132：跳转落位后那一帧同步准备目标区域的时间预算（空闲切片的 5 倍）。跳转只发生一次，
 /// 多花几毫秒把目标帧画成正式字形，比分几帧先画等宽占位更接近「画面完成」。
 const JUMP_PREPARE_SLICES: u32 = 5;
+/// #369：跳转准备的兜底上限。装饰每帧整屏失效等情况下准备可能永远完成不了；同时超过这个时长
+/// 与帧数就直接落到目标位置，按普通滚动渐进补全，避免视口停在原处并持续重绘。每帧至少准备
+/// 一行，正常收敛的准备所需帧数不超过可见行数，所以帧数下限保证慢机器上不会误触发。
+pub(crate) const JUMP_PREPARE_LIMIT: Duration = Duration::from_millis(250);
+pub(crate) const JUMP_PREPARE_MIN_FRAMES: u32 = 240;
 /// 插入符闪烁间隔（VS Code `BLINK_INTERVAL`）。
 pub const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 pub(crate) fn hsla(c: Color) -> Hsla {
@@ -2483,6 +2491,8 @@ impl CodeView {
                 source_version: self.version(),
                 rows: RevealRows::default(),
                 row_generation: self.reveal_row_generation(),
+                started: Instant::now(),
+                attempts: 0,
             });
             self.scroll.top = self.current_top();
             self.animation = None;

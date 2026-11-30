@@ -674,6 +674,62 @@ fn an_unrelated_decoration_invalidated_each_frame_does_not_starve_a_jump(cx: &mu
 }
 
 #[gpui::test]
+fn a_jump_falls_back_when_the_whole_viewport_is_invalidated_each_frame(cx: &mut TestAppContext) {
+    // #369：整层装饰每帧失效时准备永远完成不了；超过上限后要落到目标位置，而不是永久停在原处。
+    let text = (0..3000)
+        .map(|line| {
+            format!(
+                "unique line {line} {}
+",
+                line * 7919
+            )
+        })
+        .collect::<String>();
+    let (view, cx) = open(cx, &text, vec![]);
+    let layer = view
+        .update(cx, |v, cx| {
+            v.add_decorations(
+                "test.wholeLayerReveal",
+                priority::SYNTAX,
+                Rc::new(|_: u64, _: &str, out: &mut LineDecorations| {
+                    out.line.background = Some(Color(255, 0, 0, 255));
+                }),
+                cx,
+            )
+        })
+        .unwrap();
+    settle(cx);
+    let frames = cx.update(|window, cx| {
+        let capacities = view.update(cx, |v, cx| {
+            let capacities = (
+                v.shape_cache_stats().capacity,
+                v.line_cache_stats().capacity,
+            );
+            v.set_prepare_budget(std::time::Duration::ZERO);
+            v.set_cache_capacity(2048, 2048);
+            v.record_frames(true);
+            v.reveal_line(2000, Reveal::Top, cx);
+            capacities
+        });
+        let mut frames = Vec::new();
+        // 兜底要求同时超过 250 ms 与 240 帧：先等过时长，再逐帧失效直到帧数也超限。
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        for _ in 0..400 {
+            view.update(cx, |v, cx| v.invalidate_decorations(&layer, None, cx));
+            frames.extend(draw_until_target(window, cx, &view, 2000, 1));
+            if frames.last().is_some_and(|frame| frame.first_line == 2000) {
+                break;
+            }
+        }
+        view.update(cx, |v, _| v.set_cache_capacity(capacities.0, capacities.1));
+        frames
+    });
+    assert!(frames.len() > 200, "the jump should wait while preparing");
+    assert!(frames[..200].iter().all(|frame| frame.first_line == 0));
+    assert_eq!(frames.last().map(|frame| frame.first_line), Some(2000));
+}
+
+#[gpui::test]
 fn a_target_row_invalidated_each_frame_does_not_starve_new_rows(cx: &mut TestAppContext) {
     const TARGET: u64 = 2000;
     const RED: Color = Color(255, 0, 0, 255);

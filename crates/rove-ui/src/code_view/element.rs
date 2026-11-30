@@ -10,7 +10,7 @@ use super::options::{
 use super::scroll::{self, Metrics, ScrollPosition};
 use super::view::{
     hsla, CodeView, CodeViewEvent, Drag, FrameLayout, FrameStats, LineEntry, RevealRows, Shaped,
-    Viewport,
+    Viewport, JUMP_PREPARE_LIMIT, JUMP_PREPARE_MIN_FRAMES,
 };
 use super::wrap::WordWrap;
 use crate::dpi;
@@ -571,7 +571,17 @@ impl CodeView {
                     frame_top = self.scroll.top;
                     animating = false;
                 }
+            } else if pending.last_animated_viewport.is_none()
+                && pending.attempts >= JUMP_PREPARE_MIN_FRAMES
+                && pending.started.elapsed() >= JUMP_PREPARE_LIMIT
+            {
+                // 准备迟迟完成不了（例如装饰每帧整屏失效）：直接落位，交给普通的渐进绘制。
+                self.apply_scroll_target(pending.target.clamped(&metrics, &self.zones), false);
+                self.prepare_on_layout = true;
+                frame_top = self.scroll.top;
+                animating = false;
             } else {
+                pending.attempts = pending.attempts.saturating_add(1);
                 let visible_top = pending
                     .last_animated_viewport
                     .map_or(frame_top, |last| last.top);
