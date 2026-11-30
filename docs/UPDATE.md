@@ -159,8 +159,13 @@
 
 ### 便携版
 
-便携版（`rove.exe` 不在 `%LOCALAPPDATA%\Programs\Rove` 下）**不自动更新**：
+便携版**不自动更新**：
 只在检查时提示「发现新版本 x.y.z，请到发布页下载」，绝不在用户自己摆放的目录里替换文件。
+
+判定（`rove_update::install::is_portable`）：`rove.exe` 在默认安装目录 `%LOCALAPPDATA%\Programs\Rove` 下，
+或者所在目录正是安装器登记的安装目录（`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<AppId>_is1`
+的 `InstallLocation`，#380），就算安装版；其余都是便携版。所以安装时自定义了目录（如 `D:\Tools\Rove`）
+也能自动更新：静默升级时 Inno Setup 沿用上次的安装目录。只读 HKCU，为所有用户安装的副本升级要 UAC，仍按便携版对待。
 
 ## 5. C# 索引组件（#43）
 

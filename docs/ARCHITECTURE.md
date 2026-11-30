@@ -2810,3 +2810,5 @@ UNC 路径、映射网络驱动器和重解析点均被拒绝。重新扫描时�
 `markdown.preview.doubleClickToSwitchToEditor` 现与 VS Code 共用默认值 `false`，因此前文记录的
 四项默认值差异减为三项。预览正文默认保留 WebView2 的双击选词，
 只有将该设置设为 `true` 时，预览宿主才会切到源码并定位到对应行。
+
+更新模块的安装版识别（#380）也接受安装器在当前用户卸载信息中登记的 `InstallLocation`。自定义目录的判定与验收见 [UPDATE.md](UPDATE.md)。

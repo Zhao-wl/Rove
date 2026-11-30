@@ -58,6 +58,9 @@ AppUpdatesURL={#RoveUrl}/releases
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 DefaultDirName={localappdata}\Programs\{#RoveName}
+; 升级沿用上次的安装目录（Inno 的默认值，这里显式写出）：自定义了目录的安装版静默升级时
+; 才会装回原处（#380，rove-update 的测试检查这一行）。
+UsePreviousAppDir=yes
 DefaultGroupName={#RoveName}
 DisableProgramGroupPage=yes
 ; 卸载信息写进 HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall。
