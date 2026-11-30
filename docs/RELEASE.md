@@ -189,10 +189,11 @@ C# 索引组件是独立的可选包，用 `--component <zip>` 单独报告其�
 移植代码与随包资产的逐项声明仍然在 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)，
 它随安装包与便携版一起分发，「关于」对话框里有一个按钮直接打开安装目录里的那一份。
 
-## 7. 干净机器上的验收清单
+## 7. Windows 安装验收清单
 
-**这是发布最有价值的一步**：开发机上一切正常不说明任何问题。两台快照虚拟机
-（干净的 Windows 10 x64 与 Windows 11 x64，不预装 VS Code、.NET、WebView2），每次测完回滚。
+v0.4.0 按 [#377](https://github.com/Zhao-wl/Rove/issues/377) 在本机 Windows 11 x64 验收。
+记录系统版本、测试账户、目录重定向及已安装的 .NET、WebView2、VS Code。降级场景记录实际采用的组件配置。
+升级用上一正式版 v0.3.0 和本次候选安装包，记录两份安装包的 SHA-256。
 
 | # | 步骤 | 期望 |
 |---|---|---|
@@ -202,7 +203,7 @@ C# 索引组件是独立的可选包，用 `--component <zip>` 单独报告其�
 | 4 | 打开一个 `.md` | 有 WebView2 → 预览；没有 → 以源码打开并提示一次（**不自动下载**） |
 | 5 | 「关于」对话框 | 版本 / 提交号 / 构建日期 / gpui / 索引组件状态齐全，「复制」可用 |
 | 6 | 重新安装，勾上文件关联与两个右键菜单 | `.cs` 出现在「打开方式」里但默认程序不变；文件与目录右键都有「用 Rove 打开」，目录项以该目录为工作区打开 |
-| 7 | 装 `v0.1.0` 后装 `v0.1.1` | 原地升级，不留旧版本目录，设置与工作区状态还在 |
+| 7 | 装上一正式版后装本次候选版 | 原地升级，不留旧版本目录，设置与工作区状态还在 |
 | 8 | 静默升级 `setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` | 无界面完成；运行中的 `rove.exe` 会被要求退出后再装 |
 | 9 | 卸载（确认框选「否」） | 程序目录、快捷方式、`HKCU\Software\Classes` 下的 `Rove.*` 与 `shell\Rove` 全部消失；`%LOCALAPPDATA%\Rove` 还在 |
 | 10 | 再装一次并卸载，确认框选「是」 | `%LOCALAPPDATA%\Rove` 也被删除 |
@@ -220,7 +221,7 @@ reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall /f Rove /s
 - [ ] 把私钥备份进密码管理器，并存入 GitHub Actions 的 secret `ROVE_UPDATE_SIGNING_KEY`
       （内容就是 `update-signing.key` 的那一行 `ed25519 <base64>`）。
 - [ ] 本机装 Inno Setup 6（<https://jrsoftware.org/isdl.php>）后重跑 `cargo xtask release`，
-      产出安装包并在干净虚拟机上走完第 7 节的清单。
+      产出安装包，按第 7 节的环境和清单完成验证。
 - [ ] Authenticode 代码签名证书的采购（D11：首版不签名，SmartScreen 会提示未知发布者）。
 - [ ] Release 说明里附一张 SmartScreen 提示的截图（`release-notes.md` 已写好文字说明）。
 - [ ] 第 7 节第 7 条（`v0.1.0` → `v0.1.1`）跑完后，接着验自动更新的那一轮：
