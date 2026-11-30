@@ -6,7 +6,16 @@ mod watch;
 #[cfg(windows)]
 pub use watch::TailSizeWatch;
 
-pub use decode::{extend_disk_hash, utf8_append, LineEndingCounts, Utf8Append};
+/// Disk work performed to verify and decode a possible append.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AppendMetrics {
+    pub full_read_attempts: u64,
+    pub verified_prefix_bytes: u64,
+    pub decoder_input_bytes: u64,
+    pub decoded_utf8_bytes: u64,
+}
+
+pub use decode::{extend_disk_hash, utf8_append, DecodedAppend, LineEndingCounts, Utf8Append};
 
 use super::DiskStamp;
 
@@ -20,7 +29,7 @@ use std::{
 
 const SAMPLE: u64 = 4096;
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct TailFingerprint {
     len: u64,
     modified: Option<SystemTime>,
@@ -78,6 +87,25 @@ pub(crate) fn file_identity(_: &File, _: &Metadata) -> Option<(u64, u64)> {
     None
 }
 
+/// Hash exactly the requested byte interval using the disk stamp's incremental hash.
+pub(crate) fn hash_disk_range(
+    file: &mut File,
+    from: u64,
+    to: u64,
+    mut hash: u64,
+) -> io::Result<u64> {
+    file.seek(SeekFrom::Start(from))?;
+    let mut remaining = to - from;
+    let mut chunk = [0u8; 32 * 1024];
+    while remaining != 0 {
+        let count = remaining.min(chunk.len() as u64) as usize;
+        file.read_exact(&mut chunk[..count])?;
+        hash = extend_disk_hash(hash, &chunk[..count]);
+        remaining -= count as u64;
+    }
+    Ok(hash)
+}
+
 impl TailFingerprint {
     pub fn capture(file: &mut File) -> io::Result<Self> {
         let metadata = file.metadata()?;
@@ -95,6 +123,20 @@ impl TailFingerprint {
             head: hash_at(file, 0, size)?,
             tail: hash_at(file, len - size, size)?,
         })
+    }
+
+    /// Keep the observed identity and timestamp while leaving a partial scalar for the next poll.
+    pub fn before_incomplete_suffix(mut self, file: &mut File, pending: usize) -> io::Result<Self> {
+        if pending != 0 {
+            self.len = self
+                .len
+                .checked_sub(pending as u64)
+                .ok_or(io::ErrorKind::InvalidData)?;
+            let size = self.len.min(SAMPLE);
+            self.head = hash_at(file, 0, size)?;
+            self.tail = hash_at(file, self.len - size, size)?;
+        }
+        Ok(self)
     }
 
     pub fn disk_stamp(&self, hash: u64) -> DiskStamp {
@@ -117,16 +159,7 @@ impl TailFingerprint {
 
     /// Validate the complete prior prefix when reliable truncation notifications are unavailable.
     pub fn matches_prefix(&self, file: &mut File, expected_hash: u64) -> io::Result<bool> {
-        let mut remaining = self.len;
-        let mut hash = super::content_hash(&[]);
-        let mut chunk = [0u8; 32 * 1024];
-        file.seek(SeekFrom::Start(0))?;
-        while remaining != 0 {
-            let count = remaining.min(chunk.len() as u64) as usize;
-            file.read_exact(&mut chunk[..count])?;
-            hash = extend_disk_hash(hash, &chunk[..count]);
-            remaining -= count as u64;
-        }
+        let hash = hash_disk_range(file, 0, self.len, super::content_hash(&[]))?;
         Ok(hash == expected_hash)
     }
 

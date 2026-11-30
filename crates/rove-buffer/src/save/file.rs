@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use rove_base::{Error, Line, Result};
+use rove_base::{Error, Line, Result, Version};
 use rove_config::Settings;
 
 use super::encode::{self, EncodeError, Unencodable};
@@ -94,6 +94,7 @@ pub enum SaveOutcome {
 /// [`TextFile::begin_save`] 产出的后台写入任务。
 #[derive(Clone)]
 pub struct SaveJob {
+    source_version: Version,
     path: PathBuf,
     bytes: Arc<[u8]>,
     /// 冲突检测的基准：`None` 表示不检测（新文件、另存为、选择了覆盖）。
@@ -108,6 +109,14 @@ pub struct SaveJob {
 pub struct SaveResult {
     job: SaveJob,
     result: std::result::Result<Written, SaveFailure>,
+}
+
+impl SaveResult {
+    /// Bytes actually written, with the path and buffer version before save-time transforms.
+    pub fn written_snapshot(&self) -> Option<(Version, &Path, &Arc<[u8]>)> {
+        self.result.as_ref().ok()?;
+        Some((self.job.source_version, &self.job.path, &self.job.bytes))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -197,6 +206,8 @@ pub struct TextFile {
     encoding: Encoding,
     bom: bool,
     saved_marker: u64,
+    // Current buffer version after save-only edits, and its original user edit version.
+    save_versions: Option<(Version, Version)>,
     disk: Option<DiskStamp>,
     deleted: bool,
     external: Option<DiskStamp>,
@@ -236,6 +247,7 @@ impl TextFile {
             encoding: loaded.metadata.encoding.clone(),
             bom: loaded.metadata.bom,
             saved_marker: 0,
+            save_versions: None,
             disk: Some(disk),
             deleted: false,
             external: None,
@@ -267,6 +279,7 @@ impl TextFile {
             encoding,
             bom,
             saved_marker: 0,
+            save_versions: None,
             disk: None,
             deleted: false,
             external: None,
@@ -436,6 +449,7 @@ impl TextFile {
             encoding,
             bom,
             saved_marker,
+            save_versions: None,
             disk,
             deleted,
             external: None,
@@ -450,6 +464,25 @@ impl TextFile {
     /// `workbench.action.editor.changeEOL`：统一为 LF / CRLF，一次撤销（落盘走保存）。
     pub fn change_eol(&mut self, eol: Eol, now: Instant) -> Result<Option<AppliedEdit>> {
         self.session.change_eol(eol, now)
+    }
+
+    fn save_source_version(&self) -> Version {
+        let current = self.session.buffer().version();
+        self.save_versions
+            .filter(|(formatted, _)| *formatted == current)
+            .map_or(current, |(_, original)| original)
+    }
+
+    /// Apply an edit requested specifically by format-on-save, keeping its user-edit origin.
+    pub fn apply_save_format(
+        &mut self,
+        transaction: crate::edit::Transaction,
+        now: Instant,
+    ) -> Result<()> {
+        let original = self.save_source_version();
+        self.session.edit(transaction, now)?;
+        self.save_versions = Some((self.session.buffer().version(), original));
+        Ok(())
     }
 
     /// 第 1 步：变换、编码，产出写入任务。失败（或不需要写）时返回对应的 [`SaveOutcome`]。
@@ -473,9 +506,11 @@ impl TextFile {
         if in_place && !request.force && !self.deleted && !self.is_dirty() {
             return Err(SaveOutcome::NotDirty);
         }
+        let source_version = self.save_source_version();
         if self.is_dirty() {
             self.apply_save_transforms(request, options, protect, now)
                 .map_err(SaveOutcome::Failed)?;
+            self.save_versions = Some((self.session.buffer().version(), source_version));
         }
         let (encoding, bom) = request
             .encoding
@@ -501,6 +536,7 @@ impl TextFile {
         let mut write = write.clone();
         write.clear_read_only |= request.clear_read_only;
         Ok(SaveJob {
+            source_version,
             path: target,
             bytes: Arc::from(bytes),
             expected: if check { self.disk.clone() } else { None },
@@ -650,13 +686,47 @@ impl TextFile {
         now: Instant,
     ) -> Result<AppliedEdit> {
         let bom_bytes = if self.bom { 3 } else { 0 };
-        if self.is_dirty()
-            || self.disk.as_ref() != Some(base)
-            || self.encoding != Encoding::Utf8
-            || self.deleted
-            || self.external.is_some()
+        if self.encoding != Encoding::Utf8
             || self.snapshot().byte_len() + bom_bytes != base.len
             || base.len.checked_add(suffix.len() as u64) != Some(next.len)
+        {
+            return Err(Error::Stale);
+        }
+        self.append_verified_from_disk(base, next, suffix, endings, now)
+    }
+
+    /// Apply text decoded on the worker, checking its original disk-byte span independently.
+    pub fn append_decoded_from_disk(
+        &mut self,
+        base: &DiskStamp,
+        next: DiskStamp,
+        suffix: &super::tail::DecodedAppend,
+        endings: LineEndings,
+        now: Instant,
+    ) -> Result<AppliedEdit> {
+        if self.encoding != suffix.encoding
+            || base.len.checked_add(suffix.raw_len as u64) != Some(next.len)
+        {
+            return Err(Error::Stale);
+        }
+        if self.encoding == Encoding::Utf8 {
+            return self.append_from_disk(base, next, &suffix.text, endings, now);
+        }
+        self.append_verified_from_disk(base, next, &suffix.text, endings, now)
+    }
+
+    fn append_verified_from_disk(
+        &mut self,
+        base: &DiskStamp,
+        next: DiskStamp,
+        suffix: &str,
+        endings: LineEndings,
+        now: Instant,
+    ) -> Result<AppliedEdit> {
+        if self.is_dirty()
+            || self.disk.as_ref() != Some(base)
+            || self.deleted
+            || self.external.is_some()
         {
             return Err(Error::Stale);
         }

@@ -478,6 +478,37 @@ fn cancellation_does_not_publish_a_partial_snapshot() {
 }
 
 #[test]
+fn jsonc_keeps_the_line_break_before_a_commented_trailing_comma() {
+    let cancel = Cancellation::default();
+    for newline in ["\n", "\r\n"] {
+        for source in [
+            format!("{{\"a\": 1 // keep{newline}, }}"),
+            format!("[1 // keep{newline}, ]"),
+        ] {
+            for mode in [FormatMode::Minify, FormatMode::Pretty] {
+                let result = format_text(
+                    StructuredLanguage::Jsonc,
+                    &source,
+                    FormatOptions::default(),
+                    mode,
+                    &cancel,
+                )
+                .unwrap();
+                assert!(result.contains(&format!("// keep{newline}")), "{result:?}");
+                assert!(result.trim_end().ends_with(['}', ']']));
+                assert!(
+                    parse(StructuredLanguage::Jsonc, &result)
+                        .diagnostics(&cancel)
+                        .unwrap()
+                        .is_empty(),
+                    "{result:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn jsonc_trailing_commas_preserve_locations_and_format_as_jsonc() {
     let source = "{\"items\":[2,3, /* items */],}";
     let cancel = Cancellation::default();

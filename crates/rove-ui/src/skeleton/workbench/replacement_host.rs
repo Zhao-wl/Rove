@@ -22,6 +22,14 @@ use std::path::Path;
 pub(super) struct ReplacementBatch {
     running: bool,
     undo: Vec<(WorkspacePath, Undo)>,
+    // A batch may still be applying other files when this document is saved.
+    save_receipts: BTreeMap<DocumentId, std::sync::Weak<ReplacementSave>>,
+}
+
+struct ReplacementSave {
+    version: Version,
+    path: PathBuf,
+    bytes: std::sync::Mutex<Option<Arc<[u8]>>>,
 }
 
 enum Undo {
@@ -35,6 +43,7 @@ struct OpenUndo {
     version: Version,
     after: Arc<rove_buffer::RopeText>,
     disk: OpenDiskUndo,
+    save: Arc<ReplacementSave>,
 }
 
 impl Workbench {
@@ -400,14 +409,45 @@ impl Workbench {
                     marker: session.history_marker(),
                     version: session.buffer().version(),
                     after: after.clone(),
+                    save: Arc::new(ReplacementSave {
+                        version: after.version(),
+                        path: disk.path.clone(),
+                        bytes: Default::default(),
+                    }),
                     disk,
                 },
                 replacement_notice(before, after, Arc::from([applied])),
             )
         };
+        self.replacement
+            .save_receipts
+            .retain(|_, receipt| receipt.strong_count() != 0);
+        self.replacement
+            .save_receipts
+            .insert(document, Arc::downgrade(&result.save));
         let edits = edited.edits.clone();
         self.sync_replacement_edit(path, document, edited, cx);
         Ok((result, edits))
+    }
+
+    pub(super) fn note_replacement_save(
+        &self,
+        document: DocumentId,
+        result: &rove_buffer::save::SaveResult,
+    ) {
+        let Some(receipt) = self
+            .replacement
+            .save_receipts
+            .get(&document)
+            .and_then(std::sync::Weak::upgrade)
+        else {
+            return;
+        };
+        if let Some((version, path, bytes)) = result.written_snapshot() {
+            if version == receipt.version && path == receipt.path {
+                *receipt.bytes.lock().unwrap() = Some(bytes.clone());
+            }
+        }
     }
 
     fn sync_replacement_edit(
@@ -498,9 +538,11 @@ impl Workbench {
                                 let cancel = cancel.clone();
                                 cx.background_executor()
                                     .spawn(async move {
+                                        let saved = open.save.bytes.lock().unwrap().clone();
                                         open.disk
                                             .restore(
                                                 open.after.as_ref(),
+                                                saved.as_deref(),
                                                 &WriteOptions::default(),
                                                 &cancel,
                                             )

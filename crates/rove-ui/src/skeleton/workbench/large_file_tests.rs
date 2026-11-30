@@ -1310,6 +1310,46 @@ fn r66_ordinary_tail_appends_and_custom_command_bindings_work(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn followed_ordinary_growth_with_a_middle_rewrite_updates_jump_offsets(cx: &mut TestAppContext) {
+    use std::io::{Seek, SeekFrom, Write};
+    let fixture = Fixture::new(r#"{ "rove.largeFile.threshold": 65536 }"#);
+    let path = fixture.folder.path().join("small.txt");
+    let mut expected = "1234567\n".repeat(4096);
+    std::fs::write(&path, &expected).unwrap();
+    let (view, cx) = fixture.open(cx);
+    open_file(&view, "small.txt", cx);
+    let initial = document(&view, cx);
+    assert_ne!(initial.metadata.size, rove_buffer::SizeClass::Huge);
+    view.update(cx, |view, cx| view.command(crate::follow_tail::FOLLOW, cx));
+    wait_tail(cx, |cx| {
+        view.read_with(cx, |view, _| {
+            view.follow_tail.has_ordinary_baseline(initial.id)
+        })
+    });
+
+    let middle = expected.len() / 2;
+    let mut writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    writer.seek(SeekFrom::Start(middle as u64)).unwrap();
+    writer.write_all(b"X\n").unwrap();
+    writer.seek(SeekFrom::End(0)).unwrap();
+    writer.write_all(b"tail\n").unwrap();
+    drop(writer);
+    expected.replace_range(middle..middle + 2, "X\n");
+    expected.push_str("tail\n");
+    wait_tail(cx, |cx| tail_has_line(&document(&view, cx), "tail"));
+    let after = document(&view, cx);
+    assert_eq!(after.id, initial.id);
+    let range = Span::new(ByteOffset(0), ByteOffset(after.text.byte_len())).unwrap();
+    assert_eq!(decoded(&after, range), expected);
+    let next_line = after.text.line_range(rove_base::Line(2049)).unwrap();
+    assert_eq!(next_line.start(), ByteOffset(middle as u64 + 2));
+    assert_eq!(
+        after.text.lines().known,
+        expected.lines().count() as u64 + 1
+    );
+}
+
+#[gpui::test]
 fn r66_external_parent_rotation_keeps_the_log_path_and_updates_other_tabs(cx: &mut TestAppContext) {
     let fixture = Fixture::new(
         r#"{ "rove.largeFile.threshold": 4096, "workbench.editor.closeOnFileDelete": true, "workbench.editor.enablePreview": false }"#,
@@ -1418,6 +1458,57 @@ fn r66_same_turn_follow_exit_allows_an_external_rename(cx: &mut TestAppContext) 
                 Resource::Workspace(to)
             );
         });
+    }
+}
+
+#[gpui::test]
+fn closed_follow_keeps_cold_pages_readable_after_file_and_folder_renames(cx: &mut TestAppContext) {
+    let fixture = Fixture::new(SETTINGS);
+    let root = fixture.folder.path();
+    std::fs::create_dir(root.join("Logs")).unwrap();
+    let (view, cx) = fixture.open(cx);
+    let content: String = (0..80_000)
+        .map(|i| format!("日志 {i:05} original content\n"))
+        .collect();
+    for (source, from, to, target) in [
+        ("big.log", "big.log", "archive.log", "archive.log"),
+        ("Logs/Editor.log", "Logs", "Rotated", "Rotated/Editor.log"),
+    ] {
+        std::fs::write(root.join(source), &content).unwrap();
+        open_file(&view, source, cx);
+        view.update(cx, |view, cx| view.command(crate::follow_tail::FOLLOW, cx));
+        wait_tail(cx, |cx| {
+            status(&view, crate::follow_tail::FOLLOW_STATUS, cx).is_some()
+                && document(&view, cx).text.lines().complete
+        });
+        view.update(cx, |view, cx| view.command(crate::follow_tail::FOLLOW, cx));
+        wait_tail(cx, |cx| {
+            status(&view, crate::follow_tail::FOLLOW_STATUS, cx).is_none()
+        });
+        std::fs::rename(root.join(from), root.join(to)).unwrap();
+        std::fs::create_dir_all(root.join(source).parent().unwrap()).unwrap();
+        std::fs::write(root.join(source), "wrong file\n").unwrap();
+        view.update(cx, |view, cx| {
+            view.apply_explorer_workspace_events(
+                vec![FileEvent::Renamed {
+                    from: WorkspacePath::new(from).unwrap(),
+                    to: WorkspacePath::new(to).unwrap(),
+                }],
+                cx,
+            )
+        });
+        let doc = document(&view, cx);
+        assert_eq!(
+            doc.resource,
+            Resource::Workspace(WorkspacePath::new(target).unwrap())
+        );
+        for n in [20_000, 40_000, 60_000] {
+            let range = doc.text.line_range(Line(n)).unwrap();
+            assert_eq!(
+                decoded(&doc, range),
+                format!("日志 {n:05} original content")
+            );
+        }
     }
 }
 

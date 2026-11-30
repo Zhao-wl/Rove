@@ -15,6 +15,70 @@ pub fn utf8_append(bytes: &[u8]) -> Utf8Append<'_> {
     }
 }
 
+/// Newly read disk bytes decoded up to the last complete scalar. The next poll starts
+/// at raw_len, so at most one incomplete scalar is read again.
+#[derive(Debug)]
+pub struct DecodedAppend {
+    pub encoding: crate::Encoding,
+    pub raw_len: usize,
+    pub text: String,
+}
+
+impl DecodedAppend {
+    pub fn supports(encoding: &crate::Encoding) -> bool {
+        matches!(
+            encoding,
+            crate::Encoding::Utf8
+                | crate::Encoding::Utf16Le
+                | crate::Encoding::Utf16Be
+                | crate::Encoding::Gbk
+        )
+    }
+
+    pub fn decode(encoding: &crate::Encoding, bytes: &[u8]) -> Option<Self> {
+        if !Self::supports(encoding) {
+            return None;
+        }
+        let (text, raw_len) = if *encoding == crate::Encoding::Utf8 {
+            match std::str::from_utf8(bytes) {
+                Ok(text) => (text.to_owned(), bytes.len()),
+                Err(error) if error.error_len().is_none() => {
+                    let n = error.valid_up_to();
+                    (std::str::from_utf8(&bytes[..n]).ok()?.to_owned(), n)
+                }
+                Err(_) => return None,
+            }
+        } else {
+            let codec = crate::settings::rs_encoding(encoding)?;
+            let mut decoder = codec.new_decoder_without_bom_handling();
+            let mut text = String::with_capacity(
+                decoder.max_utf8_buffer_length_without_replacement(bytes.len())?,
+            );
+            let (status, read) =
+                decoder.decode_to_string_without_replacement(bytes, &mut text, false);
+            if status != encoding_rs::DecoderResult::InputEmpty || read != bytes.len() {
+                return None;
+            }
+            // Finish separately: an error here denotes only a trailing partial character.
+            // Disambiguate its length through the codec (GBK also accepts four-byte sequences).
+            let (status, _) = decoder.decode_to_string_without_replacement(&[], &mut text, true);
+            let raw_len = match status {
+                encoding_rs::DecoderResult::InputEmpty => bytes.len(),
+                encoding_rs::DecoderResult::Malformed(len, after) => bytes
+                    .len()
+                    .checked_sub(usize::from(len) + usize::from(after))?,
+                encoding_rs::DecoderResult::OutputFull => return None,
+            };
+            (text, raw_len)
+        };
+        Some(Self {
+            encoding: encoding.clone(),
+            raw_len,
+            text,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct LineEndingCounts {
     pub lf: u64,
@@ -103,5 +167,47 @@ mod tests {
         let joined = [initial.as_slice(), appended].concat();
         let hash = extend_disk_hash(extend_disk_hash(OFFSET, initial), appended);
         assert_eq!(hash, extend_disk_hash(OFFSET, &joined));
+    }
+}
+
+#[cfg(test)]
+mod encoded_append_tests {
+    use super::*;
+    #[test]
+    fn every_byte_split_matches_the_original_text_without_redecoding_history() {
+        use crate::Encoding::*;
+        let text = "一行\r\n第二行\n";
+        for (encoding, bytes) in [
+            (Gbk, encoding_rs::GBK.encode(text).0.into_owned()),
+            (
+                Utf16Le,
+                text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            ),
+            (
+                Utf16Be,
+                text.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+            ),
+            (
+                Utf16Le,
+                "甲😀乙".encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            ),
+            (
+                Utf16Be,
+                "甲😀乙".encode_utf16().flat_map(u16::to_be_bytes).collect(),
+            ),
+            (Utf8, text.as_bytes().to_vec()),
+        ] {
+            let expected = DecodedAppend::decode(&encoding, &bytes).unwrap();
+            let mut result = String::new();
+            let mut start = 0;
+            for end in 1..=bytes.len() {
+                let part = DecodedAppend::decode(&encoding, &bytes[start..end]).unwrap();
+                start += part.raw_len;
+                result.push_str(&part.text);
+                assert!(end - start <= 3);
+            }
+            assert_eq!(start, bytes.len());
+            assert_eq!(result, expected.text);
+        }
     }
 }
