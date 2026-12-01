@@ -136,9 +136,26 @@ impl EditSession {
     /// 选区按偏移映射到新文本。
     pub fn edit(&mut self, transaction: Transaction, now: Instant) -> Result<AppliedEdit> {
         let before = self.selections.clone();
-        self.commit(&transaction, EditKind::Other, now, false, None, |applied| {
+        self.edit_selecting(transaction, now, |applied, _| {
             before.map(|s| Ok(map_selection(applied, s)))
         })
+    }
+
+    /// 用编辑后的文本确定选区。当前视图、撤销历史和热退出备份共用这个结果。
+    pub fn edit_selecting(
+        &mut self,
+        transaction: Transaction,
+        now: Instant,
+        selections_after: impl FnOnce(&AppliedEdit, &crate::RopeText) -> Result<Selections>,
+    ) -> Result<AppliedEdit> {
+        self.commit(
+            &transaction,
+            EditKind::Other,
+            now,
+            false,
+            None,
+            selections_after,
+        )
     }
 
     /// Commit a background-prepared transaction as one undo unit. Current
@@ -157,7 +174,7 @@ impl EditSession {
             now,
             true,
             line_endings,
-            |applied| selections.map(|selection| Ok(map_selection(applied, selection))),
+            |applied, _| selections.map(|selection| Ok(map_selection(applied, selection))),
         ))
     }
 
@@ -199,7 +216,7 @@ impl EditSession {
                 .collect(),
         )?;
         let before = self.selections.clone();
-        let applied = self.commit(&transaction, kind, now, force_break, None, |applied| {
+        let applied = self.commit(&transaction, kind, now, force_break, None, |applied, _| {
             let mut placed: Vec<Option<Selection>> = vec![None; before.len()];
             for (slot, (index, edit)) in indexed.iter().enumerate() {
                 placed[*index] = Some(match edit.placement {
@@ -228,7 +245,7 @@ impl EditSession {
         now: Instant,
         force_break: bool,
         line_endings_after: Option<LineEndings>,
-        selections_after: impl FnOnce(&AppliedEdit) -> Result<Selections>,
+        selections_after: impl FnOnce(&AppliedEdit, &crate::RopeText) -> Result<Selections>,
     ) -> Result<AppliedEdit> {
         let start_new = force_break
             || !self.history.open
@@ -251,7 +268,7 @@ impl EditSession {
         now: Instant,
         start_new: bool,
         line_endings_after: Option<LineEndings>,
-        selections_after: impl FnOnce(&AppliedEdit) -> Result<Selections>,
+        selections_after: impl FnOnce(&AppliedEdit, &crate::RopeText) -> Result<Selections>,
     ) -> Result<AppliedEdit> {
         let line_endings_before = self.buffer.line_endings().clone();
         let applied = self.buffer.apply(transaction)?;
@@ -275,10 +292,10 @@ impl EditSession {
         now: Instant,
         start_new: bool,
         line_endings_before: LineEndings,
-        selections_after: impl FnOnce(&AppliedEdit) -> Result<Selections>,
+        selections_after: impl FnOnce(&AppliedEdit, &crate::RopeText) -> Result<Selections>,
     ) -> AppliedEdit {
         // 选区映射只依赖已经算好的区间，不会失败；失败时保底放在原光标的映射位置。
-        let after = selections_after(&applied).unwrap_or_else(|_| {
+        let after = selections_after(&applied, self.buffer.text()).unwrap_or_else(|_| {
             Selections::single(Selection::cursor(
                 applied.map_offset(self.selections.primary().active, Bias::After),
             ))
@@ -526,13 +543,20 @@ impl EditSession {
             let transaction =
                 Transaction::new(ranges.into_iter().map(Replacement::delete).collect())?;
             let before = self.selections.clone();
-            self.commit(&transaction, EditKind::Other, now, true, None, |applied| {
-                before.map(|s| {
-                    Ok(Selection::cursor(
-                        applied.map_offset(s.active, Bias::Before),
-                    ))
-                })
-            })?;
+            self.commit(
+                &transaction,
+                EditKind::Other,
+                now,
+                true,
+                None,
+                |applied, _| {
+                    before.map(|s| {
+                        Ok(Selection::cursor(
+                            applied.map_offset(s.active, Bias::Before),
+                        ))
+                    })
+                },
+            )?;
         }
         Ok(Some(data))
     }
@@ -574,9 +598,14 @@ impl EditSession {
             return Ok(None);
         }
         let before = self.selections.clone();
-        self.commit(&transaction, EditKind::Other, now, true, None, |applied| {
-            before.map(|s| Ok(map_selection(applied, s)))
-        })
+        self.commit(
+            &transaction,
+            EditKind::Other,
+            now,
+            true,
+            None,
+            |applied, _| before.map(|s| Ok(map_selection(applied, s))),
+        )
         .map(Some)
     }
 
@@ -597,7 +626,7 @@ impl EditSession {
             now,
             true,
             Some(LineEndings::Uniform(eol)),
-            |applied| before.map(|s| Ok(map_selection(applied, s))),
+            |applied, _| before.map(|s| Ok(map_selection(applied, s))),
         )
         .map(Some)
     }
@@ -635,7 +664,7 @@ impl EditSession {
             now,
             start_new,
             None,
-            |applied| before.map(|s| Ok(map_selection(applied, s))),
+            |applied, _| before.map(|s| Ok(map_selection(applied, s))),
         )
     }
 
@@ -710,7 +739,7 @@ impl EditSession {
             now,
             true,
             Some(line_endings),
-            |applied| before.map(|s| Ok(map_selection(applied, s))),
+            |applied, _| before.map(|s| Ok(map_selection(applied, s))),
         );
         self.buffer.set_read_only(reasons);
         result

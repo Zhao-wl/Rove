@@ -893,21 +893,21 @@ impl CodeView {
             if !plan.line_map.is_empty() {
                 *slot = Some(plan.line_map.clone());
             }
-            let applied = session.edit(plan.transaction, now)?;
-            if let Some(after) = plan.selections {
-                let snapshot = session.snapshot();
-                let mapped: Vec<ed::Selection> = after
-                    .iter()
-                    .filter_map(|s| {
-                        let a = snapshot.offset(lineops::clamp(&*snapshot, s.anchor)).ok()?;
-                        let b = snapshot.offset(lineops::clamp(&*snapshot, s.active)).ok()?;
-                        Some(ed::Selection::new(a, b))
-                    })
-                    .collect();
-                if let Ok(selections) = ed::Selections::new(mapped) {
-                    session.set_selections(selections);
-                }
-            }
+            let applied = if let Some(after) = plan.selections {
+                session.edit_selecting(plan.transaction, now, |_, text| {
+                    let mapped = after
+                        .iter()
+                        .map(|s| {
+                            let anchor = text.offset(lineops::clamp(text, s.anchor))?;
+                            let active = text.offset(lineops::clamp(text, s.active))?;
+                            Ok(ed::Selection::new(anchor, active))
+                        })
+                        .collect::<rove_base::Result<Vec<_>>>()?;
+                    ed::Selections::new(mapped)
+                })?
+            } else {
+                session.edit(plan.transaction, now)?
+            };
             Ok(super::edit::EditOutcome {
                 edits: vec![applied],
                 selection: None,

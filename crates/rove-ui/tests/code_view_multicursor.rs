@@ -755,6 +755,11 @@ fn move_lines_stops_at_the_file_edges_and_moves_whole_selections(cx: &mut TestAp
     f.run("editor.action.moveLinesDownAction");
     assert_eq!(f.contents(), "c\na\nb");
     assert_eq!(f.primary(), Selection::new(pos(1, 0), pos(2, 1)));
+    f.run("undo");
+    assert_eq!(f.primary(), Selection::new(pos(0, 0), pos(1, 1)));
+    f.run("redo");
+    assert_eq!(f.contents(), "c\na\nb");
+    assert_eq!(f.primary(), Selection::new(pos(1, 0), pos(2, 1)));
 }
 
 /// #171：在折叠首行上移动 / 复制行，整个折叠区域一起走，折叠状态也跟着走；
