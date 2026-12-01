@@ -11,7 +11,7 @@
 //! 浮层而不是模态框：UX_SPEC §6.1 把模态框保留给数据丢失与安全确认。
 
 use super::*;
-use crate::about::{self, AboutInfo, registry as about_registry};
+use crate::about::{self, registry as about_registry, AboutInfo};
 
 /// 窗口里的「关于」状态：`None` 表示没打开。
 #[derive(Default)]
