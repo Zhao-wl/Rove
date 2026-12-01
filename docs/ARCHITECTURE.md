@@ -242,7 +242,7 @@ cargo test --workspace
 | `peek` | 无骨架标记（#2 没有速览的临时实现）：已由 `rove-ui::peek` 实现（见 §33）：速览定义 / 引用 / 实现窗口挂在代码视图的嵌入区域里，结果树复用 #18、预览复用 #19；`workbench/peek_host.rs` 只做窗口装配（命令、上下文键、打开结果、光标处提示；查询用 #40 的 `CsRouter`） | #41（已完成） |
 | `sticky-scroll` | 无骨架标记（#2 没有粘性滚动的临时实现）：已由 `rove-ui::code_view::sticky` 实现（见 §46）：三档模型与回退、作用域链的首行区间缓存、顶部覆盖区域的绘制、点击与键盘交互、按级别关闭；速览预览复用同一套实现，只换两个颜色键 | #55（已完成） |
 | `explorer` | 已由 `rove-ui::explorer` 实现（见 §36）：`SKELETON(explorer)` 标记与骨架的 `WorkspaceTree` 适配器、固定绘制已删除；“文件夹”小节是 #18 `ListView` 的包装，数据来自流式扫描的 #15 工作区（根目录立即显示）；`skeleton/workbench/explorer_host.rs` 只做窗口装配 | #23（已完成） |
-| `explorer` 文件操作 | 在 #23 的文件树上接入 `rove-workspace::file_operations` 与工作台事务，复用命令、设置、保存互斥和文件事件链 | #63 |
+| `explorer` 文件操作 | 在 #23 的文件树上接入 `rove-workspace::file_operations` 与工作台事务，复用命令、设置、保存互斥和文件事件链 | #63（已完成） |
 | `status` | 已由 `rove-ui::status_items` 与 `skeleton/workbench/status_host.rs` 实现（见 §39）：`SKELETON(status)` 标记、骨架的 `rove.status.file` 条目与“文件名 / 行数 / 编码”固定内容都已删除，右侧改为六个登记过的条目（行列、缩进、编码、换行符、语言模式、只读 / 超大文件）；状态栏左侧只保留 #16 的临时消息、问题计数与 #36 的索引状态 | #27（已完成） |
 | `edit` | 无骨架标记（骨架只读，#2 没有编辑的临时实现）：已由 `rove-ui::code_view::edit` 实现（见 §37）：可编辑代码视图、`EntityInputHandler` 与内嵌组合串、编辑基础命令、剪切粘贴、改写模式、只读拒绝；`workbench/edit_host.rs` 只做窗口装配 | #47（已完成） |
 | `word-wrap` | 无骨架标记（#2 没有软换行的临时实现）：已由 `rove-ui::code_view::wrap` 实现（见 §39）：换行点计算、折叠 + 软换行合一的视觉行映射 `VisualMap`、`editor.action.toggleWordWrap`；`CodeView` 的滚动模型、行号栏、命中测试、光标移动都改走视觉行 | #58（已完成） |
@@ -250,8 +250,8 @@ cargo test --workspace
 | `markdown` | 无骨架标记（#2 只把 `*.md` 解析成占位编辑器 `vscode.markdown.preview.editor`，显示“尚未实现”）：已由 `rove-ui::markdown` 与 `skeleton/workbench/markdown_host.rs` 实现（见 §38）：WebView2 预览（按需创建、一个窗口一个实例、空闲回收）、默认以预览打开、切换与并排、滚动同步、远程资源阻止 | #29（已完成） |
 | `large-file` | 无骨架标记（#2 没有对应的临时实现）：已由 `rove-ui::large_file` 与 `skeleton/workbench/large_file_host.rs` 实现（见 §39）：超大文件提示条与状态栏标记、行索引进度与滚动条的字节→行外推、转到行的等待与取消、流式查找、超长行截断标记与只读临时标签 | #22（已完成） |
 | `metadata-view` | 无骨架标记（#2 没有元数据视图这种文档类型）：已由 `rove-lang-cs::metadata_view` 与 `rove-ui::metadata`、`skeleton/workbench/metadata_host.rs` 实现（见 §26、§35）：`rove-cs-metadata:` 虚拟资源、只读文档、`X [元数据]` 标签与 DLL 路径悬停、`#region` 头、面包屑、`showDocs` 热切换、索引原子替换后换进同一个标签 | #34、#42（已完成） |
-| `image-preview` | 无骨架标记，由 `rove-ui::image_preview` 解码，`skeleton/workbench/image_host.rs` 接入只读自定义编辑器。文件类型通过 #17 关联登记。图片解码与 SVG 重栅格化在后台执行。 | #64 |
-| `settings-editor` | 由 `rove-ui::settings_ui` 提供图形化设置标签，复用 #13 的设置服务、#18 的虚拟列表与树、#28 的共享文件提示条。 | #71 |
+| `image-preview` | 无骨架标记，由 `rove-ui::image_preview` 解码，`skeleton/workbench/image_host.rs` 接入只读自定义编辑器。文件类型通过 #17 关联登记。图片解码与 SVG 重栅格化在后台执行。 | #64（已完成） |
+| `settings-editor` | 由 `rove-ui::settings_ui` 提供图形化设置标签，复用 #13 的设置服务、#18 的虚拟列表与树、#28 的共享文件提示条。 | #71（已完成） |
 
 数据链路：后台流式扫描返回 `Arc<dyn Workspace>`（根目录已列出），资源管理器经 #18 的树组件激活资源；
 `OpenDocuments` 入队后台 `Documents::open` 与 `SyntaxService::analyze`，只接受最新请求，
