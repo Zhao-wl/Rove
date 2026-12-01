@@ -231,6 +231,8 @@ B 在两工程均未达到逐帧 <1 ms 的要求。这项实验保留在独立�
 
 ### 场景 24 的复跑入口
 
+发布候选 `34b37de36fd0` 已复跑全部 12 个组合。中型、大型工程各在默认优化和关闭优化下，依次打开 20 MiB、300,000 行和 64 MiB 三个精确边界文件。四份运行日志均记录三个边界断言成功、工作台关闭和进程正常退出。程序 SHA-256 为 `d92fe1392f52430881289d1cff31a8e9890a0a3c4eb279f6d165836cfcbc1038`，候选源码树为 `72eb3e327ba3`。逐项回执与四份原始日志在 `target/v040-scene24/matrix-20261201-214048/`。该项单独验收，不计入连续场景 1–23。
+
 在当前代码上运行 `cargo test -p rove-ui --lib large_file_tests::m4_size::` 检查开启与关闭大文件优化后的折叠、软换行、搜索替换、输入与只读行为。`cargo test -p rove-ui --lib m4_large_document_shows_plain_text` 使用可控制完成时机的语法分析器，检查达到 300,000 行的文档在分析结束前已经能读到首行。
 
 真实工程用例名为 `m4_scenario_24_real_workspace_threshold_probe`，用 `cargo test -p rove-ui --lib m4_scenario_24_real_workspace_threshold_probe -- --ignored --nocapture` 运行。两份 Unity 工程通过 `ROVE_TEST_UNITY_MEDIUM`、`ROVE_TEST_UNITY_LARGE` 指定。每格单独启动进程，设置以下变量。
