@@ -480,6 +480,92 @@ fn peek_shift_f12_shows_grouped_references_and_enter_opens_the_location(cx: &mut
 }
 
 #[gpui::test]
+fn peek_result_double_click_focuses_the_destination_editor(cx: &mut TestAppContext) {
+    for previously_open in [false, true] {
+        let f = Fixture::new(r#"{ "workbench.editor.enablePreview": false }"#);
+        let (view, cx, _) = f.open(
+            Fake {
+                references: move_references(),
+                ..Default::default()
+            },
+            cx,
+        );
+        let existing_id = previously_open.then(|| {
+            open_file(&view, "Assets/Enemy.cs", cx);
+            let id = view.read_with(cx, |v, _| v.editor.active().current().unwrap().id);
+            open_file(&view, "Assets/Player.cs", cx);
+            assert!(view.read_with(cx, |v, _| v.editor.active().tabs.iter().any(|t| t.id == id)));
+            id
+        });
+        caret(&view, pos(3, 22), cx);
+        press("shift-f12", cx);
+        let w = widget(&view, cx);
+        let bounds = cx
+            .debug_bounds("peek-results")
+            .expect("rendered results tree");
+        let y = w.read_with(cx, |w, cx| {
+            let tree = &w.list().unwrap().read(cx).widget;
+            let row = (0..tree.len())
+                .find(|&i| {
+                    tree.row(i)
+                        .is_some_and(|r| r.id == ItemId(Node::Item(0).id()))
+                })
+                .expect("Enemy.cs result row");
+            tree.row_top(row) + tree.row_height(row) / 2.0 - tree.scroll_top()
+        });
+        let point = gpui::point(bounds.center().x, bounds.top() + gpui::px(y));
+        assert!(bounds.contains(&point));
+        // Single click previews the target while the main editor still shows Player.cs.
+        cx.simulate_click(point, Modifiers::none());
+        refresh(cx);
+        assert_eq!(active_tab(&view, cx).0, "Assets/Player.cs");
+        assert_eq!(w.read_with(cx, |w, _| w.current()), Some(0));
+        assert!(list_focused(&w, cx));
+        drop(w);
+
+        // Replay the two result-tree clicks, without focusing anything after dispatch.
+        cx.simulate_click(point, Modifiers::none());
+        cx.simulate_event(MouseDownEvent {
+            position: point,
+            button: MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            position: point,
+            button: MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count: 2,
+        });
+        cx.run_until_parked();
+        refresh(cx);
+        assert!(peek(&view, cx).is_none());
+        let expected = Span::new(pos(4, 10), pos(4, 14)).unwrap();
+        assert_eq!(
+            active_tab(&view, cx),
+            ("Assets/Enemy.cs".to_owned(), Some(expected))
+        );
+        if let Some(id) = existing_id {
+            assert_eq!(
+                view.read_with(cx, |v, _| v.editor.active().current().unwrap().id),
+                id
+            );
+        }
+        let code = view.read_with(cx, |v, _| v.code_view().clone());
+        let selection = code.read_with(cx, |c, _| c.selection());
+        assert_eq!(
+            (selection.start(), selection.end()),
+            (pos(4, 10), pos(4, 14))
+        );
+        assert!(
+            cx.update(|window, cx| code.focus_handle(cx).is_focused(window)),
+            "target selection was applied without editor focus (previously open: {previously_open})"
+        );
+    }
+}
+
+#[gpui::test]
 fn peek_expansion_rule_100_expands_all_and_101_only_the_first_file(cx: &mut TestAppContext) {
     let f = Fixture::new("{}");
     let mut lines = String::new();
