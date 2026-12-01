@@ -6,7 +6,6 @@ use rove_base::WorkspacePath;
 use std::fs::{self, Metadata, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NameError {
@@ -301,9 +300,8 @@ impl Folder {
             self.verify_writable_descendants(&source_path, Some(source), Some(target))?;
         }
         let target_path = self.absolute(target);
-        if source_key == target_key {
-            return rename_case_only(&source_path, &target_path, target);
-        }
+        // MoveFileExW preserves the requested spelling for a case-only rename.
+        // A single move also preserves identity in directory notifications.
         rename_without_replacing(&source_path, &target_path)
             .map_err(|error| disk_error(target, error))
     }
@@ -521,27 +519,6 @@ fn is_link(metadata: &Metadata) -> bool {
 #[cfg(not(windows))]
 fn is_link(metadata: &Metadata) -> bool {
     metadata.is_symlink()
-}
-
-fn rename_case_only(source: &Path, target: &Path, label: &WorkspacePath) -> Result<()> {
-    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-    let parent = source.parent().expect("entry under workspace root");
-    let temporary = loop {
-        let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".rove-rename-{}-{id:x}", std::process::id()));
-        match rename_without_replacing(source, &candidate) {
-            Ok(()) => break candidate,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(disk_error(label, error)),
-        }
-    };
-    match rename_without_replacing(&temporary, target) {
-        Ok(()) => Ok(()),
-        Err(error) => match rename_without_replacing(&temporary, source) {
-            Ok(()) => Err(disk_error(label, error)),
-            Err(source) => Err(OperationError::RenameRecovery { temporary, source }),
-        },
-    }
 }
 
 #[cfg(windows)]

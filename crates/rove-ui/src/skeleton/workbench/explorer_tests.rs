@@ -998,6 +998,17 @@ fn r66_explorer_rename_rebinds_an_active_followed_log(cx: &mut TestAppContext) {
 #[cfg(windows)]
 #[gpui::test]
 fn explorer_inline_create_rename_remaps_the_open_buffer_and_save_target(cx: &mut TestAppContext) {
+    check_inline_case_rename(cx, false);
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn explorer_inline_rename_updates_the_dirty_tab_before_watcher_delivery(cx: &mut TestAppContext) {
+    check_inline_case_rename(cx, true);
+}
+
+#[cfg(windows)]
+fn check_inline_case_rename(cx: &mut TestAppContext, delay_watcher: bool) {
     let fixture = Fixture::new(
         r#"{"workbench.editor.closeOnFileDelete": true, "explorer.copyRelativePathSeparator": "/"}"#,
         &["Seed.txt"],
@@ -1036,6 +1047,11 @@ fn explorer_inline_create_rename_remaps_the_open_buffer_and_save_target(cx: &mut
     cx.run_until_parked();
     assert!(view.read_with(cx, |v, _| v.editor.active().current().unwrap().dirty));
 
+    if delay_watcher {
+        // Keep the tree's independent subscription active. The workbench must
+        // learn the edit's exact source and destination from its completion.
+        view.update(cx, |v, _| drop(v.workspace_events.take()));
+    }
     let index = rows(&view, cx)
         .iter()
         .position(|row| row.trim() == "Foo.cs")
@@ -1050,22 +1066,7 @@ fn explorer_inline_create_rename_remaps_the_open_buffer_and_save_target(cx: &mut
         rows.iter().any(|row| row.trim() == "foo.cs")
     });
     let renamed = Resource::Workspace(WorkspacePath::new("Src/foo.cs").unwrap());
-    // The tree can show the new name before the watcher remaps the open tab.
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        let resource = view.read_with(cx, |v, _| {
-            v.editor.active().current().unwrap().resource.clone()
-        });
-        if resource == renamed {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "open tab did not follow the case-only rename: {resource:?}"
-        );
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    assert_eq!(wait_for_open_tab(&view, cx, &renamed), document);
     view.read_with(cx, |v, _| {
         let tab = v.editor.active().current().unwrap();
         assert_eq!(tab.opened().unwrap().document.id, document);
@@ -1094,6 +1095,152 @@ fn explorer_inline_create_rename_remaps_the_open_buffer_and_save_target(cx: &mut
         std::fs::read_to_string(fixture.path("Src/foo.cs")).unwrap(),
         "edited"
     );
+    if delay_watcher {
+        let from = WorkspacePath::new("Src/Foo.cs").unwrap();
+        let to = WorkspacePath::new("Src/foo.cs").unwrap();
+        view.update(cx, |v, cx| {
+            v.apply_explorer_workspace_events(
+                vec![
+                    FileEvent::Removed(from.clone()),
+                    FileEvent::Created(to.clone()),
+                    FileEvent::Renamed {
+                        from: from.clone(),
+                        to: to.clone(),
+                    },
+                ],
+                cx,
+            );
+            let tab = v.editor.active().current().unwrap();
+            assert_eq!(tab.resource, renamed);
+            assert_eq!(tab.opened().unwrap().document.id, document);
+            assert!(!tab.dirty);
+            for (old, new) in [(&to, &from), (&from, &to)] {
+                std::fs::rename(fixture.path(old.as_str()), fixture.path(new.as_str())).unwrap();
+                v.apply_explorer_workspace_events(
+                    vec![FileEvent::Renamed {
+                        from: old.clone(),
+                        to: new.clone(),
+                    }],
+                    cx,
+                );
+                assert_eq!(
+                    v.open_document(document).unwrap().resource,
+                    Resource::Workspace(new.clone())
+                );
+                assert_eq!(
+                    v.editing.saves.borrow().file(document).unwrap().path(),
+                    Some(fixture.path(new.as_str()).as_path())
+                );
+            }
+            std::fs::remove_file(fixture.path("Src/foo.cs")).unwrap();
+            v.apply_explorer_workspace_events(vec![FileEvent::Removed(to)], cx);
+            assert!(v.open_document(document).is_none());
+        });
+    }
+}
+
+#[cfg(windows)]
+fn wait_for_open_tab(
+    view: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    resource: &Resource,
+) -> DocumentId {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        cx.run_until_parked();
+        if let Some(id) = view.read_with(cx, |v, _| {
+            let tab = v.editor.active().current()?;
+            let opened = tab.opened()?;
+            (tab.resource == *resource).then_some(opened.document.id)
+        }) {
+            return id;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "active tab did not open {resource:?}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn explorer_late_rename_events_preserve_a_new_tab_at_the_old_name(cx: &mut TestAppContext) {
+    let fixture = Fixture::new(r#"{"workbench.editor.closeOnFileDelete":true}"#, &["A.txt"]);
+    let (view, cx) = fixture.open(cx);
+    focus_row(&view, 0, cx);
+    cx.simulate_keystrokes("enter");
+    let a = WorkspacePath::new("A.txt").unwrap();
+    let b = WorkspacePath::new("B.txt").unwrap();
+    let original = wait_for_open_tab(&view, cx, &Resource::Workspace(a.clone()));
+    view.update(cx, |v, _| drop(v.workspace_events.take()));
+    focus_row(&view, 0, cx);
+    cx.simulate_keystrokes("f2");
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    cx.simulate_input("B");
+    cx.simulate_keystrokes("enter");
+    wait_until(&view, cx, "rename to B", |rows| {
+        rows.iter().any(|row| row.trim() == "B.txt")
+    });
+    assert_eq!(
+        wait_for_open_tab(&view, cx, &Resource::Workspace(b.clone())),
+        original
+    );
+    std::fs::write(fixture.path("A.txt"), "new occupant").unwrap();
+    view.update(cx, |v, cx| {
+        v.open_documents()
+            .open(
+                Resource::Workspace(a.clone()),
+                OpenOptions {
+                    preview_tab: false,
+                    ..Default::default()
+                },
+                Cancellation::default(),
+            )
+            .unwrap();
+        cx.notify();
+    });
+    let fresh = wait_for_open_tab(&view, cx, &Resource::Workspace(a.clone()));
+    view.update(cx, |v, cx| {
+        assert_ne!(original, fresh);
+        v.apply_explorer_workspace_events(
+            vec![
+                FileEvent::Removed(a.clone()),
+                FileEvent::Created(b.clone()),
+                FileEvent::Renamed {
+                    from: a.clone(),
+                    to: b.clone(),
+                },
+            ],
+            cx,
+        );
+        assert_eq!(
+            v.open_document(fresh).unwrap().resource,
+            Resource::Workspace(a.clone())
+        );
+        assert_eq!(
+            v.open_document(original).unwrap().resource,
+            Resource::Workspace(b.clone())
+        );
+        std::fs::remove_file(fixture.path("A.txt")).unwrap();
+        v.apply_explorer_workspace_events(vec![FileEvent::Removed(a.clone())], cx);
+        assert!(v.open_document(fresh).is_none());
+        for (old, new) in [(&b, &a), (&a, &b)] {
+            std::fs::rename(fixture.path(old.as_str()), fixture.path(new.as_str())).unwrap();
+            v.apply_explorer_workspace_events(
+                vec![FileEvent::Renamed {
+                    from: old.clone(),
+                    to: new.clone(),
+                }],
+                cx,
+            );
+            assert_eq!(
+                v.open_document(original).unwrap().resource,
+                Resource::Workspace(new.clone())
+            );
+        }
+    });
 }
 
 #[cfg(windows)]

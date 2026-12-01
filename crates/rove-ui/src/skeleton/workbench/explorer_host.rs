@@ -130,15 +130,11 @@ impl Workbench {
                 #[cfg(not(windows))]
                 let _ = (paths, parent);
             }
-            ExplorerEvent::NameRenamed { from, to } => {
-                self.follow_workspace_renames(
-                    &[FileEvent::Renamed {
-                        from: from.clone(),
-                        to: to.clone(),
-                    }],
-                    super::edit_host::WorkspaceRenameSource::InlineNameEdit,
-                    cx,
-                );
+            ExplorerEvent::NameRenameStarted { from, to } => {
+                self.begin_inline_rename(from.clone(), to.clone());
+            }
+            ExplorerEvent::NameRenameFinished { from, moved } => {
+                self.finish_inline_rename(from, moved.clone(), cx);
             }
             ExplorerEvent::UndoRecorded(steps) => {
                 self.remember_explorer_operation(steps);

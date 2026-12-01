@@ -585,6 +585,15 @@ impl ExplorerSource {
             .cloned()
     }
 
+    pub(super) fn contains_spelling(
+        &self,
+        parent: Option<&WorkspacePath>,
+        target: &WorkspacePath,
+    ) -> bool {
+        self.find_child(parent, target.as_str())
+            .is_some_and(|entry| entry.path == *target)
+    }
+
     /// 定位 `target`：沿路径逐级展开（紧凑文件夹一次跨多级），最后选中它所在的节点。
     /// 路径不在工作区（被排除、外部文件）返回 `None`。
     pub fn reveal_plan(&self, target: &WorkspacePath) -> Option<RevealPlan> {

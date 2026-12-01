@@ -291,7 +291,13 @@ impl ExplorerView {
             self.update_name_slot(parent, draft, error, cx);
         }
         if let Some(path) = self.rename_or_create_reveal.clone() {
-            if self.reveal(&path, true, cx) {
+            // Windows can still resolve the new spelling to the stale tree
+            // entry while its rename notification is queued.
+            let current = self
+                .source
+                .as_ref()
+                .is_some_and(|source| source.contains_spelling(path_parent(&path).as_ref(), &path));
+            if current && self.reveal(&path, true, cx) {
                 self.rename_or_create_reveal = None;
             }
         }
@@ -418,6 +424,21 @@ impl ExplorerView {
         if let Some(edit) = self.render.borrow_mut().name_edit.as_mut() {
             edit.busy = true;
         }
+        let pending_rename = rename_from.and_then(|from| {
+            let to = rove_workspace::file_operations::entry_path(
+                path_parent(&from).as_ref(),
+                &name,
+                false,
+            )
+            .ok()?;
+            (from != to).then_some((from, to))
+        });
+        if let Some((from, to)) = &pending_rename {
+            cx.emit(ExplorerEvent::NameRenameStarted {
+                from: from.clone(),
+                to: to.clone(),
+            });
+        }
         let worker = cx.background_executor().spawn(async move {
             match operation {
                 Operation::Create { parent, kind } => {
@@ -464,8 +485,9 @@ impl ExplorerView {
         cx.spawn(async move |this, cx| {
             let result = worker.await;
             if let Some((root, saves, ticket)) = lease {
-                let moved = rename_from
+                let moved = pending_rename
                     .as_ref()
+                    .map(|(from, _)| from)
                     .zip(result.as_ref().ok())
                     .map(|(from, (to, _, _))| (root.join(from.as_str()), root.join(to.as_str())));
                 saves
@@ -477,10 +499,14 @@ impl ExplorerView {
                     view.close_name_edit(cx);
                     view.rename_or_create_reveal = Some(path.clone());
                     view.restore_name_slots(cx);
-                    if let Some(from) = rename_from.filter(|from| from != &path) {
-                        cx.emit(ExplorerEvent::NameRenamed {
+                    if let Some((from, _)) = pending_rename {
+                        let stamp = undo.iter().find_map(|step| match step {
+                            ExplorerUndo::Renamed { stamp, .. } => Some(stamp.clone()),
+                            _ => None,
+                        });
+                        cx.emit(ExplorerEvent::NameRenameFinished {
                             from,
-                            to: path.clone(),
+                            moved: Some((path.clone(), stamp)),
                         });
                     }
                     if !undo.is_empty() {
@@ -498,6 +524,9 @@ impl ExplorerView {
                     (!open).then(|| view.focus_handle(cx))
                 }
                 Err(error) => {
+                    if let Some((from, _)) = pending_rename {
+                        cx.emit(ExplorerEvent::NameRenameFinished { from, moved: None });
+                    }
                     eprintln!("explorer name operation: {error:?}");
                     if let Some(edit) = view.render.borrow_mut().name_edit.as_mut() {
                         edit.busy = false;
