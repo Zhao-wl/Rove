@@ -653,13 +653,10 @@ impl ExplorerView {
             for id in &plan.expand {
                 let _ = list.widget.expand_id(id, true);
             }
-            let Some(index) = list
+            let index = list
                 .widget
                 .tree_model()
-                .and_then(|t| t.index_of(&plan.target))
-            else {
-                return None;
-            };
+                .and_then(|t| t.index_of(&plan.target))?;
             let same = list.widget.selected_ids().as_ref() == [plan.target.clone()]
                 && list.widget.focus() == Some(index);
             if !same {
