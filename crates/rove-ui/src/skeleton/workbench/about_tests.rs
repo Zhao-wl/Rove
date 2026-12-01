@@ -18,6 +18,31 @@ fn show(view: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// 自定义安装路径较长时，保留文本并在值列内换行。
+#[gpui::test]
+fn about_wraps_long_installation_paths_in_the_value_column(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    show(&view, cx);
+    let mut measure = |path: std::path::PathBuf| {
+        view.update(cx, |v, cx| {
+            v.about.info.as_mut().unwrap().executable = Some(path);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.debug_bounds("about-details").unwrap()
+    };
+    let short = measure(r"C:\Rove\rove.exe".into());
+    let long = measure(
+        format!(
+            r"C:\Users\reader\AppData\Local\{}\Custom Install\rove.exe",
+            "long-directory-".repeat(7)
+        )
+        .into(),
+    );
+    assert_eq!(short.size.width, long.size.width);
+    assert!(long.size.height > short.size.height);
+}
+
 /// 命令打开对话框，正文逐行显示排查用的信息。
 #[gpui::test]
 fn show_about_dialog_lists_version_commit_date_gpui_and_indexer(cx: &mut TestAppContext) {

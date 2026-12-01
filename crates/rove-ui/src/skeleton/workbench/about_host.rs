@@ -11,7 +11,7 @@
 //! 浮层而不是模态框：UX_SPEC §6.1 把模态框保留给数据丢失与安全确认。
 
 use super::*;
-use crate::about::{self, registry as about_registry, AboutInfo};
+use crate::about::{self, AboutInfo, registry as about_registry};
 
 /// 窗口里的「关于」状态：`None` 表示没打开。
 #[derive(Default)]
@@ -97,7 +97,11 @@ impl Workbench {
         let zoom = self.shell.zoom();
         let scale = move |v: f32| gpui::px(v * zoom);
 
-        let mut body = div().flex().flex_col().gap(scale(4.0));
+        let mut body = div()
+            .debug_selector(|| "about-details".into())
+            .flex()
+            .flex_col()
+            .gap(scale(4.0));
         for line in lines {
             body = body.child(
                 div()
@@ -111,7 +115,13 @@ impl Workbench {
                             .text_color(muted)
                             .child(SharedString::from(line.label)),
                     )
-                    .child(div().flex_1().child(SharedString::from(line.value))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .child(SharedString::from(line.value)),
+                    ),
             );
         }
 
