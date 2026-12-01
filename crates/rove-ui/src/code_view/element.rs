@@ -696,9 +696,12 @@ impl CodeView {
             window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
         }
         let top = frame_top.clamp(0.0, metrics.max_top(&self.zones));
-        // #55：粘性行按「粘性区下面的第一行」算；区高度计入视口换算（滚动定位避开粘性区）。
+        // #55：粘性区覆盖视口顶部。使用这一帧的实际高度检查之前请求定位的选区。
         let sticky_height = self.update_sticky(&metrics, top);
-        metrics.sticky_height = sticky_height as f64;
+        metrics.sticky_height = f64::from(sticky_height);
+        if !animating && self.pending_reveal.is_none() {
+            self.recheck_sticky_reveal(&metrics, top, cx);
+        }
         let pos = ScrollPosition {
             top,
             x: self.scroll.x,

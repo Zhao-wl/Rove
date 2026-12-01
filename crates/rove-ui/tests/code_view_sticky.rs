@@ -208,6 +208,107 @@ fn csharp_wide() -> String {
 
 // ------------------------------------------------------------------ 1. 大纲模型
 
+#[gpui::test]
+fn selected_search_match_clears_sticky_rows_on_first_layout(cx: &mut TestAppContext) {
+    use code_view::{selection::pos, Reveal, Selection};
+
+    let text = csharp_5000();
+    let class = line_of(&text, "class Component7");
+    let line = line_after(&text, class, "var step3");
+    let matched = Selection::new(pos(line, 12), pos(line, 22));
+    let (view, cx, _) = open(cx, &text, Some("csharp"), vec![]);
+    view.update(cx, |v, cx| {
+        v.record_frames(true);
+        v.set_symbols(Some(symbols_of(&text, "csharp")), cx);
+        // 打开搜索命中时，工作台在同一次更新内恢复视口并设置选区。
+        v.set_scroll_position(
+            ScrollPosition {
+                top: line as f64,
+                x: 0.0,
+            },
+            false,
+            cx,
+        );
+        v.set_selection(matched, Some(Reveal::CenterIfOutside), cx);
+    });
+    settle(cx);
+    view.update(cx, |v, _| {
+        assert_eq!(v.selection(), matched);
+        assert!(v.sticky_height() > 0.0);
+        let corrected = v.last_frame().first_line;
+        let first = v
+            .take_frame_samples()
+            .into_iter()
+            .find(|frame| frame.first_line == corrected)
+            .expect("须记录首次呈现校正后视口的帧");
+        assert!(first.selection_painted && first.shaped > 0);
+        assert_eq!((first.missing, first.placeholders), (0, 0));
+        let at = v
+            .point_for_position(matched.anchor)
+            .expect("匹配行须在视口内");
+        assert!(
+            at.y >= px(v.sticky_height()) && v.sticky_index_at(at).is_none(),
+            "匹配行位于 {at:?}，粘性栏底边为 {}",
+            v.sticky_height()
+        );
+    });
+}
+
+/// No indentation or folding ranges are available before the outline arrives.
+fn check_delayed_outline(cx: &mut TestAppContext, user_scrolled: bool) {
+    use code_view::{selection::pos, Reveal, Selection};
+
+    let text = csharp_5000()
+        .lines()
+        .map(str::trim_start)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let class = line_of(&text, "class Component7");
+    let line = line_after(&text, class, "var step3");
+    let matched = Selection::new(pos(line, 0), pos(line, 3));
+    let (view, cx, _) = open(
+        cx,
+        &text,
+        Some("csharp"),
+        vec![("editor.folding", Value::Bool(false))],
+    );
+    scroll_to(&view, cx, line);
+    view.update(cx, |v, cx| {
+        v.set_selection(matched, Some(Reveal::CenterIfOutside), cx)
+    });
+    settle(cx);
+    assert!(sticky(&view, cx).is_empty());
+    if user_scrolled {
+        // A one-row scroll deliberately leaves the match underneath the future band.
+        scroll_to(&view, cx, line - 1);
+    }
+    let before = view.read_with(cx, |v, _| v.scroll_position().top);
+    view.update(cx, |v, cx| {
+        v.set_symbols(Some(symbols_of(&text, "csharp")), cx)
+    });
+    settle(cx);
+    view.update(cx, |v, _| {
+        assert_eq!(v.selection(), matched);
+        assert!(v.sticky_lines().len() >= 2);
+        if user_scrolled {
+            assert_eq!(v.scroll_position().top, before);
+        } else {
+            let at = v.point_for_position(matched.anchor).unwrap();
+            assert!(at.y >= px(v.sticky_height()) && v.sticky_index_at(at).is_none());
+        }
+    });
+}
+
+#[gpui::test]
+fn delayed_outline_keeps_the_selected_search_match_visible(cx: &mut TestAppContext) {
+    check_delayed_outline(cx, false);
+}
+
+#[gpui::test]
+fn delayed_outline_respects_user_scroll_after_reveal(cx: &mut TestAppContext) {
+    check_delayed_outline(cx, true);
+}
+
 /// 在 5,000 行 C# 里滚动：粘性区依次显示命名空间 → 类型 → 方法，并且随滚动换成下一个方法。
 #[gpui::test]
 fn outline_model_shows_namespace_type_and_method(cx: &mut TestAppContext) {
