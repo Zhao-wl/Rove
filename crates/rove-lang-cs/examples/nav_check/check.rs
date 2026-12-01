@@ -91,7 +91,9 @@ impl Workspace {
         let text = self
             .text(&a.file)
             .ok_or_else(|| format!("期望位置的文件不存在：{}", a.file))?;
-        let hit = locate_line(text, a.line, &a.anchor, window)
+        let (line, _, anchor) =
+            text.source_anchor(a.line, None, &a.anchor, a.alternate.as_ref(), window)?;
+        let hit = locate_line(text, line, anchor, window)
             .map_err(|e| format!("期望位置 {}:{} {e}", a.file, a.line))?;
         *moved |= hit.moved;
         Ok(SrcLine {
@@ -140,7 +142,17 @@ pub fn run_case(
     let Some(text) = ws.text(&case.file) else {
         return stale(r, format!("文件不存在：{}", case.file));
     };
-    let hit = match locate_token(text, case.line, case.col, &case.token, &case.anchor, window) {
+    let location = text.source_anchor(
+        case.line,
+        Some(case.col),
+        &case.anchor,
+        case.alternate.as_ref(),
+        window,
+    );
+    let hit = match location.and_then(|(line, col, anchor)| {
+        let col = col.ok_or("查询点缺少 token 列")?;
+        locate_token(text, line, col, &case.token, anchor, window)
+    }) {
         Ok(h) => h,
         Err(e) => return stale(r, format!("查询点：{e}")),
     };

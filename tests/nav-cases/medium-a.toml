@@ -70,18 +70,18 @@ refs_include = [{ file = 'Assets/Football/Runtime/Core/MatchComposition/MatchFor
 [[case]]
 id = "m-var-05"
 category = "var"
-file = 'Assets/Football/Runtime/Core/LogicalRig/LogicalRigState.cs'
-line = 134
-col = 20
+file = 'Assets/Football/Runtime/Core/Observations/Motion/MotionPoseView.cs'
+line = 16
+col = 18
 token = 'Restore'
-anchor = 'result.Restore(Capture());'
-why = 'result 是 var 推断出的 LogicalRigState，Restore 在项目里有 19 处同名声明（PlayerFatigueState、NativeTeamKitLease、PredictedBall 等都有）'
-source = '人工阅读：133 行 var result = new LogicalRigState(Definition)，LogicalRigState 的 Restore 在同文件 138 行；rg -w Restore 命中的 Fatigue.Restore、slot.Restore、ball.Restore 等都属于别的类型，已排除；MotionPoseView.cs:16 copy.Restore(snapshot) 是同一个方法的另一处引用（copy 为 new LogicalRigState(...)）'
+anchor = 'copy.Restore(snapshot);'
+why = '多个类型声明 Restore，需从 var 的初始化表达式确定接收者。'
+source = '前一行用 new LogicalRigState(snapshot.Definition) 初始化 copy。LogicalPoseController 的 Rig 属性也显式声明为 LogicalRigState。'
 [case.expect]
 defs = [{ file = 'Assets/Football/Runtime/Core/LogicalRig/LogicalRigState.cs', line = 138, anchor = 'internal void Restore(LogicalRigSnapshot snapshot)' }]
 refs_include = [
-    { file = 'Assets/Football/Runtime/Core/LogicalRig/LogicalRigState.cs', line = 134, anchor = 'result.Restore(Capture());' },
     { file = 'Assets/Football/Runtime/Core/Observations/Motion/MotionPoseView.cs', line = 16, anchor = 'copy.Restore(snapshot);' },
+    { file = 'Assets/Football/Runtime/Core/AnimationSampling/LogicalPoseController.cs', line = 114, anchor = 'Rig.Restore(state.Rig);' },
 ]
 
 [[case]]
@@ -176,7 +176,7 @@ anchor = 'FatigueFactor = player.Fatigue.Capture();'
 why = 'player 到 Fatigue 两跳；Capture 全项目 49 处同名声明，附近的 MatchRulesBinding/CombinedMotionCapture 里的 Capture 都是别的类型'
 source = '人工阅读：PlayerRuntime.Fatigue 声明为 PlayerFatigueState，其无参 Capture 在 PlayerFatigueState.cs:42；rg -w Capture 的其余命中（world.Possession.Capture、stages.History.Capture、group.Capture 等）属于 PossessionOwner、MentalImageHistory、MotionCaptureGroup，已排除'
 [case.expect]
-defs = [{ file = 'Assets/Football/Runtime/Core/Players/Fatigue/PlayerFatigueState.cs', line = 42, anchor = 'public float Capture() => m_Factor;' }]
+defs = [{ file = 'Assets/Football/Runtime/Core/Players/Fatigue/PlayerFatigueState.cs', line = 42, anchor = 'public float Capture() => m_Factor;', alternate = { line = 44, anchor = "public Fix Capture() => m_Factor;" } }]
 refs_include = [{ file = 'Assets/Football/Runtime/Core/Players/PlayerAttributeView.cs', line = 26, anchor = 'FatigueFactor = player.Fatigue.Capture();' }]
 
 [[case]]
@@ -190,7 +190,7 @@ anchor = 'm_Effective[i] = player.Capabilities.Stat((PlayerStat)i);'
 why = 'player 到 Capabilities 两跳；Stat 有 8 处同名声明，其中 FootballPlayerAccess.Stat 与 CollisionPlayerAccess.Stat 都是抽象方法，只看名字会落错'
 source = '人工阅读：PlayerRuntime.Capabilities 声明为 PlayerCapabilities，其 Stat 在 Attributes/PlayerCapabilities.cs:26；rg -w Stat 的其余 7 处是 FootballPlayerAccess.cs:24、CollisionPlayerAccess.cs:18 两个抽象声明与 5 个 override（MovementFootballPlayer、MovementCollisionPlayer 与 3 个测试替身），均不是这里的目标'
 [case.expect]
-defs = [{ file = 'Assets/Football/Runtime/Core/Players/Attributes/PlayerCapabilities.cs', line = 26, anchor = 'public float Stat(PlayerStat stat)' }]
+defs = [{ file = 'Assets/Football/Runtime/Core/Players/Attributes/PlayerCapabilities.cs', line = 26, anchor = 'public float Stat(PlayerStat stat)', alternate = { line = 27, anchor = "public Fix Stat(PlayerStat stat)" } }]
 refs_include = [{ file = 'Assets/Football/Runtime/Core/Players/PlayerAttributeView.cs', line = 34, anchor = 'm_Effective[i] = player.Capabilities.Stat((PlayerStat)i);' }]
 
 # ---------------------------------------------------------------- 方法重载
@@ -504,10 +504,11 @@ line = 186
 col = 34
 token = 'LastTouchBias'
 anchor = 'float own = m_Player.LastTouchBias(1500);'
+alternate = { line = 190, col = 32, anchor = "Fix own = m_Player.LastTouchBias(1500);" }
 why = '经抽象基类引用调用，期望落在基类的抽象声明而不是任何一个 override；LastTouchBias 在项目里有 12 处同名声明（两个接口、两个抽象类、若干 override 与一个委托属性）'
 source = '人工阅读：m_Player 字段声明为 FootballPlayerAccess（FootballActionProcessor.cs:9），其抽象 LastTouchBias 在 FootballPlayerAccess.cs:25；rg -w LastTouchBias 全项目逐条看过：ICollisionPlayerSignals.cs:13 与 IFootballPlayerSignals.cs:15 是接口声明，CollisionBallAccess.cs:14 是另一个抽象类，MovementFootballPlayer.cs:51 等是 override，BodyBallCollisionProcessor 里的 ball./player.Signals. 调用属 CollisionBallAccess/ICollisionPlayerSignals，FootballPlanningInputs.cs:13 是同名委托属性。以 FootballPlayerAccess 为静态类型的调用只有这一处'
 [case.expect]
-defs = [{ file = 'Assets/Football/Runtime/Core/FootballActions/Access/FootballPlayerAccess.cs', line = 25, anchor = 'public abstract float LastTouchBias(int windowMs);' }]
+defs = [{ file = 'Assets/Football/Runtime/Core/FootballActions/Access/FootballPlayerAccess.cs', line = 25, anchor = 'public abstract float LastTouchBias(int windowMs);', alternate = { line = 26, anchor = "public abstract Fix LastTouchBias(int windowMs);" } }]
 refs = 1
 
 [[case]]
@@ -518,11 +519,12 @@ line = 187
 col = 37
 token = 'TeamLastTouchBias'
 anchor = 'float opponent = m_Ball.TeamLastTouchBias(1 - m_Player.TeamId, 240);'
+alternate = { line = 191, col = 35, anchor = "Fix opponent = m_Ball.TeamLastTouchBias(1 - m_Player.TeamId, 240);" }
 why = '经抽象基类 FootballBallAccess 调用；TeamLastTouchBias 有 13 处同名声明，其中 CollisionBallAccess 也有一个同签名的抽象方法，PossessionOwner 还有一个 3 参同名方法'
 source = '人工阅读：m_Ball 字段声明为 FootballBallAccess（FootballActionProcessor.cs:12），抽象声明在 FootballBallAccess.cs:21；rg -w TeamLastTouchBias 逐条核对：CollisionBallAccess.cs:13 是另一个抽象类，PossessionOwner.cs:322 是 3 参重载，MatchBallAccess.cs:34 / CombinedBallAccess.cs:19 / FootballCollisionBallAdapter.cs:37 等是 override，BodyBallCollisionProcessor 的 ball.TeamLastTouchBias 接收者是 CollisionBallAccess。引用点类型不易穷举，只断言关键位置'
 [case.expect]
-defs = [{ file = 'Assets/Football/Runtime/Core/FootballActions/Access/FootballBallAccess.cs', line = 21, anchor = 'public abstract float TeamLastTouchBias(int teamId, int windowMs);' }]
-refs_include = [{ file = 'Assets/Football/Runtime/Core/FootballActions/Execution/FootballActionProcessor.cs', line = 187, anchor = 'float opponent = m_Ball.TeamLastTouchBias(1 - m_Player.TeamId, 240);' }]
+defs = [{ file = 'Assets/Football/Runtime/Core/FootballActions/Access/FootballBallAccess.cs', line = 21, anchor = 'public abstract float TeamLastTouchBias(int teamId, int windowMs);', alternate = { line = 55, anchor = "public abstract Fix TeamLastTouchBias(int teamId, int windowMs);" } }]
+refs_include = [{ file = 'Assets/Football/Runtime/Core/FootballActions/Execution/FootballActionProcessor.cs', line = 187, anchor = 'float opponent = m_Ball.TeamLastTouchBias(1 - m_Player.TeamId, 240);', alternate = { line = 191, anchor = "Fix opponent = m_Ball.TeamLastTouchBias(1 - m_Player.TeamId, 240);" } }]
 
 [[case]]
 id = "m-inheritance-03"
@@ -556,15 +558,15 @@ refs = 1
 id = "m-inheritance-05"
 category = "inheritance"
 file = 'Assets/Football/Runtime/Core/MatchComposition/Ball/MatchBallAccess.cs'
-line = 58
-col = 26
-token = 'FollowPosition'
-anchor = 'm_World.Ball.FollowPosition(position);'
-why = '在 override void FollowPosition 的函数体里调同名方法，但接收者是另一个类型（PredictedBall），既不是基类声明也不是自己'
-source = '人工阅读：MatchWorld.Ball 声明为 PredictedBall，其 FollowPosition 在 PredictedBall.cs:227；外层 56 行是 MatchBallAccess 对 FootballBallAccess.cs:27 的 override，是最容易误落的干扰项。PredictedBall.FollowPosition 的引用：MatchBallAccess.cs:58 与 ExactBallTimingTests.cs 的 244、568（该文件 Create() 返回 PredictedBall），共 3 处'
+line = 21
+col = 69
+token = 'TryConsumeSkillTouch'
+anchor = 'return m_World.PowerKicks != null && m_World.PowerKicks.TryConsumeSkillTouch(player, this, out released);'
+why = '双参数重写方法转调另一类型的同名三参数方法，需要区分外层重写与调用目标。'
+source = 'MatchWorld.PowerKicks 的声明类型为 MatchPowerKickController。两份工程各有七处同名标识符，其中三处声明、三处双参数调用，唯一三参数调用为查询行。'
 [case.expect]
-defs = [{ file = 'Assets/Football/Runtime/Core/BallPhysics/Prediction/PredictedBall.cs', line = 227, anchor = 'public void FollowPosition(V3 position)' }]
-refs = 3
+defs = [{ file = 'Assets/Football/Runtime/Core/MatchComposition/Skills/MatchPowerKickController.cs', line = 30, anchor = 'internal bool TryConsumeSkillTouch(FootballPlayerAccess player, FootballBallAccess ball, out bool released)' }]
+refs = 1
 
 [[case]]
 id = "m-inheritance-06"

@@ -120,6 +120,16 @@ pub struct LineAnchor {
     pub file: String,
     pub line: u32,
     pub anchor: String,
+    pub alternate: Option<AlternateAnchor>,
+}
+
+/// 同一符号在另一个工程版本中的完整源码行。查询点还须给出该行的 token 列。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlternateAnchor {
+    pub line: u32,
+    pub col: Option<u32>,
+    pub anchor: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -156,6 +166,7 @@ pub struct Case {
     pub token: String,
     /// 该行去掉首尾空白后的完整文本，用于代码变动后的重定位。
     pub anchor: String,
+    pub alternate: Option<AlternateAnchor>,
     /// 为什么选这个点（一句话）。
     pub why: String,
     /// 期望值的来源（如何确认的）。
@@ -273,6 +284,28 @@ pub fn lint_case(c: &Case) -> Vec<String> {
     }
     if c.why.trim().is_empty() || c.source.trim().is_empty() {
         errs.push(format!("{who}: why 与 source 必填"));
+    }
+    let mut check_alternate = |anchor: &str, alt: &AlternateAnchor, token: Option<&str>| {
+        if alt.line == 0
+            || alt.anchor.trim().is_empty()
+            || alt.anchor.trim() != alt.anchor
+            || alt.anchor == anchor
+            || token.is_some() != alt.col.is_some()
+            || alt.col == Some(0)
+            || token.is_some_and(|t| !alt.anchor.contains(t))
+        {
+            errs.push(format!(
+                "{who}: alternate 须给出不同版本的完整源码行，查询点须给出 token 的列"
+            ));
+        }
+    };
+    if let Some(alt) = &c.alternate {
+        check_alternate(&c.anchor, alt, Some(&c.token));
+    }
+    for point in c.expect.defs.iter().chain(&c.expect.refs_include) {
+        if let Some(alt) = &point.alternate {
+            check_alternate(&point.anchor, alt, None);
+        }
     }
     match (c.category, c.branch) {
         (Category::Conditional, None) => {

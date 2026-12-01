@@ -33,6 +33,8 @@ refs_include = [{ file = "Assets/Scripts/Game.cs", line = 15, anchor = "p.Move()
 ```
 
 - `expect.defs` 与 `expect.external` 二选一。partial 类型等有多处定义时，`defs` 列出全部。
+- 当两份真实项目对同一个符号使用不同源码拼写时，查询点可加 `alternate = { line = 16, col = 15, anchor = "p.Move(step);" }`。定义或引用位置也可在对应表内加 `alternate = { line = 5, anchor = "public void Move(int step) { }" }`。两种完整行必须只命中一种，之后仍按原规则检查列、定义和引用。每个用例只统计一次。含备用锚点的用例中，原有源码说明的行号和计数来自封存工程，活动工程的位置见备用锚点。
+- 中型项目的 `m-var-05`、`m-external-06`、`m-inheritance-05` 已更换查询点，其中继承用例也更换了目标符号。与历史基线比较时，这三项只能比较分类覆盖。
 - `expect.external` 是外部符号（DLL 中的符号）的文档注释 ID，例如 `M:UnityEngine.GameObject.GetComponent``1`。
 - 除 `type_definition` 外，`expect.refs` 与 `expect.refs_include` 至少填一个；引用 ≥ 20 的符号只能用 `refs_include`。
 - `branch = "active" | "inactive"` 只用于 `conditional`，标明查询点在 `#if` 的生效一侧还是不生效一侧。
