@@ -699,16 +699,18 @@ R41 终态审计记录 24/46。第三代两窗各获得四张非空到达图后�
 
 八类界面文案从已有字符串登记表取值。核对包含登记和实际渲染调用。英文界面与语言切换在 #68 验收。
 
+下表留存普通 Release `2633526` 在 Windows 11 中实际显示的控件。七类界面取自双工程轮次 `netwatch-layout-2633526-20261201-215730465203`。Zen 命令取自同一程序的独立空项目轮次 `v040-zen-label-2633526-20261201-223948782538`，在 F1 命令面板中键入 Zen 后核对了两条中文结果。截图均按原始像素裁切。
+
 | 界面 | 已核对登记键 | 画面 |
 |---|---|---|
-| 结构树 | view.outline、command.rove.structure.copyPath | #69 画面可见大纲标题，结构路径菜单待拍 |
-| 问题面板 | view.problems、problems.empty | 空状态待拍 |
-| 图片预览 | imagePreview.blocked、imagePreview.fit | M4 原生 SVG 画面显示资源拦截和适应窗口 |
-| 上下文篮子 | contextBasket.title、contextBasket.empty | 已有导出画面，空篮界面待拍 |
-| 设置 | settings.searchPlaceholder、settings.openJSON | #71 专项画面显示占位符和编辑按钮 |
-| Zen 模式 | command.workbench.action.toggleZenMode、command.workbench.action.exitZenMode | 命令面板待拍 |
-| 图标主题 | welcome.iconTheme.placeholder、welcome.iconTheme.none | #69 专项画面显示选择器和无图标项 |
-| 跟随末尾 | followTail.active、followTail.paused | 已有原生功能实测，状态栏画面待拍 |
+| 结构树 | view.outline、command.rove.structure.copyPath | ![复制结构路径菜单](acceptance/v040/zh-cn/outline.png) |
+| 问题面板 | view.problems、problems.empty | ![未在工作区检测到问题](acceptance/v040/zh-cn/problems.png) |
+| 图片预览 | imagePreview.blocked、imagePreview.fit | ![已阻止远程资源](acceptance/v040/zh-cn/image-blocked.png) ![适应窗口](acceptance/v040/zh-cn/image-fit.png) |
+| 上下文篮子 | contextBasket.title、contextBasket.copyMarkdown、contextBasket.copyReferences | ![上下文篮子](acceptance/v040/zh-cn/basket-title.png) ![复制为 Markdown 和复制为引用](acceptance/v040/zh-cn/basket-actions.png) |
+| 设置 | settings.searchPlaceholder、settings.openJSON | ![搜索设置](acceptance/v040/zh-cn/settings-search.png) ![在 settings.json 中编辑](acceptance/v040/zh-cn/settings-json.png) |
+| Zen 模式 | command.workbench.action.toggleZenMode、command.workbench.action.exitZenMode | ![切换 Zen 模式和退出 Zen 模式](acceptance/v040/zh-cn/zen.png) |
+| 图标主题 | welcome.iconTheme.placeholder、welcome.iconTheme.none | ![选择文件图标主题](acceptance/v040/zh-cn/icons-picker.png) ![无文件图标](acceptance/v040/zh-cn/icons-none.png) |
+| 跟随末尾 | followTail.active、followTail.paused | ![跟随末尾](acceptance/v040/zh-cn/tail-follow.png) ![已暂停跟随](acceptance/v040/zh-cn/tail-paused.png) |
 
 ## 8. 行走骨架与共享契约审计
 
