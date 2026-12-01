@@ -336,6 +336,7 @@ fn toggle_word_wrap_is_session_only(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |v, _| !v.word_wrap_enabled()));
     let initial = view.read_with(cx, |v, _| v.viewport().unwrap());
     assert_eq!(initial.first_line, 0);
+    let frame_limit = view.read_with(cx, |v, _| v.last_frame().visible_lines + 2);
     view.update(cx, |v, cx| {
         v.set_prepare_budget(std::time::Duration::ZERO);
         v.reveal_line(200, Reveal::Top, cx);
@@ -343,7 +344,7 @@ fn toggle_word_wrap_is_session_only(cx: &mut TestAppContext) {
     // 冷定位要准备整个视口。测试窗口需要主动绘制后续帧。
     let mut first_lines = Vec::new();
     cx.update(|window, cx| {
-        for _ in 0..initial.visible_lines + 2 {
+        for _ in 0..frame_limit {
             window.refresh();
             window.draw(cx).clear();
             let first = view.read(cx).viewport().unwrap().first_line;
