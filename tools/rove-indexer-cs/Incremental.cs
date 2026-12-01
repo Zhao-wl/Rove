@@ -149,7 +149,7 @@ sealed class Engine : IDisposable
     }
 
     public string Rel(string full) => Path.GetRelativePath(_root, full).Replace('\\', '/');
-    string Full(string rel) => Path.GetFullPath(Path.Combine(_root, rel));
+    string Full(string rel) => Path.GetFullPath(rel, _root);
 
     public static bool IsConfigPath(string rel)
     {

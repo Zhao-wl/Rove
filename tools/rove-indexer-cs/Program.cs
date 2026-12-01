@@ -78,7 +78,9 @@ static class Program
 
         // 1. 解析 csproj
         var sw = Stopwatch.StartNew();
-        var projects = LoadProjects(root, reconcile);
+        Dictionary<string, ProjectInfo> projects;
+        try { projects = LoadProjects(root, reconcile); }
+        catch (InvalidDataException e) { Log(e.Message); return 1; }
         var configHash = ProjectConfigHash.Compute(root, projects.Values, options.Generators, reconcile);
         Phase("parse_csproj", sw);
 
@@ -220,8 +222,11 @@ static class Program
     /// 解析根目录下的全部 csproj，按需与磁盘对齐（UnityProjectModel.Reconcile）。
     internal static Dictionary<string, ProjectInfo> LoadProjects(string root, bool reconcile)
     {
-        var projects = Directory.GetFiles(root, "*.csproj").Select(ParseCsproj).Where(p => p != null).Cast<ProjectInfo>()
+        var paths = Directory.GetFiles(root, "*.csproj");
+        var projects = paths.Select(ParseCsproj).Where(p => p != null).Cast<ProjectInfo>()
             .ToDictionary(p => p.Path, StringComparer.OrdinalIgnoreCase);
+        if (paths.Length > 0 && projects.Count == 0)
+            throw new InvalidDataException("Unable to parse any project file in " + root);
         Log($"projects: {projects.Count}, source entries: {projects.Values.Sum(p => p.Sources.Length)}");
         if (reconcile)
         {
@@ -281,9 +286,19 @@ static class Program
         try
         {
             var dir = Path.GetDirectoryName(path)!;
-            var doc = XDocument.Load(path);
+            using var project = File.OpenRead(path);
+            var doc = XDocument.Load(project);
             IEnumerable<XElement> E(string n) => doc.Descendants().Where(e => e.Name.LocalName == n);
-            string Full(string p) => Path.GetFullPath(Path.IsPathRooted(p) ? p : Path.Combine(dir, p));
+            string Full(string p) => Path.GetFullPath(p, dir);
+            string ProjectPath(string p)
+            {
+                var full = Full(p);
+                // Disk enumeration inherits the workspace prefix. Match its spelling for project keys.
+                if (OperatingSystem.IsWindows() && dir.StartsWith(@"\\?\", StringComparison.Ordinal)
+                    && !full.StartsWith(@"\\?\", StringComparison.Ordinal) && !full.StartsWith(@"\\.\", StringComparison.Ordinal))
+                    return full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full[2..] : @"\\?\" + full;
+                return full;
+            }
 
             string? defines = E("DefineConstants")
                 .FirstOrDefault(e => (e.Parent?.Attribute("Condition")?.Value ?? "").Contains("Debug"))?.Value
@@ -294,9 +309,9 @@ static class Program
             return new ProjectInfo(
                 Path.GetFullPath(path),
                 E("AssemblyName").FirstOrDefault()?.Value ?? Path.GetFileNameWithoutExtension(path),
-                E("Compile").Select(e => e.Attribute("Include")?.Value).OfType<string>().Where(s => s.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)).Select(Full).ToArray(),
+                E("Compile").Select(e => e.Attribute("Include")?.Value).OfType<string>().Where(s => s.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)).Select(ProjectPath).ToArray(),
                 E("Reference").Select(e => e.Element(e.Name.Namespace + "HintPath")?.Value).OfType<string>().Select(Full).ToArray(),
-                E("ProjectReference").Select(e => e.Attribute("Include")?.Value).OfType<string>().Select(Full).ToArray(),
+                E("ProjectReference").Select(e => e.Attribute("Include")?.Value).OfType<string>().Select(ProjectPath).ToArray(),
                 E("Analyzer").Select(e => e.Attribute("Include")?.Value).OfType<string>().Select(Full).ToArray(),
                 (defines ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
                 lang,
