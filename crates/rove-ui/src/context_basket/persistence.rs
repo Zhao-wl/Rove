@@ -72,8 +72,35 @@ impl BasketStore {
         let mut pending = tempfile::NamedTempFile::new_in(directory)?;
         pending.write_all(&bytes)?;
         pending.as_file().sync_all()?;
+        #[cfg(windows)]
+        persist_with_retry(pending, path, std::thread::sleep)?;
+        #[cfg(not(windows))]
         pending.persist(path).map_err(|error| error.error)?;
         Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn persist_with_retry(
+    mut pending: tempfile::NamedTempFile,
+    path: &Path,
+    mut wait: impl FnMut(std::time::Duration),
+) -> io::Result<()> {
+    // flush_basket also runs synchronously on close. Allow at most five rename
+    // attempts and 150 ms of requested sleep, exclusive of OS I/O and scheduling.
+    let mut delays_ms = [10, 20, 40, 80].into_iter();
+    loop {
+        match pending.persist(path) {
+            Ok(_) => return Ok(()),
+            Err(error) if matches!(error.error.raw_os_error(), Some(5 | 32 | 33)) => {
+                let Some(delay) = delays_ms.next() else {
+                    return Err(error.error);
+                };
+                pending = error.file;
+                wait(std::time::Duration::from_millis(delay));
+            }
+            Err(error) => return Err(error.error),
+        }
     }
 }
 
@@ -181,6 +208,58 @@ fn parse_anchor(value: &Value) -> Option<Anchor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    fn lock_against_replacement(path: &Path) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        // FILE_SHARE_READ permits observing the old contents but denies delete/rename.
+        File::options().read(true).share_mode(1).open(path).unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn persists_the_same_staged_file_after_a_short_read_lock() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("basket.json");
+        std::fs::write(&path, b"old").unwrap();
+        let mut reader = Some(lock_against_replacement(&path));
+        let mut pending = tempfile::NamedTempFile::new_in(temp.path()).unwrap();
+        pending.write_all(b"new").unwrap();
+        pending.as_file().sync_all().unwrap();
+        let staged = pending.path().to_owned();
+
+        persist_with_retry(pending, &path, |_| {
+            assert_eq!(std::fs::read(&path).unwrap(), b"old");
+            assert!(staged.is_file());
+            drop(reader.take().expect("release the lock once"));
+        })
+        .unwrap();
+        assert!(reader.is_none());
+        assert!(!staged.exists());
+        assert_eq!(std::fs::read(path).unwrap(), b"new");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn save_reports_a_persistent_read_lock_and_preserves_the_old_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = BasketStore::with_base(Some(temp.path().join("state")), temp.path());
+        let mut basket = Basket::default();
+        store.save(&basket).unwrap();
+        let path = store.state_path().unwrap();
+        let old = std::fs::read(path).unwrap();
+        let reader = lock_against_replacement(path);
+
+        basket.introduction = "new snapshot".into();
+        let error = store.save(&basket).unwrap_err();
+        assert!(matches!(error.raw_os_error(), Some(5 | 32 | 33)));
+        assert_eq!(std::fs::read(path).unwrap(), old);
+        assert_eq!(path.parent().unwrap().read_dir().unwrap().count(), 1);
+        drop(reader);
+        store.save(&basket).unwrap();
+        assert_eq!(store.load().introduction, "new snapshot");
+    }
 
     #[test]
     fn atomically_replaces_workspace_state_and_discard_corrupt_files() {
