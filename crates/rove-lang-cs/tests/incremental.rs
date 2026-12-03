@@ -720,6 +720,9 @@ fn protocol_locked_file_is_retried_without_stopping_the_process() {
     );
     assert_eq!(result["locked"], json!(["Assets/B.cs"]), "{result}");
     assert!(result["segment"].is_null());
+    // The worker publishes the status snapshot before replying to wait_idle.
+    // Locked retries are tracked separately from the ordinary queue.
+    assert_eq!(r.call("wait_idle", json!({}))["locked"], 1);
     let status = r.call("status", json!({}));
     assert_eq!(status["locked"], 1);
     drop(lock);
@@ -801,6 +804,8 @@ fn protocol_idle_trim_and_exit() {
     );
     fs::write(root.join("Assets/B.cs"), B_CS.replace("Hp--", "Hp -= 2")).unwrap();
     r.call("changed", json!({ "changes": [{ "path": "Assets/B.cs" }] }));
+    // The status reader returns a snapshot. Wait until the worker has published the rebind.
+    assert_eq!(r.call("wait_idle", json!({}))["queued"], 0);
     let busy = r.call("status", json!({}));
     assert!(
         !busy["warm_projects"].as_array().unwrap().is_empty(),
