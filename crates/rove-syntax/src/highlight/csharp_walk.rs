@@ -777,11 +777,11 @@ fn identifier(
         return;
     };
     let mut push = |rule: u16| walker.push(output, rule, start, end);
-    let rules = walker
-        .parents
-        .get(parent as usize)
-        .copied()
-        .unwrap_or_default();
+    // A recovery node can expose a child's `type` field. Tree-sitter's named
+    // wildcard in `(_ type: ...)` does not match the ERROR parent itself.
+    let Some(rules) = walker.parents.get(parent as usize) else {
+        return;
+    };
     if let Some(rule) = rules.any {
         push(rule);
     }
@@ -817,7 +817,7 @@ fn identifier(
     if parent == walker.generic_name {
         // `(_ type: (generic_name (identifier)))`, `(base_list (generic_name (identifier)))`
         // and `(invocation_expression function: (generic_name (identifier)))`.
-        if parent_field == walker.field_type {
+        if parent_field == walker.field_type && (grandparent as usize) < walker.parents.len() {
             push(GENERIC_TYPE_REFERENCE);
         }
         if grandparent == walker.base_list {
@@ -927,6 +927,9 @@ mod tests {
             "/*",
             "// comment only",
             "#if X\nclass C {}\n#endif\n",
+            // The parser exposes a type field even when its parent is ERROR.
+            "class C { void M() { else if(typeof(T).F(pref.type)){} } }",
+            "class C { void M() { Task<int> if(typeof(T).F(pref.type)){} } }",
         ] {
             assert_same(text, 0..text.len().max(1));
         }
