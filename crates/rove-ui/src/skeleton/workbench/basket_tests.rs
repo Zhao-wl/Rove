@@ -479,3 +479,36 @@ pub(super) fn click_basket_menu(cx: &mut gpui::VisualTestContext, index: usize) 
     cx.simulate_click(bounds.center(), gpui::Modifiers::default());
     cx.run_until_parked();
 }
+
+#[cfg(windows)]
+#[gpui::test]
+fn close_flush_retries_the_same_basket_revision_after_a_read_lock(cx: &mut TestAppContext) {
+    use super::basket_host::BasketTestStateRoot;
+    use crate::context_basket::{model::Basket, persistence::BasketStore};
+    use std::{fs::File, os::windows::fs::OpenOptionsExt};
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let store = BasketStore::with_base(Some(state.path().into()), root.path());
+    store.save(&Basket::default()).unwrap();
+    cx.update(|app| app.set_global(BasketTestStateRoot(state.path().into())));
+    let view = cx
+        .add_window_view(|_, cx| Workbench::new(root.path().into(), Instant::now(), cx))
+        .0;
+    cx.run_until_parked();
+    let blocker = File::options()
+        .read(true)
+        .share_mode(1)
+        .open(store.state_path().unwrap())
+        .unwrap();
+    cx.update(|app| {
+        view.update(app, |view, cx| {
+            view.basket.contents.introduction = "unsaved revision".into();
+            assert!(view.basket_changed(cx));
+        })
+    });
+    cx.run_until_parked();
+    assert!(store.load().introduction.is_empty());
+    drop(blocker);
+    cx.update(|app| view.update(app, |view, _| view.flush_basket()));
+    assert_eq!(store.load().introduction, "unsaved revision");
+}
