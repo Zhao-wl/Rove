@@ -311,6 +311,7 @@ pub struct Workbench {
     editing: edit_host::Editing,
     /// #29：窗口唯一的 Markdown 预览实例与状态（见 `markdown_host.rs`）。
     markdown: markdown_host::MarkdownPreview,
+    markdown_groups: markdown_host::MarkdownGroups,
     images: image_host::ImagePanels,
     /// #28：欢迎页、最近打开与首选项入口（见 `welcome_host.rs`）。
     welcome: welcome_host::Welcome,
@@ -592,6 +593,7 @@ impl Workbench {
             metadata,
             editing: edit_host::Editing::new(files),
             markdown: Default::default(),
+            markdown_groups: Default::default(),
             images: Default::default(),
             welcome: welcome_host::Welcome::new(&store_for_welcome),
             settings_view: None,

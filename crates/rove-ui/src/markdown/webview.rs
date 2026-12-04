@@ -1,5 +1,5 @@
 //! WebView2 后端（#29），按 #6 报告（`docs/M0_WEBVIEW_SPIKE_REPORT.md`）推荐的方案实现：
-//! GPUI 拥有顶层 HWND，每个窗口一个 controller（Hwnd 模式）。Rove 自有的子窗口按浮层区域裁切。
+//! GPUI 拥有顶层 HWND，每个可见预览组一个 controller（Hwnd 模式）。Rove 自有的子窗口按浮层区域裁切。
 //!
 //! 相对原型补上了报告 §5.1 列出的缺口：
 //! - 运行时联网：环境参数关闭后台网络、组件更新、SmartScreen 等；设置里关闭信誉检查、自动填充；
@@ -33,10 +33,12 @@ use windows::{
             WindowsProgramming::{DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOVABLE},
         },
         UI::{
-            Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT},
+            Input::KeyboardAndMouse::{
+                GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT,
+            },
             Shell::SHCreateMemStream,
             WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, SetWindowPos, ShowWindow, SWP_NOACTIVATE,
+                CreateWindowExW, DestroyWindow, IsChild, SetWindowPos, ShowWindow, SWP_NOACTIVATE,
                 SWP_NOZORDER, SW_HIDE, SW_SHOWNA, WINDOW_EX_STYLE, WS_CHILD, WS_CLIPCHILDREN,
                 WS_CLIPSIBLINGS,
             },
@@ -525,9 +527,12 @@ impl Backend for WebView2Backend {
 
     fn release_focus(&mut self) {
         // 报告 §14：关闭或离开预览后显式把 Win32 焦点还给宿主，否则按键仍会进网页。
-        if let Some(hwnd) = self.hwnd {
+        if let (Some(host), Some(preview)) = (self.hwnd, &self.preview_window) {
             unsafe {
-                let _ = SetFocus(Some(hwnd));
+                let focused = GetFocus();
+                if focused == preview.hwnd || IsChild(preview.hwnd, focused).as_bool() {
+                    let _ = SetFocus(Some(host));
+                }
             }
         }
         self.inner.borrow_mut().focused = false;
