@@ -439,6 +439,41 @@ fn main() {
                     assert!(Instant::now() < deadline, "independent scroll: {:?} / {:?}", l.scroll_line, r.scroll_line);
                     sleep(120).await;
                 }
+                let move_to = |cx: &mut gpui::AsyncApp, position| {
+                    window.update(cx, |_, window, _| {
+                        move_probe_pointer(window, position);
+                    }).unwrap();
+                };
+                let selector = format!("editor-title-max-{}", right.0);
+                let button = window.update(cx, |_, window, _| {
+                    window.debug_painted_bounds(&selector).expect("right group maximize button")
+                }).unwrap();
+                move_to(cx, gpui::point(button.center().x, button.bottom() - px(2.0)));
+                let deadline = Instant::now() + Duration::from_secs(6);
+                loop {
+                    let l = state(cx, left).unwrap();
+                    let r = state(cx, right).unwrap();
+                    let painted_tooltip = window.update(cx, |_, window, _| window.debug_painted_tooltip()).unwrap();
+                    if painted_tooltip.is_some() && l.occlusions == 0 && r.occlusions > 0 {
+                        assert!(l.rendered && l.visible && r.rendered && r.visible);
+                        phase("split_one_pane_tooltip", json!({
+                            "synthetic_window_pointer": true,
+                            "left_occlusions": l.occlusions, "right_occlusions": r.occlusions,
+                        }));
+                        break;
+                    }
+                    assert!(Instant::now() < deadline, "tooltip clipping: {:?}, {} / {}",
+                        painted_tooltip, l.occlusions, r.occlusions);
+                    sleep(100).await;
+                }
+                move_to(cx, gpui::point(px(5.0), px(5.0)));
+                let deadline = Instant::now() + Duration::from_secs(6);
+                while state(cx, right).unwrap().occlusions != 0 {
+                    assert!(Instant::now() < deadline, "tooltip did not clear");
+                    sleep(100).await;
+                }
+                assert!(near(state(cx, left).unwrap().scroll_line, 100.0));
+                assert!(near(state(cx, right).unwrap().scroll_line, 1100.0));
                 let before = state(cx, right).unwrap().render_sequence;
                 open_to(cx, "Other.md", OpenTarget::Group(right));
                 let deadline = Instant::now() + Duration::from_secs(15);
@@ -479,7 +514,7 @@ fn main() {
                 });
                 let output = PathBuf::from("target/markdown-probe");
                 std::fs::create_dir_all(&output).unwrap();
-                std::fs::write(output.join("split-report.json"), serde_json::to_string_pretty(&result).unwrap()).unwrap();
+                std::fs::write(output.join("split-overlap-report.json"), serde_json::to_string_pretty(&result).unwrap()).unwrap();
                 cx.update(|cx| cx.quit()).ok();
                 return;
             }
@@ -708,6 +743,40 @@ fn main() {
         .detach();
         let _keep = Rc::new(());
     });
+}
+
+#[cfg(windows)]
+fn move_probe_pointer(window: &gpui::Window, position: gpui::Point<gpui::Pixels>) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        UI::WindowsAndMessaging::{PostMessageW, WM_MOUSEMOVE},
+    };
+
+    let handle = HasWindowHandle::window_handle(window).expect("probe window handle");
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        panic!("expected a Win32 window");
+    };
+    let hwnd = HWND(handle.hwnd.get() as *mut _);
+    let scale = window.scale_factor();
+    let x = (f32::from(position.x) * scale).round() as i16 as u16;
+    let y = (f32::from(position.y) * scale).round() as i16 as u16;
+    let coordinates = u32::from(x) | (u32::from(y) << 16);
+    // Target only this probe's HWND. Keep the user's actual pointer position.
+    unsafe {
+        PostMessageW(
+            Some(hwnd),
+            WM_MOUSEMOVE,
+            WPARAM(0),
+            LPARAM(coordinates as isize),
+        )
+    }
+    .expect("post probe mouse movement");
+}
+
+#[cfg(not(windows))]
+fn move_probe_pointer(_: &gpui::Window, _: gpui::Point<gpui::Pixels>) {
+    panic!("the split preview probe requires Windows");
 }
 
 fn user_settings(root: &std::path::Path) -> PathBuf {
