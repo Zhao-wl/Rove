@@ -7,7 +7,7 @@ use super::{
     CodeView, Reveal, Selection,
 };
 use gpui::{Context, Window};
-use rove_base::{ByteOffset, ByteRange, DocumentId, Line, Position, Span, Utf8Column};
+use rove_base::{ByteOffset, ByteRange, DocumentId, Line, Position, Span, Utf8Column, Value};
 use rove_buffer::{
     edit::{
         word::{self, MoveWord, WordClassifier},
@@ -24,6 +24,14 @@ pub(crate) const GROW: &str = "editor.action.smartSelect.grow";
 pub(crate) const JUMP_TO_BRACKET: &str = "editor.action.jumpToBracket";
 pub(crate) const SELECT_TO_BRACKET: &str = "editor.action.selectToBracket";
 pub(crate) const REMOVE_BRACKETS: &str = "editor.action.removeBrackets";
+
+pub(crate) fn includes_brackets(args: &Value) -> bool {
+    match args {
+        Value::Bool(false) => false,
+        Value::Object(args) => args.get("selectBrackets") != Some(&Value::Bool(false)),
+        _ => true,
+    }
+}
 
 pub(crate) struct SmartSelection {
     chains: Vec<Vec<Selection>>,

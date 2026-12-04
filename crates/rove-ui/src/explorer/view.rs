@@ -77,10 +77,16 @@ pub enum ExplorerEvent {
     /// 空状态按钮的命令 ID（`workbench.action.files.openFolder`）。
     Command(Arc<str>),
     AddToBasket(Vec<WorkspacePath>),
-    /// The inline filesystem rename completed successfully.
-    NameRenamed {
+    NameRenameStarted {
         from: WorkspacePath,
         to: WorkspacePath,
+    },
+    NameRenameFinished {
+        from: WorkspacePath,
+        moved: Option<(
+            WorkspacePath,
+            Option<rove_workspace::file_operations::EntryStamp>,
+        )>,
     },
     UndoRecorded(Vec<ExplorerUndo>),
     MoveDropped {
@@ -647,13 +653,10 @@ impl ExplorerView {
             for id in &plan.expand {
                 let _ = list.widget.expand_id(id, true);
             }
-            let Some(index) = list
+            let index = list
                 .widget
                 .tree_model()
-                .and_then(|t| t.index_of(&plan.target))
-            else {
-                return false;
-            };
+                .and_then(|t| t.index_of(&plan.target))?;
             let same = list.widget.selected_ids().as_ref() == [plan.target.clone()]
                 && list.widget.focus() == Some(index);
             if !same {
@@ -669,8 +672,9 @@ impl ExplorerView {
             }
             list.widget.take_events();
             cx.notify();
-            !same
+            Some(!same)
         });
+        let Some(changed) = changed else { return false };
         if changed {
             self.segment = None;
         }

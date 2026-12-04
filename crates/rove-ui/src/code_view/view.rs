@@ -701,6 +701,8 @@ pub struct CodeView {
     /// #132：视口刚跳到新位置，下一次布局要在绘制前同步准备目标区域（一次性）。
     pub(crate) prepare_on_layout: bool,
     pub(crate) pending_reveal: Option<PendingReveal>,
+    // Keep an explicit location visible when a later layout gains sticky rows.
+    sticky_reveal: Option<(Position, f32)>,
     presented_reveal: Option<PresentedReveal>,
     pub(crate) selection_line_to_prepare: Option<(Version, Line)>,
     pub(crate) last_viewport: Option<Viewport>,
@@ -991,6 +993,7 @@ impl CodeView {
             prepare_scheduled: false,
             prepare_on_layout: false,
             pending_reveal: None,
+            sticky_reveal: None,
             presented_reveal: None,
             selection_line_to_prepare: None,
             last_viewport: None,
@@ -1055,6 +1058,7 @@ impl CodeView {
         appended: bool,
         cx: &mut Context<Self>,
     ) {
+        self.sticky_reveal = None;
         let old_lines = self.doc_line_count();
         let changed = self.text.as_ref().map(|text| text.version())
             != text.as_ref().map(|text| text.version());
@@ -1261,6 +1265,15 @@ impl CodeView {
             }
             WordWrap::On | WordWrap::Bounded => self.overlay_width > viewport_width,
         }
+    }
+
+    pub(crate) fn horizontal_content_width(&self) -> f64 {
+        let width = if self.word_wrap_enabled() {
+            self.wrap.content_width
+        } else {
+            self.content_width
+        };
+        width.max(self.overlay_width)
     }
 
     /// 上一帧的文本区宽度（切换换行时还没有新布局，先用它）。
@@ -2113,6 +2126,12 @@ impl CodeView {
     }
 
     pub(crate) fn selection_changed(&mut self, source: SelectionSource, cx: &mut Context<Self>) {
+        if self
+            .sticky_reveal
+            .is_some_and(|(position, _)| position != self.cursor.selection.active)
+        {
+            self.sticky_reveal = None;
+        }
         self.smart_selection = None;
         // #47：光标撤销栈与撤销分组以会话为准。
         self.push_selection_to_session();
@@ -2228,6 +2247,7 @@ impl CodeView {
 
     fn set_scroll_target(&mut self, p: ScrollPosition, animate: bool) {
         self.pending_reveal = None;
+        self.sticky_reveal = None;
         let target = self.scroll_target(p);
         self.apply_scroll_target(target, animate);
     }
@@ -2362,6 +2382,10 @@ impl CodeView {
         request.from = request.from.clamped(metrics, &self.zones);
         let mut target = self.reveal_position_for(request, metrics);
         if let RevealDestination::Position(position) = request.destination {
+            // Preparing the target rows can discover a wider line in this same frame.
+            if self.horizontal_scroll_allowed(metrics.viewport_width) {
+                metrics.content_width = self.horizontal_content_width();
+            }
             let line = position.line.0;
             let geometry = pending
                 .rows
@@ -2472,11 +2496,14 @@ impl CodeView {
         animate: bool,
         cx: &mut Context<Self>,
     ) {
+        self.sticky_reveal = None;
         let target = self.scroll_target(position);
+        let needs_column_layout = matches!(request.destination, RevealDestination::Position(p)
+            if p.column.0 > 0 && (self.layout.metrics.is_none() || position.x > target.x));
         if self.effective_level() == SizeClass::Normal
             && self.text.as_ref().is_some_and(|text| text.lines().complete)
             && self.composition.is_none()
-            && (target.top - self.current_top()).abs() > 1e-9
+            && ((target.top - self.current_top()).abs() > 1e-9 || needs_column_layout)
         {
             let origin = self
                 .metrics()
@@ -2524,21 +2551,60 @@ impl CodeView {
         let p = self.clamp_position(p);
         let surrounding = self.options.cursor_surrounding_lines;
         self.unfold_to_reveal(p.line.0, cx);
+        let request = RevealRequest {
+            destination: RevealDestination::Position(p),
+            reveal,
+            surrounding,
+            from: self.scroll_position(),
+        };
         if let Some(m) = self.metrics() {
-            // 保留实际位置，以便软换行重排后仍能找到光标所在的续行。
-            let request = RevealRequest {
-                destination: RevealDestination::Position(p),
-                reveal,
-                surrounding,
-                from: self.scroll_position(),
-            };
             let mut target = self.reveal_position_for(request, &m);
             if let Some((x0, x1)) = self.caret_x_range(p) {
                 target = target.reveal_x(x0, x1 + self.font.cell_width as f64, &m);
             }
             self.reveal_scroll_target(target, request, true, cx);
         } else {
-            self.reveal_line(p.line.0, reveal, cx);
+            let target = ScrollPosition {
+                top: self.view_line(p.line.0) as f64,
+                x: request.from.x,
+            };
+            self.reveal_scroll_target(target, request, false, cx);
+        }
+        if reveal == Reveal::CenterIfOutside && self.sticky_enabled() {
+            self.sticky_reveal = Some((p, 0.0));
+        }
+    }
+
+    /// Recheck a location after the painted viewport's sticky band changes height.
+    pub(crate) fn recheck_sticky_reveal(&mut self, m: &Metrics, top: f64, cx: &mut Context<Self>) {
+        let Some((position, previous_height)) = self.sticky_reveal else {
+            return;
+        };
+        self.sticky_reveal = Some((position, self.sticky_height));
+        if self.sticky_height <= previous_height {
+            return;
+        }
+        let line = self.visual_line_of(position);
+        let row = m.line_top(line, &self.zones);
+        if row + 1.0 <= top || row >= top + m.sticky_lines() {
+            return;
+        }
+        let request = RevealRequest {
+            destination: RevealDestination::Position(position),
+            from: ScrollPosition {
+                top,
+                x: self.scroll.x,
+            },
+            reveal: Reveal::CenterIfOutside,
+            surrounding: 0,
+        };
+        let target = request
+            .from
+            .reveal_line(line, request.reveal, 0, m, &self.zones);
+        if target.top != top {
+            // Prepare cold rows through the same bounded path as the initial navigation.
+            self.reveal_scroll_target(target, request, false, cx);
+            self.sticky_reveal = Some((position, self.sticky_height));
         }
     }
 

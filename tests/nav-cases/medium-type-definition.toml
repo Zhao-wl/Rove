@@ -50,6 +50,7 @@ line = 6
 col = 60
 token = "track"
 anchor = "public static void SampleFractional(AnimationTrack track, int frameCount, float sourceFrame,"
+alternate = { line = 8, col = 60, anchor = "public static void SampleFractional(AnimationTrack track, int frameCount, Fix sourceFrame," }
 why = "从 track 的名字跳到声明类型。"
 source = "人工核对查询和类型源码：SampleFractional 的 track 参数类型为 AnimationTrack。"
 [case.expect]

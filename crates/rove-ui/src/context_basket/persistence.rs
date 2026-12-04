@@ -72,8 +72,126 @@ impl BasketStore {
         let mut pending = tempfile::NamedTempFile::new_in(directory)?;
         pending.write_all(&bytes)?;
         pending.as_file().sync_all()?;
+        #[cfg(windows)]
+        persist_with_retry(pending, path, std::thread::sleep)?;
+        #[cfg(not(windows))]
         pending.persist(path).map_err(|error| error.error)?;
         Ok(())
+    }
+}
+
+#[cfg(windows)]
+#[derive(PartialEq)]
+struct RetryTarget {
+    volume: u64,
+    id: [u8; 16],
+    modified: std::time::SystemTime,
+    bytes: Vec<u8>,
+}
+
+#[cfg(windows)]
+impl RetryTarget {
+    fn read(path: &Path) -> io::Result<Self> {
+        use std::os::windows::{
+            fs::{MetadataExt, OpenOptionsExt},
+            io::AsRawHandle,
+        };
+        use windows::Win32::{
+            Foundation::HANDLE,
+            Storage::FileSystem::{
+                FileIdInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_REPARSE_POINT,
+                FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO,
+            },
+        };
+        let file = File::options()
+            .read(true)
+            .share_mode(1 | 2 | 4)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file()
+            || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+            || metadata.len() > MAX_STATE_BYTES
+        {
+            return Err(io::Error::other(
+                "cannot identify bounded regular basket file",
+            ));
+        }
+        let modified = metadata.modified()?;
+        let mut id = FILE_ID_INFO::default();
+        // SAFETY: file owns this handle; id is a live buffer of the supplied size.
+        unsafe {
+            GetFileInformationByHandleEx(
+                HANDLE(file.as_raw_handle()),
+                FileIdInfo,
+                (&mut id as *mut FILE_ID_INFO).cast(),
+                std::mem::size_of_val(&id) as u32,
+            )
+        }
+        .map_err(io::Error::other)?;
+        if id.FileId.Identifier == [0; 16] {
+            return Err(io::Error::other("basket file identity unavailable"));
+        }
+        let mut bytes = vec![0; metadata.len() as usize];
+        let mut reader = &file;
+        reader.read_exact(&mut bytes)?;
+        if reader.read(&mut [0])? != 0 || file.metadata()?.modified()? != modified {
+            return Err(io::Error::other("basket changed while reading"));
+        }
+        Ok(Self {
+            volume: id.VolumeSerialNumber,
+            id: id.FileId.Identifier,
+            modified,
+            bytes,
+        })
+    }
+}
+
+#[cfg(windows)]
+fn persist_with_retry(
+    mut pending: tempfile::NamedTempFile,
+    path: &Path,
+    mut wait: impl FnMut(std::time::Duration),
+) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+
+    // Open the destination only while inspecting it. A live handle on the target
+    // can prevent MoveFileExW replacement even with delete sharing.
+    let mut original = None;
+    // flush_basket also runs synchronously on close. Allow at most five rename
+    // attempts and 150 ms of requested sleep, exclusive of OS I/O and scheduling.
+    let mut delays_ms = [10, 20, 40, 80].into_iter();
+    loop {
+        let guard = File::options()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0)
+            .open(path.with_extension("publish.lock"))?;
+        if let Some((expected, previous_error)) = original.as_ref() {
+            if !RetryTarget::read(path).is_ok_and(|current| &current == expected) {
+                return Err(io::Error::from_raw_os_error(*previous_error));
+            }
+        }
+        match pending.persist(path) {
+            Ok(_) => return Ok(()),
+            Err(error) if matches!(error.error.raw_os_error(), Some(5 | 32 | 33)) => {
+                let Some(delay) = delays_ms.next() else {
+                    return Err(error.error);
+                };
+                if original.is_none() {
+                    let Ok(target) = RetryTarget::read(path) else {
+                        return Err(error.error);
+                    };
+                    original = Some((target, error.error.raw_os_error().unwrap()));
+                }
+                pending = error.file;
+                drop(guard);
+                wait(std::time::Duration::from_millis(delay));
+            }
+            Err(error) => return Err(error.error),
+        }
     }
 }
 
@@ -181,6 +299,105 @@ fn parse_anchor(value: &Value) -> Option<Anchor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    fn lock_against_replacement(path: &Path) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        // FILE_SHARE_READ permits observing the old contents but denies delete/rename.
+        File::options().read(true).share_mode(1).open(path).unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn persists_the_same_staged_file_after_a_short_read_lock() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("basket.json");
+        std::fs::write(&path, b"old").unwrap();
+        let mut reader = Some(lock_against_replacement(&path));
+        let mut pending = tempfile::NamedTempFile::new_in(temp.path()).unwrap();
+        pending.write_all(b"new").unwrap();
+        pending.as_file().sync_all().unwrap();
+        let staged = pending.path().to_owned();
+
+        persist_with_retry(pending, &path, |_| {
+            assert_eq!(std::fs::read(&path).unwrap(), b"old");
+            assert!(staged.is_file());
+            drop(reader.take().expect("release the lock once"));
+        })
+        .unwrap();
+        assert!(reader.is_none());
+        assert!(!staged.exists());
+        assert_eq!(std::fs::read(path).unwrap(), b"new");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_newer_process_publication_survives_an_older_retry() {
+        use std::process::Command;
+
+        const CHILD: &str = "ROVE_TEST_BASKET_TARGET_REPLACEMENT";
+        fn staged(path: &Path, data: &[u8]) -> tempfile::NamedTempFile {
+            let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+            file.write_all(data).unwrap();
+            file.as_file().sync_all().unwrap();
+            file
+        }
+        if let Some(root) = std::env::var_os(CHILD) {
+            let path = PathBuf::from(root).join("basket.json");
+            persist_with_retry(staged(&path, b"new B"), &path, |_| {
+                panic!("unexpected contention for B")
+            })
+            .unwrap();
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("basket.json");
+        std::fs::write(&path, b"prior").unwrap();
+        let mut blocker = Some(lock_against_replacement(&path));
+        let mut waits = Vec::new();
+        let error = persist_with_retry(staged(&path, b"old A"), &path, |delay| {
+            waits.push(delay.as_millis());
+            drop(blocker.take().unwrap());
+            let name = format!(
+                "{}::a_newer_process_publication_survives_an_older_retry",
+                module_path!().split_once("::").unwrap().1
+            );
+            assert!(Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &name])
+                .env(CHILD, temp.path())
+                .status()
+                .unwrap()
+                .success());
+            assert_eq!(std::fs::read(&path).unwrap(), b"new B");
+        })
+        .unwrap_err();
+        assert!(matches!(error.raw_os_error(), Some(5 | 32 | 33)));
+        assert_eq!(waits, [10]);
+        assert_eq!(std::fs::read(&path).unwrap(), b"new B");
+        assert_eq!(temp.path().read_dir().unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn save_reports_a_persistent_read_lock_and_preserves_the_old_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = BasketStore::with_base(Some(temp.path().join("state")), temp.path());
+        let mut basket = Basket::default();
+        store.save(&basket).unwrap();
+        let path = store.state_path().unwrap();
+        let old = std::fs::read(path).unwrap();
+        let reader = lock_against_replacement(path);
+
+        basket.introduction = "new snapshot".into();
+        let error = store.save(&basket).unwrap_err();
+        assert!(matches!(error.raw_os_error(), Some(5 | 32 | 33)));
+        assert_eq!(std::fs::read(path).unwrap(), old);
+        assert_eq!(path.parent().unwrap().read_dir().unwrap().count(), 1);
+        drop(reader);
+        store.save(&basket).unwrap();
+        assert_eq!(store.load().introduction, "new snapshot");
+    }
 
     #[test]
     fn atomically_replaces_workspace_state_and_discard_corrupt_files() {

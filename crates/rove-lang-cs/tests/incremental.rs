@@ -107,6 +107,14 @@ fn write_project(root: &Path) {
     fs::write(root.join("Assets/Lib/Helper.cs"), LIB_CS).unwrap();
     fs::write(root.join("Assets/A.cs"), A_CS).unwrap();
     fs::write(root.join("Assets/B.cs"), B_CS).unwrap();
+    let absolute_source = root.join("Assets/A.cs");
+    let absolute_project = root.join("Lib.csproj");
+    let xml_path = |path: &Path| {
+        path.to_string_lossy()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('"', "&quot;")
+    };
     fs::write(
         root.join("Lib.csproj"),
         format!(
@@ -117,7 +125,9 @@ fn write_project(root: &Path) {
     fs::write(
         root.join("Assembly-CSharp.csproj"),
         format!(
-            r#"<Project><PropertyGroup><AssemblyName>Assembly-CSharp</AssemblyName></PropertyGroup><ItemGroup><Compile Include="Assets/A.cs" /><Compile Include="Assets/B.cs" /><Reference Include="System.Private.CoreLib"><HintPath>{corelib}</HintPath></Reference><ProjectReference Include="Lib.csproj" /></ItemGroup></Project>"#
+            r#"<Project><PropertyGroup><AssemblyName>Assembly-CSharp</AssemblyName></PropertyGroup><ItemGroup><Compile Include="{}" /><Compile Include="Assets/Lib/../B.cs" /><Reference Include="System.Private.CoreLib"><HintPath>{corelib}</HintPath></Reference><ProjectReference Include="{}" /></ItemGroup></Project>"#,
+            xml_path(&absolute_source),
+            xml_path(&absolute_project),
         ),
     )
     .unwrap();
@@ -365,11 +375,41 @@ public class Probe
 }
 
 #[test]
+fn unreadable_project_xml_does_not_publish_an_empty_index() {
+    let Some(dll) = indexer_dll() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let project = root.join("Game.csproj");
+    let index = root.join("game.rvcsidx");
+    let build = || {
+        indexer_command(&dll)
+            .arg(&root)
+            .arg(&index)
+            .output()
+            .unwrap()
+    };
+    fs::write(&project, "<Project>").unwrap();
+    let failed = build();
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("Unable to parse any project"));
+    assert!(!index.exists());
+
+    fs::write(&project, "<Project />").unwrap();
+    assert!(build().status.success());
+    assert!(rove_lang_cs::CsIndex::open(index)
+        .unwrap()
+        .files()
+        .is_empty());
+}
+
+#[test]
 fn lifecycle_forwards_changes_to_the_resident_indexer() {
     let Some(dll) = indexer_dll() else { return };
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("Game");
     write_project(&root);
+    // Workspace roots on Windows retain the extended-length prefix.
+    let root = root.canonicalize().unwrap();
     let cache_root = dir.path().join("cache");
     let component = IndexerComponent::from_path(&dll).unwrap();
     let builder =
@@ -382,6 +422,7 @@ fn lifecycle_forwards_changes_to_the_resident_indexer() {
     let status = lifecycle.wait_until(WAIT, |s| s.state == IndexState::Ready);
     assert_eq!(status.state, IndexState::Ready, "{status:?}");
     let generation = status.info.generation;
+    assert_eq!(lifecycle.snapshot().unwrap().index().files().len(), 3);
     let semantic: Arc<dyn SemanticSource> = lifecycle.clone();
     let router = CsRouter::new(semantic, Arc::new(BufferStates::new())).with_root(&root);
     let run_call = find(A_CS, "Run");

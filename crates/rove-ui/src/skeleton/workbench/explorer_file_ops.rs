@@ -82,12 +82,43 @@ pub(super) struct FileOperations {
     next: u64,
     pending: Option<(Arc<str>, Request)>,
     undo: Vec<Vec<UndoStep>>,
-    watched_paths: Vec<WorkspacePath>,
-    deferred_events: Vec<FileEvent>,
+    watch: OperationWatch,
+    inline_renames: Vec<OperationWatch>,
     // Keep the newest moves and unrelated receipts for paths still in use.
     completed_moves: Vec<WorkspaceMove>,
     #[cfg(windows)]
     clipboard: Option<transfer_ops::ClipboardToken>,
+}
+
+#[derive(Default)]
+struct OperationWatch {
+    paths: Vec<WorkspacePath>,
+    deferred: Vec<FileEvent>,
+}
+
+impl OperationWatch {
+    fn hold(&mut self, events: Vec<FileEvent>) -> Vec<FileEvent> {
+        if !self.paths.is_empty() {
+            let relative_to_operation = |path: &WorkspacePath| {
+                self.paths
+                    .iter()
+                    .any(|reserved| at_or_below(path, reserved) || at_or_below(reserved, path))
+            };
+            let (deferred, ready): (Vec<_>, Vec<_>) =
+                events.into_iter().partition(|event| match event {
+                    FileEvent::Created(path)
+                    | FileEvent::Changed(path)
+                    | FileEvent::Removed(path) => relative_to_operation(path),
+                    FileEvent::Renamed { from, to } => {
+                        relative_to_operation(from) || relative_to_operation(to)
+                    }
+                    FileEvent::RescanRequired => true,
+                });
+            self.deferred.extend(deferred);
+            return ready;
+        }
+        events
+    }
 }
 
 struct FileMove {
@@ -142,37 +173,21 @@ impl Workbench {
         mut events: Vec<FileEvent>,
         cx: &mut Context<Self>,
     ) {
-        if !self.file_operations.watched_paths.is_empty() {
-            let relative_to_operation = |path: &WorkspacePath| {
-                self.file_operations
-                    .watched_paths
-                    .iter()
-                    .any(|reserved| at_or_below(path, reserved) || at_or_below(reserved, path))
-            };
-            let (deferred, ready): (Vec<_>, Vec<_>) =
-                events.into_iter().partition(|event| match event {
-                    FileEvent::Created(path)
-                    | FileEvent::Changed(path)
-                    | FileEvent::Removed(path) => relative_to_operation(path),
-                    FileEvent::Renamed { from, to } => {
-                        relative_to_operation(from) || relative_to_operation(to)
-                    }
-                    FileEvent::RescanRequired => true,
-                });
-            self.file_operations.deferred_events.extend(deferred);
-            events = ready;
+        events = self.file_operations.watch.hold(events);
+        for rename in &mut self.file_operations.inline_renames {
+            events = rename.hold(events);
         }
         self.reconcile_move_notifications(&mut events);
         self.apply_explorer_document_changes(events, 0, None, cx);
     }
 
-    fn reconcile_move_notifications(&self, events: &mut Vec<FileEvent>) {
-        let moves = &self.file_operations.completed_moves;
+    fn reconcile_move_notifications(&mut self, events: &mut Vec<FileEvent>) {
+        let moves = &mut self.file_operations.completed_moves;
         let exists = |path: &WorkspacePath| self.root.join(path.as_str()).try_exists();
         events.retain_mut(|event| match event {
             FileEvent::Removed(path) => {
                 // The old occupant may have been recycled before a replacement was installed.
-                if moves.iter().any(|movement| at_or_below(path, &movement.to))
+                if moves.iter().any(|movement| movement.covers(path))
                     && matches!(exists(path), Ok(true))
                 {
                     *event = FileEvent::Changed(path.clone());
@@ -180,9 +195,20 @@ impl Workbench {
                 true
             }
             FileEvent::Renamed { from, to } => {
-                // Only suppress an inverse notification if the restored object is still at
-                // the source. A newly created file there can be part of a real rename chain.
-                !moves.iter().any(|movement| {
+                let obsolete = moves.iter().any(|movement| {
+                    // A delayed duplicate must not rebind a new tab now occupying
+                    // the old path. A later real move has a different target identity.
+                    if movement.from == *from && movement.to == *to && !same_path(from, to) {
+                        return movement.stamp.as_ref().is_some_and(|stamp| {
+                            matches!(stamp.matches_path(&self.root.join(to.as_str())), Ok(true))
+                                && matches!(
+                                    stamp.matches_path(&self.root.join(from.as_str())),
+                                    Ok(false)
+                                )
+                        });
+                    }
+                    // Only suppress an inverse notification if the restored
+                    // object is still at the source.
                     if movement.to != *from || movement.from != *to {
                         return false;
                     }
@@ -206,7 +232,26 @@ impl Workbench {
                         Ok(same) => !same,
                         Err(error) => error.kind() == io::ErrorKind::NotFound,
                     }
-                })
+                });
+                if !obsolete {
+                    // A real subsequent move of this object supersedes its receipt.
+                    // Verify the spelling too: case-only paths name the same object.
+                    moves.retain(|movement| {
+                        if movement.to != *from {
+                            return true;
+                        }
+                        let target = self.root.join(to.as_str());
+                        let moved_again =
+                            movement.stamp.as_ref().is_some_and(|stamp| {
+                                matches!(stamp.matches_path(&target), Ok(true))
+                            }) && (!same_path(from, to)
+                                || target
+                                    .canonicalize()
+                                    .is_ok_and(|path| path.ends_with(to.as_str())));
+                        !moved_again
+                    });
+                }
+                !obsolete
             }
             _ => true,
         });
@@ -305,8 +350,42 @@ impl Workbench {
         }
     }
 
-    fn finish_explorer_workspace_files(&mut self, operation: &Outcome, cx: &mut Context<Self>) {
-        self.file_operations.watched_paths.clear();
+    pub(super) fn begin_inline_rename(&mut self, from: WorkspacePath, to: WorkspacePath) {
+        self.file_operations.inline_renames.push(OperationWatch {
+            paths: vec![from, to],
+            deferred: Vec::new(),
+        });
+    }
+
+    pub(super) fn finish_inline_rename(
+        &mut self,
+        from: &WorkspacePath,
+        moved: Option<(WorkspacePath, Option<EntryStamp>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let watches = &mut self.file_operations.inline_renames;
+        let deferred = watches
+            .iter()
+            .position(|watch| watch.paths.first() == Some(from))
+            .map(|index| watches.remove(index).deferred)
+            .unwrap_or_default();
+        let mut operation = Outcome::default();
+        if let Some((to, stamp)) = moved {
+            operation.moves.push(FileMove {
+                from: self.root.join(from.as_str()),
+                to: self.root.join(to.as_str()),
+                stamp,
+            });
+        }
+        self.finish_explorer_workspace_files(&operation, deferred, cx);
+    }
+
+    fn finish_explorer_workspace_files(
+        &mut self,
+        operation: &Outcome,
+        mut deferred: Vec<FileEvent>,
+        cx: &mut Context<Self>,
+    ) {
         let mut logical = Vec::new();
         let mut completed = Vec::new();
         for movement in &operation.moves {
@@ -325,7 +404,6 @@ impl Workbench {
         self.remember_workspace_moves(completed);
         // A native cross-directory move can arrive as removal and creation.
         // Apply the confirmed mapping before anything can close the source tab.
-        let mut deferred = std::mem::take(&mut self.file_operations.deferred_events);
         self.reconcile_move_notifications(&mut deferred);
         deferred.retain(|event| {
             let FileEvent::Renamed { from, to } = event else {
@@ -650,7 +728,7 @@ impl Workbench {
             return;
         };
         self.file_operations.busy = true;
-        self.file_operations.watched_paths = watched_paths;
+        self.file_operations.watch.paths = watched_paths;
         let worker = cx.background_executor().spawn(async move {
             match request {
                 Request::Delete(plan) => delete(&folder, plan),
@@ -672,7 +750,8 @@ impl Workbench {
                     .saves
                     .borrow_mut()
                     .complete_file_operation(ticket, &save_moves);
-                view.finish_explorer_workspace_files(&result, cx);
+                let watch = std::mem::take(&mut view.file_operations.watch);
+                view.finish_explorer_workspace_files(&result, watch.deferred, cx);
                 if !result.undo.is_empty()
                     && ENABLE_UNDO
                         .read(&*view.settings, &Scope::default())

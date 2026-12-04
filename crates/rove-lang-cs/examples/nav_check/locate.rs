@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use super::cases::AlternateAnchor;
+
 /// 默认在原行号上下各搜索多少行。
 pub const DEFAULT_WINDOW: u32 = 40;
 
@@ -29,6 +31,34 @@ impl SourceText {
 
     pub fn line(&self, line0: usize) -> Option<&str> {
         self.lines.get(line0).map(String::as_str)
+    }
+
+    pub fn source_anchor<'a>(
+        &self,
+        line: u32,
+        col: Option<u32>,
+        anchor: &'a str,
+        alternate: Option<&'a AlternateAnchor>,
+        window: u32,
+    ) -> Result<(u32, Option<u32>, &'a str), String> {
+        let Some(alt) = alternate else {
+            return Ok((line, col, anchor));
+        };
+        let present = |n: u32, value: &str| {
+            let center = n.saturating_sub(1);
+            let start = center.saturating_sub(window) as usize;
+            let end =
+                (u64::from(center) + u64::from(window) + 1).min(self.lines.len() as u64) as usize;
+            self.lines
+                .get(start..end)
+                .is_some_and(|lines| lines.iter().any(|s| s.trim() == value))
+        };
+        match (present(line, anchor), present(alt.line, &alt.anchor)) {
+            (true, false) => Ok((line, col, anchor)),
+            (false, true) => Ok((alt.line, alt.col, &alt.anchor)),
+            (true, true) => Err("同一文件同时匹配两个版本的完整源码锚点".to_owned()),
+            (false, false) => Err(format!("找不到完整源码锚点 {anchor:?} 或 {:?}", alt.anchor)),
+        }
     }
 }
 

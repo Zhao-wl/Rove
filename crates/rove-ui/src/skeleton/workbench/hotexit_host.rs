@@ -297,8 +297,12 @@ impl Workbench {
 
     // ------------------------------------------------------------------------- 持续备份
 
-    /// 代码视图里的一次编辑：排进去抖队列。
+    /// 编辑后备份脏文档；撤销回保存点时立即撤销待写任务并清除旧备份。
     pub(super) fn note_hot_exit_edit(&mut self, document: DocumentId, cx: &mut Context<Self>) {
+        if !self.editing.saves.borrow().is_dirty(document) {
+            self.discard_hot_exit_backup(document);
+            return;
+        }
         let Some(service) = self.hotexit.service.as_mut() else {
             return;
         };

@@ -23,7 +23,6 @@ use std::rc::Rc;
 pub(super) enum WorkspaceRenameSource {
     Filesystem,
     ConfirmedOperation,
-    InlineNameEdit,
 }
 
 /// 窗口的编辑与保存状态。
@@ -910,9 +909,6 @@ impl Workbench {
         } else {
             self.followed_resources()
         };
-        if matches!(source, WorkspaceRenameSource::InlineNameEdit) && followed.is_empty() {
-            return;
-        }
         let root = self.root.clone();
         let canonical_root = self
             .explorer
@@ -936,7 +932,6 @@ impl Workbench {
                 let eligible = match source {
                     WorkspaceRenameSource::Filesystem => !followed.contains(resource),
                     WorkspaceRenameSource::ConfirmedOperation => true,
-                    WorkspaceRenameSource::InlineNameEdit => followed.contains(resource),
                 };
                 if !eligible {
                     return None;

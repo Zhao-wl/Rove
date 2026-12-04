@@ -1463,6 +1463,7 @@ impl Render for PeekWidget {
                     .flex_1()
                     .h_full()
                     .min_w_0()
+                    .debug_selector(|| "peek-results".into())
                     .bg(c.result_bg)
                     .child(results),
             )

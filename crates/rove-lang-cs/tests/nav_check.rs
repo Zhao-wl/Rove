@@ -234,6 +234,37 @@ fn lint_rejects_absolute_paths_and_large_exact_ref_counts() {
     assert!(errs.iter().any(|e| e.contains("≥ 20")), "{errs:?}");
 }
 
+#[test]
+fn alternate_query_requires_a_column_and_keeps_the_expected_definition() {
+    let mut file = parse_case_file(Path::new("t.toml"), CASES).unwrap();
+    let case = &mut file.cases[0];
+    case.anchor = "previous.Move();".into();
+    case.alternate = Some(cases::AlternateAnchor {
+        line: 15,
+        col: None,
+        anchor: "p.Move();".into(),
+    });
+    assert!(cases::lint_case(case)
+        .iter()
+        .any(|e| e.contains("alternate")));
+    case.alternate.as_mut().unwrap().col = Some(15);
+    assert!(cases::lint_case(case).is_empty());
+    let root = temp_project("alternate-definition", PLAYER);
+    let src = FakeSource { root: root.clone() };
+    let mut ws = Workspace::new(&root);
+    assert_eq!(
+        run_case("medium", case, &mut ws, &src, 40).status,
+        Status::Pass
+    );
+    case.expect.defs[0].line = 12;
+    case.expect.defs[0].anchor = "void Tick()".into();
+    assert_eq!(
+        run_case("medium", case, &mut ws, &src, 40).status,
+        Status::Fail
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
 fn repo_cases() -> Vec<cases::CaseFile> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/nav-cases");
     cases::load_dir(&dir).expect("读取 tests/nav-cases")
@@ -321,4 +352,25 @@ fn l1_adapter_reads_written_type_name() {
     assert_eq!(t("typeof(Foo<>)", 7).as_deref(), Some("Foo<>"));
     assert_eq!(t("if (a < b) {", 4).as_deref(), Some("a"));
     assert_eq!(t("a + b", 2), None);
+}
+
+#[test]
+fn source_versions_require_one_complete_line_and_the_correct_column() {
+    let alternate = cases::AlternateAnchor {
+        line: 1,
+        col: Some(7),
+        anchor: "other.Move();".into(),
+    };
+    let choose =
+        |text: &SourceText| text.source_anchor(1, Some(3), "p.Move();", Some(&alternate), 40);
+    for (input, col) in [("p.Move();", 3), ("other.Move();", 7)] {
+        let text = SourceText::from_text(input);
+        let (line, selected_col, anchor) = choose(&text).unwrap();
+        assert_eq!(selected_col, Some(col));
+        assert!(locate_token(&text, line, col, "Move", anchor, 40).is_ok());
+        assert!(locate_token(&text, line, 1, "Move", anchor, 40).is_err());
+    }
+    for input in ["p.Move();\nother.Move();", "other.Move(1);"] {
+        assert!(choose(&SourceText::from_text(input)).is_err());
+    }
 }

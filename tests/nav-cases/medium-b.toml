@@ -284,18 +284,18 @@ refs_include = [
 [[case]]
 id = "m-external-06"
 category = "external"
-file = "Assets/Football/Runtime/Core/Mathematics/V3.cs"
-line = 42
-col = 44
-token = "Sqrt"
-anchor = "float length = (float)Math.Sqrt(x * x + y * y + z * z);"
-why = "BCL 符号（非 Unity），验证外部落点不只覆盖 UnityEngine"
-source = "人工阅读：x/y/z 在 39-41 行被显式提升为 double，所以是 System.Math.Sqrt(double)；rg -w Sqrt --type cs 在 Assets 下全部是 Math.Sqrt 调用，无项目声明，引用用 refs_include。已复核：运行器显示索引其实已绑定到同一个文档注释 ID，只是 v1 没有元数据视图所以没有落点，期望值保留（#34 的验收依据）"
+file = 'Assets/Football/Runtime/MatchApplication/Skills/ManualSkillTargeting.cs'
+line = 28
+col = 40
+token = 'Sqrt'
+anchor = 'double distance = Math.Sqrt(dx * dx + holder.Y * holder.Y);'
+why = '验证 BCL 中 System.Math 的外部导航。'
+source = 'ManualSkillTargeting 引入 System，两处调用均绑定 Math.Sqrt(double)，参数分别是平方和与 best。'
 [case.expect]
 external = "M:System.Math.Sqrt(System.Double)"
 refs_include = [
-    { file = "Assets/Football/Runtime/Core/Mathematics/V3.cs", line = 42, anchor = "float length = (float)Math.Sqrt(x * x + y * y + z * z);" },
-    { file = "Assets/Football/Runtime/Core/Mathematics/V3.cs", line = 79, anchor = "public V3 Normalized() => this * (1 / (float)Math.Sqrt(SquaredLength));" },
+    { file = 'Assets/Football/Runtime/MatchApplication/Skills/ManualSkillTargeting.cs', line = 28, anchor = 'double distance = Math.Sqrt(dx * dx + holder.Y * holder.Y);' },
+    { file = 'Assets/Football/Runtime/MatchApplication/Skills/ManualSkillTargeting.cs', line = 62, anchor = 'double length = Math.Sqrt(best);' },
 ]
 
 [[case]]
@@ -510,10 +510,10 @@ line = 53
 col = 40
 token = "*"
 anchor = "V3 physics = nextDirection * velocity;"
-why = "乘号有四个重载（V3*float、float*V3、V3*V3、Q4*V3），右操作数是 float 才能定位"
-source = "人工阅读：nextDirection 是 V3（同方法 52 行作为 Normalized 的 fallback 实参），velocity 在 51 行声明为 float，故匹配 V3.cs:22 的 operator *(V3 a, float k)，排除 23/24 行与 Q4.cs:45。引用用 refs_include。已复核：期望值由上述源码阅读独立得出；#212 给运算符使用处补上出现位置后，运行器的结果与之一致"
+why = "需按左右操作数的静态类型区分向量乘标量、标量乘向量与逐分量乘法。"
+source = "nextDirection 的类型是 V3。封存工程的 velocity 为 float，对应 V3.cs 第 22 行的 (V3, float)；活动工程的 velocity 为 Fix，对应第 30 行的 (V3, Fix)。两份源码中的查询表达式相同。"
 [case.expect]
-defs = [{ file = "Assets/Football/Runtime/Core/Mathematics/V3.cs", line = 22, anchor = "public static V3 operator *(V3 a, float k) => new V3(a.X * k, a.Y * k, a.Z * k);" }]
+defs = [{ file = "Assets/Football/Runtime/Core/Mathematics/V3.cs", line = 22, anchor = "public static V3 operator *(V3 a, float k) => new V3(a.X * k, a.Y * k, a.Z * k);", alternate = { line = 30, anchor = "public static V3 operator *(V3 a, Fix k) => new V3(a.X * k, a.Y * k, a.Z * k);" } }]
 refs_include = [
     { file = "Assets/Football/Runtime/Core/FootballActions/Calculations/BallControlCalculator.cs", line = 53, anchor = "V3 physics = nextDirection * velocity;" },
 ]
@@ -558,12 +558,13 @@ line = 173
 col = 34
 token = "["
 anchor = "float value = tactics[phase, parameter];"
+alternate = { line = 174, col = 32, anchor = "Fix value = tactics[phase, parameter];" }
 why = "双参数索引器，光标在 [ 上，期望跳到 TeamTactics 的 this[TacticPhase, TacticParameter]"
 source = "人工阅读：tactics 是 171 行方法参数 TeamTactics，索引器声明在 TeamTactics.cs:12；项目里 FormationTactics.cs:27 另有一个单参数索引器，参数个数不同才区分得开。索引器的引用按约定用 refs_include 指向查询点所在行。已复核：期望值由上述源码阅读独立得出；#212 给索引器 [ 处补上出现位置后，运行器的结果与之一致"
 [case.expect]
-defs = [{ file = "Assets/Football/Runtime/Core/TeamAI/Tactics/TeamTactics.cs", line = 12, anchor = "public float this[TacticPhase phase, TacticParameter parameter]" }]
+defs = [{ file = "Assets/Football/Runtime/Core/TeamAI/Tactics/TeamTactics.cs", line = 12, anchor = "public float this[TacticPhase phase, TacticParameter parameter]", alternate = { line = 13, anchor = "public Fix this[TacticPhase phase, TacticParameter parameter]" } }]
 refs_include = [
-    { file = "Assets/Football/Runtime/Core/TeamAI/Formation/AdaptedFormation.cs", line = 173, anchor = "float value = tactics[phase, parameter];" },
+    { file = "Assets/Football/Runtime/Core/TeamAI/Formation/AdaptedFormation.cs", line = 173, anchor = "float value = tactics[phase, parameter];", alternate = { line = 174, anchor = "Fix value = tactics[phase, parameter];" } },
 ]
 
 [[case]]
@@ -577,7 +578,7 @@ anchor = "case TacticPhase.Offense: return Offense[parameter];"
 why = "索引器内部再用另一个类型的索引器；Offense 是属性不是数组"
 source = "人工阅读：Offense 是 TeamTactics.cs:8 的 FormationTactics 属性，故 [parameter] 走 FormationTactics.cs:27 的索引器；引用用 refs_include。已复核：期望值由上述源码阅读独立得出；#212 给索引器 [ 处补上出现位置后，运行器的结果与之一致"
 [case.expect]
-defs = [{ file = "Assets/Football/Runtime/Core/TeamAI/Tactics/FormationTactics.cs", line = 27, anchor = "public float this[TacticParameter parameter]" }]
+defs = [{ file = "Assets/Football/Runtime/Core/TeamAI/Tactics/FormationTactics.cs", line = 27, anchor = "public float this[TacticParameter parameter]", alternate = { line = 28, anchor = "public Fix this[TacticParameter parameter]" } }]
 refs_include = [
     { file = "Assets/Football/Runtime/Core/TeamAI/Tactics/TeamTactics.cs", line = 18, anchor = "case TacticPhase.Offense: return Offense[parameter];" },
 ]
@@ -593,7 +594,7 @@ anchor = "double value = summary[name];"
 why = "字符串键索引器，容易被误判成字典或数组下标"
 source = "人工阅读：summary 来自 43 行 MatchMetricsRun.Execute(...)，该方法返回 MatchMetricsSummary（MatchMetricsRun.cs:26），索引器 this[string name] 声明在 MatchMetricsSummary.cs:20；它的实现体内部才是对 SortedDictionary 的索引。引用用 refs_include。已复核：期望值由上述源码阅读独立得出；#212 给索引器 [ 处补上出现位置后，运行器的结果与之一致"
 [case.expect]
-defs = [{ file = "Assets/Football/Runtime/Core/MatchAnalytics/MatchMetricsSummary.cs", line = 20, anchor = "public double this[string name] => m_Values[name];" }]
+defs = [{ file = "Assets/Football/Runtime/Core/MatchAnalytics/MatchMetricsSummary.cs", line = 20, anchor = "public double this[string name] => m_Values[name];", alternate = { line = 21, anchor = "public Fix this[string name] => m_Values[name];" } }]
 refs_include = [
     { file = "Assets/Football/Tests/Editor/MatchAnalytics/MatchMetricsCollectorTests.cs", line = 54, anchor = "double value = summary[name];" },
 ]

@@ -414,6 +414,86 @@ fn consumer_example_scroll_positioning(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn revealing_a_reference_before_first_layout_scrolls_to_its_column(cx: &mut TestAppContext) {
+    let target = pos(380, 400);
+    let mut text = "short\n".repeat(380);
+    text.push_str(&"x".repeat(420));
+    let (view, cx) = cx.add_window_view(move |_: &mut Window, cx: &mut Context<CodeView>| {
+        let mut view = CodeView::new(services(vec![]), cx);
+        view.set_text(Some(Arc::new(RopeText::from_text(&text))), false, cx);
+        view.reveal_position(target, Reveal::Center, cx);
+        view
+    });
+    assert_reference_visible(&view, cx, target);
+}
+
+fn assert_reference_visible(view: &Entity<CodeView>, cx: &mut VisualTestContext, end: Position) {
+    let mut observed = false;
+    for _ in 0..6 {
+        let viewport = cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear();
+            view.read(cx).viewport().unwrap()
+        });
+        if !(viewport.first_line..=viewport.last_line).contains(&end.line.0) {
+            assert!(!observed, "reference disappeared after it was shown");
+            continue;
+        }
+        observed = true;
+        let origin = point_of(view, cx, pos(end.line.0, 0)).x + px(viewport.scroll_x as f32);
+        for column in [end.column.0 - 4, end.column.0] {
+            let at = point_of(view, cx, pos(end.line.0, column));
+            assert!(
+                at.x >= origin && at.x < origin + px(viewport.width),
+                "reference column {column} outside text viewport {viewport:?} at {at:?}"
+            );
+        }
+    }
+    assert!(observed);
+}
+
+fn reveal_in_replaced_preview(
+    cx: &mut TestAppContext,
+    target_line: u64,
+    settings: Vec<(&'static str, Value)>,
+) {
+    let (view, cx) = open(cx, "prior\n", settings);
+    let target = pos(target_line, 400);
+    let text = "short\n".repeat(target_line as usize) + &"x".repeat(420);
+    view.update(cx, |v, cx| {
+        v.set_text(Some(Arc::new(RopeText::from_text(&text))), false, cx);
+        v.set_selection(
+            Selection::new(pos(target_line, 396), target),
+            Some(Reveal::Center),
+            cx,
+        );
+    });
+    assert_reference_visible(&view, cx, target);
+}
+
+#[gpui::test]
+fn revealing_a_reference_on_a_new_distant_line_scrolls_to_its_column(cx: &mut TestAppContext) {
+    reveal_in_replaced_preview(cx, 380, vec![]);
+}
+
+#[gpui::test]
+fn revealing_a_reference_on_the_current_line_scrolls_to_its_column(cx: &mut TestAppContext) {
+    reveal_in_replaced_preview(cx, 0, vec![]);
+}
+
+#[gpui::test]
+fn revealing_a_reference_in_a_wide_fixed_wrap_column_scrolls_horizontally(cx: &mut TestAppContext) {
+    reveal_in_replaced_preview(
+        cx,
+        380,
+        vec![
+            ("editor.wordWrap", Value::String("wordWrapColumn".into())),
+            ("editor.wordWrapColumn", Value::Number(800.0)),
+        ],
+    );
+}
+
 // ------------------------------------------------------------------ 验收：精度、占位、预取
 
 /// 1429 万行：跳转到任意行准确落位，滚动条拖到底/中间与行号一致。

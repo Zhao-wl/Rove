@@ -690,6 +690,147 @@ fn status_language_picker_switches_an_asmdef_and_rehighlights(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn status_language_picker_replaces_structure_diagnostics_without_editing(cx: &mut TestAppContext) {
+    use crate::explorer::decorations::DecorationProvider;
+    use rove_docview::Structure;
+
+    let fx = Fixture::new("{}");
+    fx.file("Assets/Other.json", r#"{"value": [ }"#);
+    fx.file(
+        "Assets/Wrong.json",
+        "<scene23 kind=\"suffix\"><flag enabled=\"true\"/></scene23>\r\n",
+    );
+    let (view, cx) = fx.open(cx);
+    open_file(&view, cx, "Assets/Other.json");
+    open_file(&view, cx, "Assets/Wrong.json");
+
+    let wrong = WorkspacePath::new("Assets/Wrong.json").unwrap();
+    let other = WorkspacePath::new("Assets/Other.json").unwrap();
+    let wrong_resource = Resource::Workspace(wrong.clone());
+    let other_resource = Resource::Workspace(other.clone());
+    let (id, version) = view.read_with(cx, |v, cx| {
+        let (_, document, _) = v.focused_text().unwrap();
+        let explorer = v.explorer.read(cx);
+        for (resource, path) in [(&wrong_resource, &wrong), (&other_resource, &other)] {
+            assert!(v
+                .listed_problem_positions(cx)
+                .iter()
+                .any(|(r, _)| r == resource));
+            assert!(explorer.problems().decorate(path, false).is_some());
+        }
+        (document.id, document.text.version())
+    });
+    assert_eq!(text_of(&view, cx, ids::LANGUAGE), "JSON");
+    let (old_request, old_completion, old_node) = view.read_with(cx, |v, _| {
+        let request = v.structured.path_request.expect("JSON cursor path request");
+        let completion = v.structured.path_cancel.clone().unwrap();
+        let snapshot = &v.structured.documents[&id].snapshot;
+        let node = snapshot.node_at(request.2, &completion).unwrap();
+        (request, completion, node)
+    });
+
+    click(&view, cx, ids::LANGUAGE);
+    pick(&view, cx, "XML");
+    assert_eq!(text_of(&view, cx, ids::LANGUAGE), "XML");
+    assert!(highlighted(&view, cx));
+    for _ in 0..4 {
+        refresh(cx);
+    }
+    view.read_with(cx, |v, cx| {
+        let (_, document, _) = v.focused_text().unwrap();
+        assert_eq!((document.id, document.text.version()), (id, version));
+        let problems = v.listed_problem_positions(cx);
+        assert!(
+            !problems.is_empty() && problems.iter().all(|(r, _)| r == &other_resource),
+            "only the other document may retain problems: {problems:?}"
+        );
+        let explorer = v.explorer.read(cx);
+        assert!(explorer.problems().decorate(&wrong, false).is_none());
+        assert!(explorer.problems().decorate(&other, false).is_some());
+        let entry = v
+            .structured
+            .documents
+            .get(&id)
+            .expect("reparsed XML structure");
+        assert!(entry
+            .snapshot
+            .roots()
+            .unwrap()
+            .iter()
+            .any(|node| node.symbol.name.as_ref() == "scene23"));
+    });
+
+    view.update(cx, |v, cx| {
+        assert_eq!(v.structured.path_request, Some(old_request));
+        let xml_path = v.structured.path.clone().expect("active XML cursor path");
+        assert_ne!(old_node.as_ref().map(|node| &node.path), Some(&xml_path.3));
+        v.finish_structured_cursor_path(old_request, old_node, &old_completion, cx);
+        assert_eq!(v.structured.path, Some(xml_path));
+    });
+
+    click(&view, cx, ids::LANGUAGE);
+    pick(&view, cx, "JSON");
+    refresh(cx);
+    view.read_with(cx, |v, cx| {
+        assert!(v
+            .listed_problem_positions(cx)
+            .iter()
+            .any(|(r, _)| r == &wrong_resource));
+        assert!(v
+            .explorer
+            .read(cx)
+            .problems()
+            .decorate(&wrong, false)
+            .is_some());
+    });
+}
+
+#[gpui::test]
+fn status_language_switch_discards_problem_marks_before_the_next_frame(cx: &mut TestAppContext) {
+    use crate::code_view::{LayerId, TextDecoration};
+
+    let fx = Fixture::new("{}");
+    fx.file("Wrong.json", "<scene23>\n  <flag>\n</scene23>\r\n");
+    let (view, cx) = fx.open(cx);
+    open_file(&view, cx, "Wrong.json");
+    let json_problems = view.update(cx, |v, cx| {
+        let (group, document, _) = v.focused_text().unwrap();
+        let slot = &v.views[&group].primary;
+        assert!(slot.structured_mark.is_some());
+        assert!(slot
+            .code
+            .read(cx)
+            .merged_decorations(0)
+            .unwrap()
+            .runs
+            .iter()
+            .any(|run| matches!(run.style.underline, Some(TextDecoration::Wavy(_)))));
+        let problems = v.listed_problem_positions(cx);
+        assert!(!problems.is_empty());
+
+        v.set_language_mode(&document, "xml".into(), cx);
+        let slot = &v.views[&group].primary;
+        assert!(slot.structured_mark.is_none());
+        assert!(
+            !slot.code.update(cx, |code, cx| {
+                code.remove_decorations(&LayerId("structure-problems".into()), cx)
+            }),
+            "the old decoration provider must already be gone"
+        );
+        problems
+    });
+
+    refresh(cx);
+    view.read_with(cx, |v, cx| {
+        let (group, _, _) = v.focused_text().unwrap();
+        assert!(v.views[&group].primary.structured_mark.is_some());
+        let xml_problems = v.listed_problem_positions(cx);
+        assert!(!xml_problems.is_empty());
+        assert_ne!(xml_problems, json_problems);
+    });
+}
+
+#[gpui::test]
 fn status_shaderlab_opens_with_outer_and_embedded_highlights(cx: &mut TestAppContext) {
     let fx = Fixture::new("{}");
     fx.file(

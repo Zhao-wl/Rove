@@ -710,7 +710,8 @@ impl Workbench {
         self.metadata.files.replace(&switched);
         let id = switched.id;
         self.status.detected.remove(&id);
-        self.editor.reload_document(switched);
+        self.editor.reload_document(switched.clone());
+        self.structured_language_changed(&switched, cx);
         // 文本版本没变，`sync_slot` 不会重新推送：直接把新语言与“等待新结果”的状态给视图。
         for code in self.code_views_of(id) {
             let language = language.clone();

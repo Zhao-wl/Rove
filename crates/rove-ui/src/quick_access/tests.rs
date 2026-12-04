@@ -465,6 +465,20 @@ fn dynamic_block_scheduling_is_deterministic_and_matches_a_single_thread() {
 }
 
 #[test]
+fn exact_path_wins_after_multiword_matches_fill_the_result_limit() {
+    let mut paths: Vec<_> = (0..MAX_RESULTS + 16)
+        .map(|i| format!("assets/alpha{i}.cs"))
+        .collect();
+    paths.push("alpha alpha".to_string());
+    let index = index(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut search = Search::default();
+    search.set_threads(Some(1));
+    let result = search.run(&index, "alpha alpha", &[], SearchOptions::default());
+    assert_eq!(result.files.len(), MAX_RESULTS);
+    assert_eq!(names(&index, &result.files)[0], "alpha alpha");
+}
+
+#[test]
 fn parallel_file_search_preserves_the_order_of_equal_scores_at_the_result_limit() {
     let mixed_case = index(&["C/Foo.cs", "B/foo.cs", "A/Foo.cs"]);
     let result = Search::default().run(&mixed_case, "oo", &[], SearchOptions::default());

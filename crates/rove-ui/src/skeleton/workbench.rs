@@ -1041,8 +1041,7 @@ impl Workbench {
         }
         // #47：带参数的编辑命令，以及关闭有未保存修改的标签（先确认）。
         if id == code_view::smart_selection::SELECT_TO_BRACKET {
-            let include = !matches!(invocation.args, Value::Bool(false))
-                && !matches!(&invocation.args, Value::Object(args) if args.get("selectBrackets") == Some(&Value::Bool(false)));
+            let include = code_view::smart_selection::includes_brackets(&invocation.args);
             self.code_view()
                 .update(cx, |code, cx| code.select_to_bracket(include, cx));
             return;

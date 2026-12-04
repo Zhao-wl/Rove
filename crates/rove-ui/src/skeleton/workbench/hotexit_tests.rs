@@ -922,6 +922,33 @@ fn old_save_keeps_newer_backup(cx: &mut TestAppContext, already_written: bool) {
 }
 
 #[gpui::test]
+fn undo_to_saved_text_does_not_restore_an_obsolete_backup(cx: &mut TestAppContext) {
+    let fx = Fixture::new(HotExitMode::OnExit);
+    let disk = fx.file("a.txt", "aaa\n");
+    fx.file("b.txt", "bbb\n");
+    {
+        let (view, cx) = fx.launch(cx);
+        open_file(&view, cx, "b.txt");
+        cx.simulate_input("Y");
+        settle(cx);
+        let code = open_file(&view, cx, "a.txt");
+        cx.simulate_input("X");
+        settle(cx);
+        back_up_now(&view, cx);
+        assert!(fx.store().backup_path(&disk).is_file());
+        cx.simulate_keystrokes("ctrl-z");
+        settle(cx);
+        assert_eq!(shown_text(&code, cx), "aaa\n");
+        crash(cx);
+    }
+
+    let (view, cx) = fx.launch(cx);
+    assert_eq!(shown_text(&open_file(&view, cx, "b.txt"), cx), "Ybbb\n");
+    assert_eq!(shown_text(&open_file(&view, cx, "a.txt"), cx), "aaa\n");
+    assert!(!fx.store().backup_path(&disk).exists());
+}
+
+#[gpui::test]
 fn saving_or_closing_a_document_removes_its_backup(cx: &mut TestAppContext) {
     let fx = Fixture::new(HotExitMode::OnExit);
     let disk = fx.file("a.txt", "aaa\n");

@@ -16,7 +16,8 @@ use rove_base::WorkspacePath;
 use rove_fuzzy::{
     ascii_masks, compare_anything, compare_keys, compare_scored, prepare_query,
     score_ascii_summary, score_item, score_target_summary, utf16_to_byte_ranges, CmpKey, CmpTexts,
-    ItemScore, PreparedQuery, Scored, Summary, Target, LABEL_SCORE_THRESHOLD, SEP,
+    ItemScore, PreparedQuery, Scored, Summary, Target, LABEL_SCORE_THRESHOLD, PATH_IDENTITY_SCORE,
+    SEP,
 };
 use rove_workspace::{EntryKind, FileEvent, Workspace};
 use std::{
@@ -710,7 +711,8 @@ fn score_block(
         matched.push(entry);
         // 排序的第一关键字就是分数：低于已知的第 MAX_RESULTS 名的直接丢弃。
         // 这一步要排在查历史之前：绝大多数候选都在这里被挡掉，不该为它们做哈希查找。
-        if summary.score < known_floor {
+        // 精确路径始终排第一，多词匹配的分数之和可能超过它的标记值。
+        if summary.score != PATH_IDENTITY_SCORE && summary.score < known_floor {
             return;
         }
         if in_history.contains(&entry) {

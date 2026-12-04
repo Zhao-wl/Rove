@@ -401,6 +401,21 @@ impl CodeView {
         })
     }
 
+    fn commit_content_widths(
+        &mut self,
+        wrapped: f64,
+        overlays: f64,
+        view: &Entity<CodeView>,
+        window: &mut Window,
+    ) {
+        if wrapped > self.wrap.content_width || overlays > self.overlay_width {
+            self.wrap.content_width = self.wrap.content_width.max(wrapped);
+            self.overlay_width = self.overlay_width.max(overlays);
+            let view = view.clone();
+            window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
+        }
+    }
+
     pub(crate) fn layout_frame(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -496,10 +511,8 @@ impl CodeView {
         let horizontal_scroll = self.horizontal_scroll_allowed(text_w_guess);
         let (content_width, beyond) = if !horizontal_scroll {
             (0.0, 0.0)
-        } else if wrapping {
-            (self.wrap.content_width.max(self.overlay_width), beyond)
         } else {
-            (self.content_width.max(self.overlay_width), beyond)
+            (self.horizontal_content_width(), beyond)
         };
         let show_h = match o.horizontal_scrollbar {
             _ if !horizontal_scroll => false,
@@ -622,6 +635,12 @@ impl CodeView {
                         Some(preparation),
                     ) {
                         self.commit_wrap();
+                        self.commit_content_widths(
+                            rows.wrapped_width,
+                            rows.overlay_width,
+                            &view,
+                            window,
+                        );
                         self.refresh_pending_reveal(&mut pending, &mut metrics);
                         let (first, y) = pending.target.first_visible(&metrics, &self.zones);
                         let document_row = self.wrap.map.to_doc(first);
@@ -677,9 +696,12 @@ impl CodeView {
             window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
         }
         let top = frame_top.clamp(0.0, metrics.max_top(&self.zones));
-        // #55：粘性行按「粘性区下面的第一行」算；区高度计入视口换算（滚动定位避开粘性区）。
+        // #55：粘性区覆盖视口顶部。使用这一帧的实际高度检查之前请求定位的选区。
         let sticky_height = self.update_sticky(&metrics, top);
-        metrics.sticky_height = sticky_height as f64;
+        metrics.sticky_height = f64::from(sticky_height);
+        if !animating && self.pending_reveal.is_none() {
+            self.recheck_sticky_reveal(&metrics, top, cx);
+        }
         let pos = ScrollPosition {
             top,
             x: self.scroll.x,
@@ -699,13 +721,7 @@ impl CodeView {
                 .expect("regular viewport layout does not wait for shaping")
         });
         self.commit_wrap();
-        if wrapped_width > self.wrap.content_width || overlay_width > self.overlay_width {
-            self.wrap.content_width = wrapped_width;
-            self.overlay_width = overlay_width;
-            // 视觉行和行尾标记宽度来自整形结果，下一帧按已知宽度更新水平条。
-            let view = view.clone();
-            window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
-        }
+        self.commit_content_widths(wrapped_width, overlay_width, &view, window);
         self.wrap.rows = lines.iter().map(|l| (l.line, l.seg)).collect();
         // #55：粘性行复用正文的行缓存与整形缓存（同一行在正文与粘性区颜色一致）。
         let sticky_lines: Vec<u64> = self.sticky.lines().iter().map(|s| s.line).collect();
