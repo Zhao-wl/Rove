@@ -270,3 +270,9 @@ platform reports mouse leave, so a tooltip can dismiss without a GPUI mouse move
 在已确认具有独立剪贴板的 Windows 环境中，另设置 `ROVE_TEST_ISOLATED_CLIPBOARD=1`，
 执行 `cargo test -p gpui --lib windows_clipboard_round_trip_with_owned_window -- --ignored`，
 核对所有者、Unicode 文本和 GPUI 元数据往返。
+
+## Windows 冷启动
+
+`src/platform/windows/directx_devices.rs` 用同一个 Direct3D 设备完成适配器能力检查和后续绘制。
+选择适配器时一并取得即时上下文，保留原有的枚举顺序、功能级别和 StructuredBuffer 检查。
+升级 GPUI 时复查启动与设备丢失恢复是否都沿用这条初始化路径。
