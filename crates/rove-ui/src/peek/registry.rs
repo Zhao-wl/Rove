@@ -127,6 +127,7 @@ pub const STRINGS: &[(&str, &str)] = &[
         "速览中的代码是只读的。双击或按 Enter 在编辑器中打开。",
     ),
     ("peek.symbolHere", "此处的符号"),
+    ("peek.referenceCount", "{count} 个引用"),
 ];
 
 /// 速览窗口的颜色键（THEME_COLORS.md “Peek view colors”，16 个）。粘性滚动的两个键随 R54

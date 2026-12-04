@@ -381,6 +381,7 @@ impl Workbench {
                 .is_ok()
             {
                 self.nav.buffers.note_edited(path, document.id, version);
+                self.reference_lens_buffer_edited(cx);
             }
         }
         let dirty = self.editing.saves.borrow().is_dirty(document.id);

@@ -76,6 +76,46 @@ fn point_in(path: &str, text: &dyn TextSource, (line, col): (u32, u32)) -> Query
     }
 }
 
+#[test]
+fn type_reference_count_matches_exact_navigation_and_hides_unavailable_results() {
+    let f = fixture();
+    let player = point(PLAYER_PATH, word(PLAYER_CS, "Player", 0));
+    let hero = point(HERO_PATH, word(HERO_CS, "Hero", 0));
+    let cancel = Cancellation::default();
+
+    let refs = f
+        .router
+        .navigate_detailed(NavigationKind::References, &player, &cancel)
+        .unwrap();
+    let expected = refs
+        .value
+        .iter()
+        .filter(|target| target.role == TargetRole::Reference)
+        .count();
+    assert!(expected > 0);
+    let counts = |point: &QueryPoint| {
+        f.router
+            .type_reference_counts(&point.resource, point.version, &cancel)
+            .unwrap()
+    };
+    let (generation, rows) = counts(&player).unwrap();
+    assert_eq!(generation, refs.index_generation);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].declaration, rows[0].count),
+        (player.position, expected)
+    );
+    let (_, rows) = counts(&hero).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].declaration, rows[0].count), (hero.position, 0));
+
+    f.semantic.mark_stale(HERO_PATH);
+    assert!(counts(&player).unwrap().1.is_empty());
+    f.semantic
+        .set(None, SemanticStatus::Building { percent: None });
+    assert_eq!(counts(&hero), None);
+}
+
 const EXACT: u8 = 0;
 const APPROX: u8 = 1;
 const SYNTAX: u8 = 2;

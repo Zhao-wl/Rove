@@ -50,6 +50,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReferenceLens {
+    pub line: u64,
+    pub declaration: Position,
+    pub symbol: Arc<str>,
+    pub label: Arc<str>,
+}
+
+const REFERENCE_LENS_HEIGHT: f64 = 16.0;
+
 /// 默认缓存容量（字节估算）。整形缓存约 600 字节/行（80 字符），16 MB ≈ 2.7 万行。
 pub const DEFAULT_SHAPE_CACHE_BYTES: usize = 16 << 20;
 pub const DEFAULT_LINE_CACHE_BYTES: usize = 8 << 20;
@@ -649,6 +659,7 @@ pub struct CodeView {
     pub(crate) zones: ViewZones,
     /// 嵌入区域（按文档行，对外接口的数据）。
     pub(crate) doc_zones: ViewZones,
+    reference_lenses: Arc<[ReferenceLens]>,
     pub(crate) folding: Folding,
     fold_task: u64,
     /// #55：粘性滚动的状态（缓存的作用域链、焦点与悬停）。
@@ -952,6 +963,7 @@ impl CodeView {
             animation: None,
             zones: ViewZones::default(),
             doc_zones: ViewZones::default(),
+            reference_lenses: Arc::from([]),
             folding: Folding::default(),
             fold_task: 0,
             sticky: StickyScroll::default(),
@@ -1129,6 +1141,7 @@ impl CodeView {
             // 换文档：`alt+z` 的会话覆盖跟着这个视图的文档走，重置回设置。
             self.wrap.session = None;
         }
+        self.reference_lenses = Arc::from([]);
         // #57：换文本就重置活动括号树。切回同一快照时可复用其完整解析结果。
         self.bracket_pairs.borrow_mut().reset();
         // #58：换了文本就得重算全部换行点（分帧进行）。
@@ -1886,6 +1899,67 @@ impl CodeView {
             gpui::point(text.origin.x, top),
             gpui::size(text.size.width, px(h as f32)),
         ))
+    }
+
+    /// 已解析的引用数，按声明行排序。布局仅消费缓存。
+    pub(crate) fn set_reference_lenses(
+        &mut self,
+        lenses: Arc<[ReferenceLens]>,
+        cx: &mut Context<Self>,
+    ) {
+        if Arc::ptr_eq(&self.reference_lenses, &lenses) || self.reference_lenses == lenses {
+            return;
+        }
+        let anchor = if self.current_top() > 0.0 {
+            self.anchor_line()
+        } else {
+            None
+        };
+        self.reference_lenses = lenses;
+        self.rebuild_view_zones();
+        self.restore_anchor(anchor);
+        cx.notify();
+    }
+
+    pub(crate) fn visible_reference_lenses(&self) -> &[ReferenceLens] {
+        let Some(v) = self.viewport() else {
+            return &[];
+        };
+        let start = self
+            .reference_lenses
+            .partition_point(|lens| lens.line < v.first_line);
+        let end = self
+            .reference_lenses
+            .partition_point(|lens| lens.line <= v.last_line.saturating_add(1));
+        &self.reference_lenses[start..end]
+    }
+
+    pub(crate) fn reference_lens_bounds(&self, line: u64) -> Option<Bounds<Pixels>> {
+        if self.folding.map().is_hidden(line) {
+            return None;
+        }
+        let metrics = self.metrics()?;
+        let visual = self.wrap.map.visual_range(line).start;
+        let height = REFERENCE_LENS_HEIGHT;
+        let y = (metrics.line_top(visual, &self.zones) - self.current_top()) * metrics.line_height
+            - height;
+        let text = self.layout.text;
+        if y + height <= self.sticky_height as f64 || y >= f64::from(text.size.height) {
+            return None;
+        }
+        Some(Bounds::new(
+            gpui::point(text.origin.x, text.origin.y + px(y as f32)),
+            gpui::size(text.size.width, px(height as f32)),
+        ))
+    }
+
+    pub(crate) fn reference_lens_clip(&self) -> Bounds<Pixels> {
+        let text = self.layout.text;
+        let sticky = px(self.sticky_height);
+        Bounds::new(
+            gpui::point(text.origin.x, text.origin.y + sticky),
+            gpui::size(text.size.width, (text.size.height - sticky).max(px(0.0))),
+        )
     }
 
     /// 单行渲染上限挂钩（字符数）：`Some(None)` 为不限，`Some(Some(n))` 为 n 个字符，
@@ -4429,6 +4503,21 @@ impl CodeView {
                 zones.set(range.end.saturating_sub(1), h);
             }
         }
+        let mut previous = None;
+        let height = REFERENCE_LENS_HEIGHT;
+        for lens in self.reference_lenses.iter() {
+            if previous == Some(lens.line) || self.folding.map().is_hidden(lens.line) {
+                continue;
+            }
+            previous = Some(lens.line);
+            if lens.line == 0 {
+                zones.set_leading(height);
+            } else {
+                let prior = self.folding.map().prev_visible(lens.line - 1);
+                let last_segment = self.wrap.map.visual_range(prior).end.saturating_sub(1);
+                zones.set(last_segment, zones.get(last_segment) + height);
+            }
+        }
         self.zones = zones;
     }
 
@@ -5255,13 +5344,5 @@ impl CodeView {
 
 /// 虚拟行坐标 → 行号（考虑上内边距与嵌入区域）。
 pub(crate) fn line_at_coord(coord: f64, m: &Metrics, zones: &ViewZones) -> u64 {
-    let last = m.line_count.saturating_sub(1);
-    let mut l = ((coord - (m.padding_top + zones.total()) / m.line_height)
-        .floor()
-        .max(0.0) as u64)
-        .min(last);
-    while l < last && m.line_top(l + 1, zones) <= coord {
-        l += 1;
-    }
-    l
+    m.line_at(coord, zones)
 }
