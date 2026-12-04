@@ -1,0 +1,58 @@
+[
+  {
+    "scope": "supplemental hidden-desktop command bindings",
+    "role": "medium",
+    "steps": [
+      {
+        "operation": "move_down",
+        "sha256": "853832249b9d1f56694ca1df32f87c2ee6fa7ea5ae37732829aafa01e921fc1c",
+        "bytes": 3796
+      },
+      {
+        "operation": "undo",
+        "sha256": "7ac609e3039193d74292c2c4486c7ea33020e14aa447fc2ffe666a99155c56c9",
+        "bytes": 3796
+      },
+      {
+        "operation": "redo",
+        "sha256": "853832249b9d1f56694ca1df32f87c2ee6fa7ea5ae37732829aafa01e921fc1c",
+        "bytes": 3796
+      },
+      {
+        "operation": "move_up",
+        "sha256": "7ac609e3039193d74292c2c4486c7ea33020e14aa447fc2ffe666a99155c56c9",
+        "bytes": 3796
+      }
+    ],
+    "candidate_sha256": "e17eacf758f884276103a9009597f458592cd7e03afa0390f70c20cca21f26f3",
+    "normal_exit": true
+  },
+  {
+    "scope": "supplemental hidden-desktop command bindings",
+    "role": "large",
+    "steps": [
+      {
+        "operation": "move_down",
+        "sha256": "fbfe20d86d695b6b4e4c7ae458f15d39ea5f4cab2f5ab34cbbc4a5d938b42ed9",
+        "bytes": 23797
+      },
+      {
+        "operation": "undo",
+        "sha256": "8377a7bddd809891e9ca856fbd17955298613ad972a670652a7341f33e6030fc",
+        "bytes": 23797
+      },
+      {
+        "operation": "redo",
+        "sha256": "fbfe20d86d695b6b4e4c7ae458f15d39ea5f4cab2f5ab34cbbc4a5d938b42ed9",
+        "bytes": 23797
+      },
+      {
+        "operation": "move_up",
+        "sha256": "8377a7bddd809891e9ca856fbd17955298613ad972a670652a7341f33e6030fc",
+        "bytes": 23797
+      }
+    ],
+    "candidate_sha256": "e17eacf758f884276103a9009597f458592cd7e03afa0390f70c20cca21f26f3",
+    "normal_exit": true
+  }
+]
