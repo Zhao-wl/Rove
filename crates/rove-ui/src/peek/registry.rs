@@ -95,7 +95,7 @@ pub const EXTRA_DEFAULTS: &[(&str, &str, &str)] = &[(
 
 /// 其余界面字符串。
 pub const STRINGS: &[(&str, &str)] = &[
-    ("peek.title.references", "{symbol} — {count} 个引用"),
+    ("peek.title.references", "{symbol} — {count} 个位置"),
     ("peek.title.definitions", "{symbol} — {count} 个定义"),
     ("peek.title.implementations", "{symbol} — {count} 个实现"),
     ("peek.marker.approximate", "近似"),

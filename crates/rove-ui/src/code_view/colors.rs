@@ -205,6 +205,8 @@ pub const FEATURE_COLORS: &[&str] = &[
     "editorIndentGuide.activeBackground4",
     "editorIndentGuide.activeBackground5",
     "editorIndentGuide.activeBackground6",
+    // #307：类型声明上方的引用计数。
+    "editorCodeLens.foreground",
 ];
 
 /// 主题服务用的颜色登记表：全部 P0 键，加上代码视图用到的其余键（[`COLORS`]、[`FEATURE_COLORS`]）。

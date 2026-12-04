@@ -12,7 +12,13 @@ use rove_base::Cancellation;
 use rove_lang_cs::{query::QueryPoint, router::SemanticStatus};
 use std::collections::HashMap;
 
-type QueryKey = (rove_base::Version, u64);
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct QueryKey {
+    version: rove_base::Version,
+    generation: u64,
+    /// 增量覆盖层发布时基础代次可能不变，使用生命周期的状态修订号失效缓存。
+    revision: u64,
+}
 
 struct Request {
     key: QueryKey,
@@ -50,14 +56,6 @@ impl Workbench {
     }
 
     pub(super) fn sync_reference_lenses(&mut self, cx: &mut Context<Self>) {
-        let router = self.cs_router().clone();
-        let generation = if self.reference_lenses.debounce.is_none()
-            && router.semantic_status() == SemanticStatus::Ready
-        {
-            router.semantic_generation()
-        } else {
-            None
-        };
         let mut active = self
             .views
             .keys()
@@ -77,10 +75,20 @@ impl Workbench {
             return;
         }
         let active: Vec<_> = active.collect();
+        let router = self.cs_router().clone();
+        let revision = self.index.status().revision;
+        let generation = if self.reference_lenses.debounce.is_none()
+            && router.semantic_status() == SemanticStatus::Ready
+        {
+            router.semantic_generation()
+        } else {
+            None
+        };
         self.reference_lenses.requests.retain(|id, request| {
-            Some(request.key.1) == generation
+            Some(request.key.generation) == generation
+                && request.key.revision == revision
                 && active.iter().any(|(document, _)| {
-                    document.id == *id && document.text.version() == request.key.0
+                    document.id == *id && document.text.version() == request.key.version
                 })
         });
 
@@ -96,12 +104,16 @@ impl Workbench {
             let Some(generation) = generation else {
                 continue;
             };
-            let key = (document.text.version(), generation);
+            let key = QueryKey {
+                version: document.text.version(),
+                generation,
+                revision,
+            };
             if self.reference_lenses.requests.contains_key(&document.id)
-                || code.read(cx).version() != key.0
+                || code.read(cx).version() != key.version
                 || matches!(&document.resource, Resource::Workspace(path)
                     if router.buffers().get(path.as_str())
-                        .is_none_or(|buffer| buffer.version != key.0))
+                        .is_none_or(|buffer| buffer.version != key.version))
             {
                 continue;
             }
@@ -120,7 +132,7 @@ impl Workbench {
             let router = router.clone();
             let query_cancel = cancel.clone();
             let task = cx.background_executor().spawn(async move {
-                router.type_reference_counts(&resource, key.0, &query_cancel)
+                router.type_reference_counts(&resource, key.version, &query_cancel)
             });
             cx.spawn(async move |view, cx| {
                 let counts = task.await;
@@ -130,7 +142,8 @@ impl Workbench {
                 let _ = view.update(cx, |view, cx| {
                     if view.reference_lenses.requests.get(&id).map(|r| r.key) != Some(key)
                         || view.cs_router().semantic_status() != SemanticStatus::Ready
-                        || view.cs_router().semantic_generation() != Some(key.1)
+                        || view.cs_router().semantic_generation() != Some(key.generation)
+                        || view.index.status().revision != key.revision
                     {
                         return;
                     }
@@ -141,7 +154,7 @@ impl Workbench {
                         }
                         return;
                     };
-                    if generation != key.1 {
+                    if generation != key.generation {
                         view.reference_lenses.requests.remove(&id);
                         cx.notify();
                         return;
@@ -158,6 +171,7 @@ impl Workbench {
                         })
                         .collect();
                     view.reference_lenses.requests.get_mut(&id).unwrap().lenses = lenses;
+                    view.sync_reference_lenses(cx);
                     cx.notify();
                 });
             })
@@ -173,7 +187,7 @@ impl Workbench {
     ) -> Option<ReferenceLensOverlay> {
         let document = self.shown_document(group, secondary)?;
         let request = self.reference_lenses.requests.get(&document.id)?;
-        if request.lenses.is_empty() || document.text.version() != request.key.0 {
+        if request.lenses.is_empty() || document.text.version() != request.key.version {
             return None;
         }
         Some(ReferenceLensOverlay {
@@ -199,9 +213,10 @@ impl Workbench {
             return;
         };
         if document.id != id
-            || document.text.version() != key.0
+            || document.text.version() != key.version
             || self.cs_router().semantic_status() != SemanticStatus::Ready
-            || self.cs_router().semantic_generation() != Some(key.1)
+            || self.cs_router().semantic_generation() != Some(key.generation)
+            || self.index.status().revision != key.revision
             || self.reference_lenses.requests.get(&id).map(|r| r.key) != Some(key)
         {
             return;
@@ -215,7 +230,7 @@ impl Workbench {
                 point: QueryPoint {
                     resource: document.resource.clone(),
                     position: lens.declaration,
-                    version: key.0,
+                    version: key.version,
                 },
                 symbol: lens.symbol.clone(),
                 marker: Marker::Auto,
@@ -303,7 +318,8 @@ impl Element for ReferenceLensOverlay {
                     .items_center()
                     .gap(px(10.0))
                     .px(px(4.0))
-                    .size_full()
+                    .w(bounds.size.width)
+                    .h(bounds.size.height)
                     .text_size(px(11.0))
                     .text_color(self.color);
                 for (index, lens) in lenses.into_iter().enumerate() {

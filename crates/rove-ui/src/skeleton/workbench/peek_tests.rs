@@ -432,7 +432,7 @@ fn peek_shift_f12_shows_grouped_references_and_enter_opens_the_location(cx: &mut
     assert_eq!(total, 4);
     assert_eq!(
         w.read_with(cx, |w, _| w.title_text()),
-        ("Move — 4 个引用".to_string(), None)
+        ("Move — 4 个位置".to_string(), None)
     );
     let rows = w.read_with(cx, |w, cx| w.list().unwrap().read(cx).widget.len());
     assert_eq!(rows, 2 + 4);
@@ -845,7 +845,7 @@ fn peek_titles_mark_approximate_results_only(cx: &mut TestAppContext) {
     let w = widget(&view, cx);
     assert_eq!(
         w.read_with(cx, |w, _| w.title_text()),
-        ("Move — 4 个引用".to_string(), Some("近似".to_string()))
+        ("Move — 4 个位置".to_string(), Some("近似".to_string()))
     );
     press("escape", cx);
     press("alt-f12", cx);
