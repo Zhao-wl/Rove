@@ -498,11 +498,7 @@ impl CsRouter {
         let index = mapper.index;
 
         let mut locations = HashSet::new();
-        for (i, occurrence) in index
-            .occurrences(symbol)
-            .into_iter()
-            .enumerate()
-        {
+        for (i, occurrence) in index.occurrences(symbol).into_iter().enumerate() {
             if i % 1024 == 0 {
                 cancel.check()?;
             }

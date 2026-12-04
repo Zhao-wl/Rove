@@ -116,6 +116,39 @@ fn type_reference_count_matches_exact_navigation_and_hides_unavailable_results()
     assert_eq!(counts(&hero), None);
 }
 
+#[test]
+fn type_reference_counts_distinguish_same_named_types() {
+    const PATH: &str = "Assets/Z.cs";
+    const SOURCE: &str = "namespace First { class Item {} class Uses { Item field; } }\n\
+namespace Second { class Item {} }";
+    let first_at = find_word(SOURCE, "Item", 0);
+    let usage_at = find_word(SOURCE, "Item", 1);
+    let second_at = find_word(SOURCE, "Item", 2);
+    let f = fixture_files(&[(PATH, SOURCE)], |index, _| {
+        let first = index.symbol("Game|T:First.Item", "Item", KIND_TYPE, None);
+        let second = index.symbol("Game|T:Second.Item", "Item", KIND_TYPE, None);
+        index.def(first, 2, first_at.0, first_at.1);
+        index.reference(first, 2, usage_at.0, usage_at.1);
+        index.def(second, 2, second_at.0, second_at.1);
+    });
+    let point = point(PATH, first_at);
+    let (_, counts) = f
+        .router
+        .type_reference_counts(&point.resource, point.version, &Cancellation::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        counts
+            .iter()
+            .map(|row| (row.declaration, row.count))
+            .collect::<Vec<_>>(),
+        [
+            (pos(first_at.0, first_at.1), 1),
+            (pos(second_at.0, second_at.1), 0)
+        ],
+    );
+}
+
 const EXACT: u8 = 0;
 const APPROX: u8 = 1;
 const SYNTAX: u8 = 2;

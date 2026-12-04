@@ -131,6 +131,21 @@ impl Metrics {
             return (unpadded.floor().max(0.0) as u64).min(last);
         }
 
+        if zones.zones.len() <= 4 {
+            // 常见的速览和结构标记只有几块区域，沿用短距离修正。
+            let mut first = ((coord - (self.padding_top + zones.total()) / self.line_height)
+                .floor()
+                .max(0.0) as u64)
+                .min(last);
+            while first < last && self.line_top(first + 1, zones) <= coord {
+                first += 1;
+            }
+            while first > 0 && self.line_top(first, zones) > coord {
+                first -= 1;
+            }
+            return first;
+        }
+
         let floor = (unpadded - zones.total() / self.line_height).floor();
         let mut low = (floor.max(0.0) as u64).min(last);
         let mut high = (coord.floor().max(0.0) as u64).min(last);
