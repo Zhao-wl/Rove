@@ -1159,3 +1159,129 @@ fn preview_source_selection_is_scoped_to_the_visible_document_and_render(cx: &mu
     open(&view, "Other.md", explorer(), cx);
     assert_eq!(selected(cx), None);
 }
+
+/// #305: Both groups keep their own controller, even for the same document.
+#[gpui::test]
+fn split_markdown_previews_scroll_and_close_independently(cx: &mut TestAppContext) {
+    use crate::documents::OpenTarget;
+    use crate::markdown::backend::BackendEvent;
+
+    let fx = Fixture::new("{}");
+    let (view, cx) = fx.open(cx);
+    open(&view, "Long.md", explorer(), cx);
+    let left = view.read_with(cx, |v, _| v.editor.focused);
+
+    open(
+        &view,
+        "Long.md",
+        OpenOptions {
+            target: OpenTarget::Beside,
+            ..explorer()
+        },
+        cx,
+    );
+    let right = view.read_with(cx, |v, _| {
+        *v.editor
+            .groups
+            .keys()
+            .find(|&&group| group != left)
+            .unwrap()
+    });
+    let (left_log, right_log) = view.read_with(cx, |v, _| {
+        let left_state = v.markdown_snapshot_for_group(left).unwrap();
+        let right_state = v.markdown_snapshot_for_group(right).unwrap();
+        assert!(left_state.rendered && left_state.visible);
+        assert!(right_state.rendered && right_state.visible);
+        let left_log = v.markdown_for_group(left).fake.clone();
+        let right_log = v.markdown_for_group(right).fake.clone();
+        assert_eq!(left_log.borrow().created, 1);
+        assert_eq!(right_log.borrow().created, 1);
+        let left_bounds = left_log.borrow().layout.flatten().unwrap();
+        let right_bounds = right_log.borrow().layout.flatten().unwrap();
+        assert!(left_bounds.right() <= right_bounds.left());
+        (left_log, right_log)
+    });
+
+    for (group, log, line) in [(left, &left_log, 12.0), (right, &right_log, 256.0)] {
+        let doc = log
+            .borrow()
+            .posted
+            .iter()
+            .rev()
+            .find(|m| m["type"] == "render")
+            .unwrap()["documentId"]
+            .clone();
+        view.read_with(cx, |v, _| {
+            v.markdown_for_group(group)
+                .sender_for_test()
+                .try_send(BackendEvent::Message(serde_json::json!({
+                    "version": 1, "type": "scroll", "documentId": doc, "line": line,
+                })))
+                .unwrap();
+        });
+    }
+    settle(cx);
+    view.update(cx, |v, ctx| {
+        v.editor.focus(left);
+        ctx.notify();
+    });
+    settle(cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(
+            v.markdown_snapshot_for_group(left).unwrap().scroll_line,
+            Some(12.0)
+        );
+        assert_eq!(
+            v.markdown_snapshot_for_group(right).unwrap().scroll_line,
+            Some(256.0)
+        );
+    });
+
+    let maximize = Box::leak(format!("editor-title-max-{}", right.0).into_boxed_str());
+    let button = cx.debug_bounds(maximize).unwrap();
+    cx.simulate_mouse_move(
+        point(button.center().x, button.bottom() - px(2.0)),
+        None,
+        Modifiers::default(),
+    );
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(left_log.borrow().occlusions.is_empty());
+    assert!(!right_log.borrow().occlusions.is_empty());
+
+    open(
+        &view,
+        "Other.md",
+        OpenOptions {
+            target: OpenTarget::Group(right),
+            ..explorer()
+        },
+        cx,
+    );
+    let rendered_other = right_log
+        .borrow()
+        .posted
+        .iter()
+        .rev()
+        .find(|m| m["type"] == "render")
+        .unwrap()["html"]
+        .as_str()
+        .unwrap()
+        .contains("Other");
+    assert!(rendered_other);
+    assert_eq!(right_log.borrow().created, 1);
+
+    view.update(cx, |v, ctx| {
+        v.editor.close_group(right);
+        ctx.notify();
+    });
+    settle(cx);
+    assert_eq!(right_log.borrow().disposed, 1);
+    assert_eq!(left_log.borrow().disposed, 0);
+    view.read_with(cx, |v, _| {
+        let retained = v.markdown_snapshot_for_group(left).unwrap();
+        assert!(retained.rendered && retained.visible);
+        assert_eq!(retained.scroll_line, Some(12.0));
+        assert!(v.markdown_snapshot_for_group(right).is_none());
+    });
+}

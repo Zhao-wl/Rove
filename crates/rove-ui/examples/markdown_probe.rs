@@ -212,8 +212,16 @@ fn hosted_overlay_layout(
 }
 
 fn main() {
-    let root = std::env::temp_dir().join(format!("rove-markdown-probe-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let split_probe = std::env::var_os("ROVE_MARKDOWN_SPLIT_PROBE").is_some();
+    let split_dir = split_probe.then(|| tempfile::tempdir().expect("split preview fixture"));
+    let root = if let Some(dir) = &split_dir {
+        std::env::set_var("ROVE_WEBVIEW_USER_DATA", dir.path().join("browser"));
+        dir.path().to_path_buf()
+    } else {
+        let root = std::env::temp_dir().join(format!("rove-markdown-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        root
+    };
     #[cfg(windows)]
     let hosted_overlay = std::env::var_os("ROVE_MARKDOWN_HOSTED_OVERLAY_PROBE").is_some();
     #[cfg(not(windows))]
@@ -296,6 +304,7 @@ fn main() {
         let window = cx
             .open_window(
                 WindowOptions {
+                    focus: !split_probe,
                     window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                         None,
                         if hosted_overlay {
@@ -323,12 +332,14 @@ fn main() {
                 },
             )
             .unwrap();
-        window
-            .update(cx, |_, window, cx| {
-                window.activate_window();
-                cx.activate(true);
-            })
-            .unwrap();
+        if !split_probe {
+            window
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    cx.activate(true);
+                })
+                .unwrap();
+        }
         let report = report.clone();
         let service = service.clone();
         let root = root.clone();
@@ -372,6 +383,106 @@ fn main() {
                     .unwrap();
             };
             sleep(2000).await;
+            if split_probe {
+                use rove_ui::documents::*;
+
+                let groups = |cx: &mut gpui::AsyncApp| {
+                    window.update(cx, |v: &mut Workbench, _, _| v.visible_markdown_preview_groups()).unwrap()
+                };
+                let state = |cx: &mut gpui::AsyncApp, group| {
+                    window.update(cx, |v: &mut Workbench, _, _| v.markdown_snapshot_for_group(group)).unwrap()
+                };
+                let open_to = |cx: &mut gpui::AsyncApp, name: &str, target| {
+                    window.update(cx, |v: &mut Workbench, _, cx| {
+                        v.open_documents().open(
+                            rove_base::Resource::Workspace(rove_base::WorkspacePath::new(name).unwrap()),
+                            OpenOptions { target, presentation: Presentation::Preview, ..OpenOptions::default() },
+                            rove_base::Cancellation::default(),
+                        ).unwrap();
+                        cx.notify();
+                    }).unwrap();
+                };
+                open_to(cx, "Long.md", OpenTarget::Active);
+                let deadline = Instant::now() + Duration::from_secs(30);
+                let left = loop {
+                    if let Some(group) = groups(cx).first() { break *group; }
+                    assert!(Instant::now() < deadline, "single WebView2 preview did not render");
+                    sleep(120).await;
+                };
+                phase("split_single", json!({ "group": left.0 }));
+                open_to(cx, "Long.md", OpenTarget::Beside);
+                let deadline = Instant::now() + Duration::from_secs(30);
+                let right = loop {
+                    let visible = groups(cx);
+                    if visible.len() == 2 && visible.contains(&left) {
+                        break *visible.iter().find(|group| **group != left).unwrap();
+                    }
+                    assert!(Instant::now() < deadline, "both WebView2 previews did not render");
+                    sleep(120).await;
+                };
+                window.update(cx, |v: &mut Workbench, _, _| {
+                    v.markdown_probe_for_group(left, "userScroll", 100.0);
+                    v.markdown_probe_for_group(right, "userScroll", 1100.0);
+                }).unwrap();
+                let near = |line: Option<f64>, want: f64| line.is_some_and(|line| (line - want).abs() < 10.0);
+                let deadline = Instant::now() + Duration::from_secs(10);
+                loop {
+                    let l = state(cx, left).unwrap();
+                    let r = state(cx, right).unwrap();
+                    if near(l.scroll_line, 100.0) && near(r.scroll_line, 1100.0) {
+                        phase("split_same_document", json!({
+                            "left_line": l.scroll_line, "right_line": r.scroll_line,
+                            "left_pids": l.process_ids, "right_pids": r.process_ids,
+                        }));
+                        break;
+                    }
+                    assert!(Instant::now() < deadline, "independent scroll: {:?} / {:?}", l.scroll_line, r.scroll_line);
+                    sleep(120).await;
+                }
+                let before = state(cx, right).unwrap().render_sequence;
+                open_to(cx, "Other.md", OpenTarget::Group(right));
+                let deadline = Instant::now() + Duration::from_secs(15);
+                loop {
+                    if state(cx, right).is_some_and(|preview| preview.rendered && preview.visible && preview.render_sequence > before) {
+                        break;
+                    }
+                    assert!(Instant::now() < deadline, "right group did not switch documents");
+                    sleep(120).await;
+                }
+                let left_line = state(cx, left).unwrap().scroll_line;
+                assert!(near(left_line, 100.0));
+                phase("split_different_documents", json!({ "left_line": left_line }));
+                window.update(cx, |v: &mut Workbench, window, cx| {
+                    rove_ui::shell::ShellHost::run_external_command(v, "workbench.action.closeGroup", window, cx);
+                }).unwrap();
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while state(cx, right).is_some() || groups(cx) != [left] {
+                    assert!(Instant::now() < deadline, "right controller did not leave the workbench");
+                    sleep(120).await;
+                }
+                sleep(2000).await;
+                let single = state(cx, left).unwrap();
+                assert!(single.rendered && single.visible && near(single.scroll_line, 100.0));
+                phase("split_right_closed", json!({ "left_line": single.scroll_line }));
+                window.update(cx, |v: &mut Workbench, window, cx| {
+                    rove_ui::shell::ShellHost::run_external_command(v, "workbench.action.closeAllEditors", window, cx);
+                }).unwrap();
+                sleep(idle as u64 * 1000 + 1500).await;
+                let lifecycle = snapshot(cx).lifecycle;
+                let remaining = phase("split_idle_after_all_closed", json!({ "primary_lifecycle": lifecycle }));
+                assert_eq!(lifecycle, Some("absent"));
+                let report = report.lock().unwrap();
+                let result = json!({
+                    "phases": report.phases,
+                    "webview_processes_left": remaining,
+                    "network_connections_of_webview_processes": report.network.iter().collect::<Vec<_>>(),
+                });
+                let output = PathBuf::from("target/markdown-probe");
+                std::fs::create_dir_all(&output).unwrap();
+                std::fs::write(output.join("split-report.json"), serde_json::to_string_pretty(&result).unwrap()).unwrap();
+                cx.update(|cx| cx.quit()).ok();
+                return;
+            }
             if hosted_overlay || std::env::var_os("ROVE_MARKDOWN_OVERLAY_PROBE").is_some() {
                 open(cx, "Long.md", false);
                 let until = Instant::now() + Duration::from_secs(120);
