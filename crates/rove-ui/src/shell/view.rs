@@ -1373,7 +1373,10 @@ fn render_title_bar<T: ShellHost>(
         .notifications_in_title_bar()
         .then(|| render_title_bar_bell(host, cx));
     let controls = render_window_controls(host, window);
-    div()
+    let region = div();
+    #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+    let region = region.five_decoration_chrome_region(gpui::FiveDecorationChromeRegion::TitleBar);
+    region
         .id("titlebar")
         .debug_selector(|| "titlebar".into())
         // 标题栏**不能** `track_focus`：gpui 在可聚焦元素上按下鼠标时会 `prevent_default()`，
@@ -1984,7 +1987,11 @@ fn render_activity_bar<T: ShellHost>(host: &T, cx: &mut Context<T>) -> AnyElemen
             )));
         }
     }
-    div()
+    let region = div();
+    #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+    let region =
+        region.five_decoration_chrome_region(gpui::FiveDecorationChromeRegion::ActivityBar);
+    region
         .id("activitybar")
         .debug_selector(|| "activitybar".into())
         .track_focus(&shell.activity_focus.clone())
@@ -2091,7 +2098,10 @@ fn render_sidebar<T: ShellHost>(
         theme: host.theme(),
     };
     let right = shell.sidebar_location() == SideBarLocation::Right;
-    div()
+    let region = div();
+    #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+    let region = region.five_decoration_chrome_region(gpui::FiveDecorationChromeRegion::Sidebar);
+    region
         .id("sidebar")
         .debug_selector(|| "sidebar".into())
         .track_focus(&shell.sidebar_focus.clone())

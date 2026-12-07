@@ -68,6 +68,8 @@ pub struct Frame {
     layout: FrameLayout,
     gutter_widths: (f32, f32, f32),
     focused: bool,
+    #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+    five_decoration_prepaint_end: Option<gpui::FiveDecorationPhaseStamp>,
 }
 
 impl Element for CodeElement {
@@ -120,6 +122,15 @@ impl Element for CodeElement {
         let view = self.view.clone();
         let code = self.view.read(cx);
         let paint_start = code.recording.is_some().then(Instant::now);
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        let five_decoration_gap = frame
+            .five_decoration_prepaint_end
+            .zip(paint_start)
+            .map(|(prepaint, paint)| window.five_decoration_gap(prepaint, paint));
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        if paint_start.is_some() {
+            window.seal_five_decoration_chrome_prefix();
+        }
         let focus = code.focus.clone();
         // #47：输入法与键盘字符经 `EntityInputHandler` 进入代码视图（只在聚焦时登记）。
         window.handle_input(
@@ -128,6 +139,8 @@ impl Element for CodeElement {
             cx,
         );
         self.view.update(cx, |v, cx| {
+            #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+            v.five_layers.begin_paint();
             let caret = window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 v.paint_frame(frame, window)
             });
@@ -149,6 +162,10 @@ impl Element for CodeElement {
                         .saturating_duration_since(prepaint)
                         .saturating_sub(v.last_frame.layout);
                 }
+            }
+            #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+            {
+                v.last_frame.five_decoration_gap = five_decoration_gap;
             }
             v.finish_frame(window, cx);
         });
@@ -836,6 +853,8 @@ impl CodeView {
                 size(px(overview_w), px(viewport_h)),
             )
         });
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        let overview = overview.filter(|_| !self.five_layers.hide_overview);
         self.update_overview(overview, window.scale_factor());
         if let Some(start) = measure {
             self.last_frame.minimap_cpu = start.elapsed();
@@ -853,6 +872,8 @@ impl CodeView {
             layout: self.layout.clone(),
             gutter_widths: (glyph_w, ln_w, deco_w),
             focused,
+            #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+            five_decoration_prepaint_end: window.five_decoration_prepaint_done(),
         }
     }
 
@@ -1376,7 +1397,18 @@ impl CodeView {
                     let Some(entry) = &l.entry else { continue };
                     let Some(xs) = self.line_xs(l) else { continue };
                     match &l.shaped {
-                        Some(s) => self.paint_glyphs(l, entry, s, left, y, &xs, window),
+                        Some(s) => {
+                            #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+                            if self.five_layers.enabled
+                                && l.line < self.last_frame.first_line
+                                && l.y < f32::from(band.size.height)
+                            {
+                                self.five_layers
+                                    .sticky_rows
+                                    .set(self.five_layers.sticky_rows.get() + 1);
+                            }
+                            self.paint_glyphs(l, entry, s, left, y, &xs, window);
+                        }
                         None => self.paint_placeholder(entry, left, y, &xs, text_band, window),
                     }
                 }
@@ -1729,6 +1761,11 @@ impl CodeView {
                 };
                 a..b
             });
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        let evidence = self
+            .five_layers
+            .enabled
+            .then(|| self.five_layer_runs(l.line, entry));
         let _ = xs;
         let size = self.font.size;
         let runs = &entry.paint_runs;
@@ -1787,6 +1824,14 @@ impl CodeView {
                 let origin = point(left + px(gx), baseline + g.position.y);
                 if memo.0 != color {
                     memo = (color, hsla(color));
+                }
+                #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+                if let Some(evidence) = evidence.as_ref() {
+                    if l.disp.contains(&idx)
+                        && !(g.is_emoji || gx < min_x + self.font.cell_width * 4.0 || gx >= max_x)
+                    {
+                        evidence.observe(idx, color, fade, &self.five_layers);
+                    }
                 }
                 let _ = if g.is_emoji {
                     window.paint_emoji(origin, run.font_id, g.id, size)
@@ -1984,6 +2029,10 @@ impl CodeView {
     }
 
     pub(crate) fn finish_frame(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        if self.five_layers.track_painted_version {
+            self.five_layers.last_painted_version = Some(self.last_frame.text_version);
+        }
         if let Some(start) = self.frame_started.take() {
             let end = Instant::now();
             self.last_frame.cpu = end - start;
@@ -1991,7 +2040,13 @@ impl CodeView {
             self.last_frame.end = Some(end);
             self.last_frame.glyphs = self.glyphs_painted.replace(0);
             if let Some(rec) = self.recording.as_mut() {
+                #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+                {
+                    self.last_frame.five_decoration_foreground = window.is_window_active();
+                }
                 rec.push(self.last_frame);
+                #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+                window.record_five_decoration_chrome_frame(end);
             }
         }
         if self.needs_prepare() {

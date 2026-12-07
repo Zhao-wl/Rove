@@ -302,6 +302,8 @@ pub struct ListView {
     /// Enables drag sources and drop targets on rows.
     pub drag_and_drop: bool,
     pub frame_probe: Option<Rc<RefCell<FrameProbe>>>,
+    #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+    pub(crate) five_decoration_list_kind: Option<gpui::FiveDecorationListKind>,
     _find_events: gpui::Subscription,
 }
 
@@ -352,6 +354,8 @@ impl ListView {
             hover_item: None,
             drag_and_drop: false,
             frame_probe: None,
+            #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+            five_decoration_list_kind: None,
             _find_events: sub,
         }
     }
@@ -824,6 +828,10 @@ impl Render for ListView {
         }
         let colors = ListColors::resolve(&*self.theme);
         let list_focused = self.focus.contains_focused(window, cx);
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        let visible_mark = self
+            .five_decoration_list_kind
+            .and_then(|kind| window.begin_five_decoration_rows(kind, false));
         let range = self.widget.visible_range();
         let rows = self.widget.display_rows(range.clone());
         let mut children: Vec<AnyElement> = Vec::with_capacity(rows.len() + 4);
@@ -838,6 +846,10 @@ impl Render for ListView {
                 );
             }
             children.push(self.row_element(i, row, &colors, list_focused, window, cx));
+        }
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        if let Some(mark) = visible_mark {
+            window.finish_five_decoration_rows(mark, rows.len());
         }
         if self.widget.options().horizontal_scrolling {
             self.widget.set_content_width(widest);
@@ -861,9 +873,19 @@ impl Render for ListView {
             );
         }
         // Sticky ancestors.
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        let sticky_mark = self
+            .five_decoration_list_kind
+            .and_then(|kind| window.begin_five_decoration_rows(kind, true));
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        let mut sticky_count = 0;
         let sticky = self.widget.sticky_rows();
         if !sticky.is_empty() {
             let sticky_rows: Vec<Row> = sticky.iter().filter_map(|&i| self.widget.row(i)).collect();
+            #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+            {
+                sticky_count = sticky_rows.len();
+            }
             let mut y = 0.0;
             let mut band = Vec::new();
             for (k, row) in sticky_rows.iter().enumerate() {
@@ -936,6 +958,10 @@ impl Render for ListView {
                     .children(band)
                     .into_any_element(),
             );
+        }
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        if let Some(mark) = sticky_mark {
+            window.finish_five_decoration_rows(mark, sticky_count);
         }
         // Hover card for list.showHover.
         if let Some(i) = self

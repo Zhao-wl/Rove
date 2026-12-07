@@ -381,6 +381,10 @@ pub struct FrameStats {
     /// #215：本帧 paint 结束的时刻（`finish_frame` 里取）。按键到上屏的测量用它当终点，
     /// 而不是「下一次帧回调」——后者要再等一个垂直同步间隔，会把显示器的等待算进 Rove 头上。
     pub end: Option<Instant>,
+    #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+    pub(crate) five_decoration_gap: Option<gpui::FiveDecorationGapTrace>,
+    #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+    pub(crate) five_decoration_foreground: bool,
 }
 
 /// 一行的显示与装饰（行缓存条目，随文本版本失效）。
@@ -726,6 +730,8 @@ pub struct CodeView {
     pub(crate) frame_started: Option<Instant>,
     pub(crate) last_frame: FrameStats,
     pub(crate) recording: Option<Vec<FrameStats>>,
+    #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+    pub(crate) five_layers: super::five_decoration_observation::Observation,
     pub(crate) slice_budget: Duration,
     pub(crate) glyphs_painted: Cell<u32>,
     /// 第一行之上的额外空间（像素）：#21 的 `editor.find.addExtraSpaceOnTop`。
@@ -1018,6 +1024,8 @@ impl CodeView {
             frame_started: None,
             last_frame: FrameStats::default(),
             recording: None,
+            #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+            five_layers: Default::default(),
             slice_budget: PREPARE_SLICE,
             glyphs_painted: Cell::new(0),
             top_inset: 0.0,

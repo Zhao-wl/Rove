@@ -6,6 +6,22 @@
 
 extern crate self as gpui;
 
+#[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+mod five_decoration_chrome_probe;
+#[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+mod five_decoration_phase_probe;
+#[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+pub use five_decoration_chrome_probe::{
+    FiveDecorationChromeFrame, FiveDecorationChromeRegion, FiveDecorationChromeSample,
+    FiveDecorationDrawWork, FiveDecorationListKind, FiveDecorationRowsBuild, FiveDecorationRowsMark,
+    FiveDecorationScrollDrawTotals,
+};
+#[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+pub use five_decoration_phase_probe::{
+    FiveDecorationGapTrace, FiveDecorationPhaseDelta, FiveDecorationPhaseMode,
+    FiveDecorationPhaseStamp,
+};
+
 #[macro_use]
 mod action;
 mod app;

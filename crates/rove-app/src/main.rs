@@ -3,6 +3,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 fn main() {
+    #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+    if std::env::var_os("ROVE_FIVE_DECORATION_PROBE").is_some() {
+        std::process::exit(rove_ui::skeleton::run_five_decoration_probe());
+    }
     match rove_update::install::restore_launch_arguments() {
         Ok(true) => return,
         Ok(false) => {}

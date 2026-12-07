@@ -1226,6 +1226,8 @@ pub fn div() -> Div {
         children: SmallVec::default(),
         prepaint_listener: None,
         image_cache: None,
+        #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+        five_decoration_region: None,
     }
 }
 
@@ -1235,9 +1237,21 @@ pub struct Div {
     children: SmallVec<[StackSafe<AnyElement>; 2]>,
     prepaint_listener: Option<Box<dyn Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static>>,
     image_cache: Option<Box<dyn ImageCacheProvider>>,
+    #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+    five_decoration_region: Option<crate::FiveDecorationChromeRegion>,
 }
 
 impl Div {
+    /// Name this existing Div's paint boundary for the isolated Rove measurement.
+    #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+    pub fn five_decoration_chrome_region(
+        mut self,
+        region: crate::FiveDecorationChromeRegion,
+    ) -> Self {
+        self.five_decoration_region = Some(region);
+        self
+    }
+
     /// Add a listener to be called when the children of this `Div` are prepainted.
     /// This allows you to store the [`Bounds`] of the children for later use.
     pub fn on_children_prepainted(
@@ -1436,6 +1450,10 @@ impl Element for Div {
         window: &mut Window,
         cx: &mut App,
     ) {
+        #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+        let chrome_mark = self
+            .five_decoration_region
+            .and_then(|region| window.begin_five_decoration_chrome_region(region));
         let image_cache = self
             .image_cache
             .as_mut()
@@ -1461,6 +1479,10 @@ impl Element for Div {
                 },
             )
         });
+        #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+        if let Some(mark) = chrome_mark {
+            window.end_five_decoration_chrome_region(mark);
+        }
     }
 }
 

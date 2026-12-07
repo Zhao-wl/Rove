@@ -56,6 +56,8 @@ pub mod options;
 pub mod scroll;
 pub mod selection;
 // #59：C# 语义着色与不生效预处理区域置灰。
+#[cfg(all(windows, feature = "native-five-decoration-probe"))]
+pub(crate) mod five_decoration_observation;
 pub mod semantic;
 pub mod sticky;
 pub mod view;
