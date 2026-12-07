@@ -1,22 +1,15 @@
 name: Perf
 
+# 独立验证分支，固定检出已签名候选，不合并到发布分支。
+
 # 性能基准与预算（issue #4）。
 #
-# 触发方式：
-# - `main` 的 push：跑基准并把结果作为基线 artifact 保存（保留 90 天）；
-# - 给 PR 打 `perf` 标签：跑基准，并与最近一次 main 的基线比较，退化超过 15% **报警**；
-#   如果还没有任何基线（perf.yml 刚引入），这次运行会顺便把结果存成基线；
-# - 手动触发（workflow_dispatch）：可指定基线运行 ID，也可以强制上传基线。
+# 仅手动触发，可指定基线运行 ID。
 #
 # 不做绝对判定：托管机器的波动比 15% 还大。绝对指标在本地参考设备上测量并记入报告。
 # CI 不生成 big1g.txt（1 GiB），只跑 small.txt / uniq.txt 级别的用例。
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    # labeled：打 perf 标签时跑一次；synchronize：之后每次推送也重跑（仍然只在带 perf 标签时）。
-    types: [labeled, synchronize]
   workflow_dispatch:
     inputs:
       baseline_run_id:
@@ -44,13 +37,18 @@ jobs:
   bench:
     name: 基准与预算
     runs-on: windows-latest
-    timeout-minutes: 40
-    # main 的 push、手动触发，或 PR 上打了 perf 标签时才跑。
-    if: |
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'perf')
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 4d43e9e91dd6881ec4404f9b3fcfdff2c9f7df40
+
+      - name: 核验候选源码
+        shell: pwsh
+        run: |
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -ne '4d43e9e91dd6881ec4404f9b3fcfdff2c9f7df40') { throw '签名候选提交不匹配' }
+          Write-Host "签名候选：$head"
 
       - name: 安装工具链组件
         shell: pwsh
@@ -140,3 +138,15 @@ jobs:
           name: perf-baseline
           path: baseline-out/bench.json
           retention-days: 90
+
+      - name: 保存性能原始结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-candidate-perf-evidence
+          retention-days: 30
+          if-no-files-found: warn
+          path: |
+            target/perf-report.txt
+            target/perf-results/bench.json
+            target/criterion/**/new/*.json
