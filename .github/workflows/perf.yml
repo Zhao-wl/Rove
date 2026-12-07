@@ -8,13 +8,12 @@ permissions:
   contents: read
 
 jobs:
-  signed-startup:
-    name: 签名候选启动与空窗内存
+  signed-peek:
+    name: 签名候选 C# 速览实窗着色
     runs-on: windows-latest
     timeout-minutes: 20
     env:
       CARGO_TERM_COLOR: never
-      ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest，签名便携版补测
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,9 +25,9 @@ jobs:
           name: rove-release
           run-id: 47908227157
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: startup-packet
+          path: peek-packet
 
-      - name: 验证制品并测量启动
+      - name: 核验便携版与索引组件后运行引用速览
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -36,40 +35,295 @@ jobs:
           $exeHash = 'f8b29a238212b69d1db83c6f00f0035568acbea83aebba9a9469f4fd76111128'
           if ((git rev-parse HEAD) -ne $commit) { throw '签名候选源码不一致' }
 
-          $portable = @(Get-ChildItem -LiteralPath startup-packet -File -Recurse -Filter Rove-1.0.0-win-x64.zip)
+          $portable = @(Get-ChildItem -LiteralPath peek-packet -File -Recurse -Filter Rove-1.0.0-win-x64.zip)
           if ($portable.Count -ne 1 -or $portable[0].Length -ne 14099162) { throw '便携归档不唯一或大小不符' }
           if ((Get-FileHash -LiteralPath $portable[0].FullName).Hash -ine '1163b6655ac97aeff1b28e511a03ced6aa7681c1401642fc35ca293eb45e78aa') { throw '便携包哈希不符' }
 
-          $run = Join-Path $env:RUNNER_TEMP 'rove-signed-startup'
+          $run = Join-Path $env:RUNNER_TEMP 'rove-signed-peek'
           Expand-Archive -LiteralPath $portable[0].FullName -DestinationPath (Join-Path $run 'image')
           $exe = Join-Path $run 'image/Rove-1.0.0-win-x64/rove.exe'
           if ((Get-FileHash -LiteralPath $exe).Hash -ine $exeHash) { throw '可执行文件哈希不符' }
 
-          $output = Join-Path $env:GITHUB_WORKSPACE 'startup-evidence'
+          $output = Join-Path $env:GITHUB_WORKSPACE 'peek-evidence'
           New-Item -Path $output -ItemType Directory | Out-Null
           $env:APPDATA = Join-Path $run 'profile/roaming'
           $env:LOCALAPPDATA = Join-Path $run 'profile/local'
           New-Item -Path $env:APPDATA,$env:LOCALAPPDATA -ItemType Directory -Force | Out-Null
-          [ordered]@{
-            candidateCommit = $commit
-            appSha256 = $exeHash
-            os = (Get-CimInstance Win32_OperatingSystem).Caption
-            processors = [Environment]::ProcessorCount
-            adapters = @((Get-CimInstance Win32_VideoController).Name)
-            method = 'cargo xtask startup；仓库默认取样参数'
-          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'environment.json')
-          cargo xtask startup --exe $exe --save (Join-Path $output 'startup.json') --require 2>&1 |
-            Tee-Object -FilePath (Join-Path $output 'startup.log')
-          if ($LASTEXITCODE -ne 0) { throw '启动采集未完成' }
-          $result = Get-Content -LiteralPath (Join-Path $output 'startup.json') -Raw | ConvertFrom-Json
-          if ($null -eq $result.benchmarks.'startup/interactive' -or $null -eq $result.metrics.'startup/empty_window_working_set') {
-            throw '未获得完整的可交互耗时和空窗工作集'
+          $component = @(Get-ChildItem -LiteralPath peek-packet -File -Recurse -Filter 'rove-indexer-cs-1.4.1.0-win-x64.zip')
+          if ($component.Count -ne 1) { throw '未找到唯一匹配的 C# 组件包' }
+          $componentSha = (Get-FileHash -LiteralPath $component[0].FullName).Hash.ToLowerInvariant()
+          if ($componentSha -ne 'e98ed176e608848dd2e1ba4dd93901aaaf0b3e32d9a4c297b68f7ab42544db64') { throw 'C# 组件包哈希不符' }
+          $expanded = Join-Path $run 'component'
+          Expand-Archive -LiteralPath $component[0].FullName -DestinationPath $expanded
+          $indexer = @(Get-ChildItem -LiteralPath $expanded -File -Recurse -Filter 'rove-indexer-cs.exe')
+          if ($indexer.Count -ne 1) { throw '索引器发行文件不唯一' }
+          $env:ROVE_INDEXER_CS = $indexer[0].FullName
+          $workspace = Join-Path $run 'workspace'
+          $assets = Join-Path $workspace 'Assets'
+          $settingsDirectory = Join-Path $run 'user'
+          $cache = Join-Path $run 'index'
+          New-Item -Path $assets,$settingsDirectory,$cache -ItemType Directory -Force | Out-Null
+          $declaration = Join-Path $assets 'AccountState.cs'
+          Set-Content -LiteralPath $declaration -Value 'enum AccountState { Bound, Failed }'
+          Set-Content -LiteralPath (Join-Path $assets 'LaunchAppMigration.cs') -Value @'
+          class LaunchAppMigration
+          {
+              AccountState State()
+              {
+                  return AccountState.Bound;
+              }
+          }
+          '@
+          Set-Content -LiteralPath (Join-Path $workspace 'Fixture.csproj') -Value @'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net9.0</TargetFramework>
+              <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="Assets/AccountState.cs" />
+              <Compile Include="Assets/LaunchAppMigration.cs" />
+            </ItemGroup>
+          </Project>
+          '@
+          $userSettings = [ordered]@{
+            'rove.update.mode' = 'none'
+            'rove.index.enabled' = $true
+            'rove.index.cacheDir' = $cache
+            'references.preferredLocation' = 'peek'
+            'editor.semanticHighlighting.enabled' = $true
+            'editor.semanticTokenColorCustomizations' = @{ rules = @{ enum = '#14D8FE'; enumMember = '#FF42AB' } }
+            'workbench.colorCustomizations' = @{
+              'peekViewEditor.background' = '#102B22'
+              'peekViewEditorGutter.background' = '#1F3846'
+              'peekViewEditor.matchHighlightBackground' = '#703156'
+              'peekViewResult.selectionBackground' = '#65432A'
+            }
+          }
+          $settingsFile = Join-Path $settingsDirectory 'settings.json'
+          function Write-Settings {
+            $temporary = "$settingsFile.tmp"
+            $userSettings | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $temporary
+            [IO.File]::Move($temporary,$settingsFile,$true)
+          }
+          Write-Settings
+
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class PeekWin32 {
+              [StructLayout(LayoutKind.Sequential)]
+              public struct Rect { public int Left, Top, Right, Bottom; }
+              [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+              [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+              [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int cmd);
+              [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect bounds);
+              [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+              [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+              [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+          }
+          '@
+          $shell = New-Object -ComObject WScript.Shell
+
+          function Wait-For([string] $label, [scriptblock] $condition, [int] $seconds = 12) {
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            do {
+              if (& $condition) { return }
+              Start-Sleep -Milliseconds 80
+            } while ($timer.Elapsed.TotalSeconds -lt $seconds)
+            throw "超时 $label"
+          }
+          function Foreground-Owner {
+            [uint32]$owner = 0
+            [void][PeekWin32]::GetWindowThreadProcessId([PeekWin32]::GetForegroundWindow(), [ref]$owner)
+            return $owner
+          }
+          function Focus-Rove([Diagnostics.Process] $app) {
+            $app.Refresh()
+            [void][PeekWin32]::ShowWindow($app.MainWindowHandle, 9)
+            [void]$shell.AppActivate($app.Id)
+            [void][PeekWin32]::SetForegroundWindow($app.MainWindowHandle)
+            Wait-For "取得进程 $($app.Id) 的前台" { (Foreground-Owner) -eq $app.Id } 3
+          }
+          function Send-Rove([Diagnostics.Process] $app, [string] $keys) {
+            if ((Foreground-Owner) -ne $app.Id) { throw '键盘目标失去前台' }
+            $shell.SendKeys($keys)
+          }
+
+          function Key-Press([byte] $key) {
+            [PeekWin32]::keybd_event($key,0,0,[UIntPtr]::Zero)
+            [PeekWin32]::keybd_event($key,0,2,[UIntPtr]::Zero)
+          }
+          function Control-Key([byte] $key) {
+            [PeekWin32]::keybd_event(0x11,0,0,[UIntPtr]::Zero)
+            try { Key-Press $key } finally {
+              [PeekWin32]::keybd_event(0x11,0,2,[UIntPtr]::Zero)
+            }
+          }
+
+
+          Add-Type -ReferencedAssemblies @(
+            [Drawing.Bitmap].Assembly.Location, [Drawing.Rectangle].Assembly.Location, [ComponentModel.Component].Assembly.Location
+          ) -TypeDefinition @'
+          using System;
+          using System.Drawing;
+          public static class PeekPixels {
+              public static int[] Measure(Bitmap image, int color, int x1, int y1, int x2, int y2) {
+                  int[] hit = {0, int.MaxValue, int.MaxValue, -1, -1};
+                  for (int y = Math.Max(0,y1); y < Math.Min(y2,image.Height); y++) {
+                      for (int x = Math.Max(0,x1); x < Math.Min(x2,image.Width); x++) {
+                          if ((image.GetPixel(x,y).ToArgb() & 0xffffff) != color) continue;
+                          hit[0]++;
+                          hit[1] = Math.Min(hit[1],x);
+                          hit[2] = Math.Min(hit[2],y);
+                          hit[3] = Math.Max(hit[3],x);
+                          hit[4] = Math.Max(hit[4],y);
+                      }
+                  }
+                  return hit;
+              }
+          }
+          '@
+
+          $observations = [Collections.Generic.List[object]]::new()
+          function Capture-Peek([Diagnostics.Process] $app, [string] $label) {
+            if ((Foreground-Owner) -ne $app.Id) { throw '速览取样窗口失去前台' }
+            $rect = [PeekWin32+Rect]::new()
+            if (-not [PeekWin32]::GetWindowRect($app.MainWindowHandle,[ref]$rect)) { throw '速览窗口尺寸不可读' }
+            $image = [Drawing.Bitmap]::new(($rect.Right - $rect.Left),($rect.Bottom - $rect.Top))
+            $graphics = [Drawing.Graphics]::FromImage($image)
+            try {
+              $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,$image.Size)
+              $image.Save((Join-Path $output "$label.png"),[Drawing.Imaging.ImageFormat]::Png)
+              $background = [PeekPixels]::Measure($image,0x102B22,0,0,$image.Width,$image.Height)
+              $gutter = [PeekPixels]::Measure($image,0x1F3846,0,0,$image.Width,$image.Height)
+              $match = [PeekPixels]::Measure($image,0x703156,0,0,$image.Width,$image.Height)
+              $selected = [PeekPixels]::Measure($image,0x65432A,0,0,$image.Width,$image.Height)
+              $member = [PeekPixels]::Measure($image,0xFF42AB,0,0,$image.Width,$image.Height)
+              $type = [PeekPixels]::Measure($image,0x14D8FE,0,0,$image.Width,$image.Height)
+              $previewMember = 0
+              $previewType = 0
+              if ($background[0] -gt 1000) {
+                $previewMember = [PeekPixels]::Measure($image,0xFF42AB,$background[1],$background[2],($background[3]+1),($background[4]+1))[0]
+                $previewType = [PeekPixels]::Measure($image,0x14D8FE,$background[1],$background[2],($background[3]+1),($background[4]+1))[0]
+              }
+              $observation = [pscustomobject][ordered]@{
+                label = $label; width = $image.Width; height = $image.Height; left = $rect.Left; top = $rect.Top;
+                previewBackground = $background; gutter = $gutter; match = $match; selected = $selected;
+                editorMember = $member; editorType = $type; previewMember = $previewMember; previewType = $previewType
+              }
+              $observations.Add($observation)
+              return $observation
+            } finally {
+              $graphics.Dispose()
+              $image.Dispose()
+            }
+          }
+          function Click-Peek([Diagnostics.Process] $app, $view, [int] $x, [int] $y, [int] $count) {
+            if ((Foreground-Owner) -ne $app.Id) { throw '点击目标失去前台' }
+            if (-not [PeekWin32]::SetCursorPos(($view.left + $x),($view.top + $y))) { throw '无法定位速览目标坐标' }
+            for ($n=0; $n -lt $count; $n++) {
+              [PeekWin32]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+              [PeekWin32]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 60
+            }
+          }
+          function Open-Peek([Diagnostics.Process] $app, $view) {
+            if ($view.editorMember[0] -le 0) { throw '没有可点击的语义枚举成员' }
+            $firstMemberX = $view.editorMember[1] + 4
+            $memberY = [int](($view.editorMember[2] + $view.editorMember[4]) / 2)
+            Click-Peek $app $view $firstMemberX $memberY 1
+            [PeekWin32]::keybd_event(0x10,0,0,[UIntPtr]::Zero)
+            try { Key-Press 0x7b } finally { [PeekWin32]::keybd_event(0x10,0,2,[UIntPtr]::Zero) }
+            Start-Sleep -Milliseconds 800
+          }
+          function Assert-Peek($view) {
+            if ($view.previewBackground[0] -lt 1000) { throw "速览编辑区未出现 $($view.label)" }
+            if ($view.gutter[0] -lt 150 -or $view.match[0] -lt 5) { throw "未观察到速览独立行号区或命中颜色 $($view.label)" }
+            if ($view.previewType -lt 6 -or $view.previewMember -lt 6) { throw "速览缺少两类语义前景色 $($view.label)" }
+          }
+          $app = $null
+          $failure = $null
+          $indexSummary = $null
+          try {
+            $options = @{
+              FilePath = $exe; ArgumentList = ('--vscode-user-dir "{0}" "{1}" "{2}"' -f $settingsDirectory,$workspace,$declaration)
+              PassThru = $true; WorkingDirectory = $workspace
+              RedirectStandardOutput = (Join-Path $output 'rove.stdout.log')
+              RedirectStandardError = (Join-Path $output 'rove.stderr.log')
+            }
+            $app = Start-Process @options
+            Wait-For '签名 Rove 工作台窗口' { $app.Refresh(); $app.MainWindowHandle -ne [IntPtr]::Zero }
+            Focus-Rove $app
+            Wait-For '采用两个夹具文件的索引' {
+              $matches = @(Get-ChildItem -LiteralPath $cache -Recurse -File -Filter 'indexer.log' |
+                Select-String -Pattern 'adopted generation \d+: 2 files, [1-9]\d* symbols')
+              $matches.Count -gt 0
+            } 45
+            $indexSummary = @(Get-ChildItem -LiteralPath $cache -Recurse -File -Filter 'indexer.log' |
+              Select-String -Pattern 'adopted generation \d+: 2 files, [1-9]\d* symbols')[-1].Line
+            Start-Sleep -Milliseconds 600
+            $initial = Capture-Peek $app 'main-declaration'
+            Open-Peek $app $initial
+            $declarationPeek = Capture-Peek $app 'peek-first-reference'
+            Assert-Peek $declarationPeek
+            Key-Press 0x73
+            Start-Sleep -Milliseconds 650
+            $unopened = Capture-Peek $app 'peek-next-reference'
+            Assert-Peek $unopened
+            if ($unopened.selected[0] -lt 30) { throw '未定位同一速览中的已选引用行' }
+
+            $userSettings['editor.semanticHighlighting.enabled'] = $false
+            Write-Settings
+            Start-Sleep -Milliseconds 1100
+            $fallback = Capture-Peek $app 'peek-semantic-off'
+            if ($fallback.previewBackground[0] -lt 1000 -or $fallback.previewMember -ne 0 -or $fallback.previewType -ne 0) {
+              throw '关闭语义着色后速览没有采用语法回退'
+            }
+            $userSettings['editor.semanticHighlighting.enabled'] = $true
+            Write-Settings
+            Start-Sleep -Milliseconds 1100
+            $restored = Capture-Peek $app 'peek-semantic-restored'
+            Assert-Peek $restored
+            $referenceX = [int](($restored.selected[1] + $restored.selected[3]) / 2)
+            $referenceY = [int](($restored.selected[2] + $restored.selected[4]) / 2)
+            Click-Peek $app $restored $referenceX $referenceY 2
+            Start-Sleep -Milliseconds 650
+            $jump = Capture-Peek $app 'main-after-double-click'
+            if ($jump.previewBackground[0] -gt 1000 -or $jump.editorType[0] -lt 6 -or $jump.editorMember[0] -lt 6) {
+              throw '双击引用未正常跳转或主编辑器颜色缺失'
+            }
+            Open-Peek $app $jump
+            Key-Press 0x73
+            Start-Sleep -Milliseconds 80
+            Key-Press 0x73
+            Start-Sleep -Milliseconds 500
+            $opened = Capture-Peek $app 'peek-with-open-editors-after-switches'
+            Assert-Peek $opened
+          } catch {
+            $failure = $_.Exception.Message
+            throw
+          } finally {
+            if ($app) {
+              $app.Refresh()
+              if (-not $app.HasExited) {
+                [void]$app.CloseMainWindow()
+                if (-not $app.WaitForExit(3000)) { Stop-Process -InputObject $app -ErrorAction SilentlyContinue }
+              }
+              $app.Dispose()
+            }
+            [ordered]@{ candidateCommit=$commit; exeSha256=$exeHash; componentArchiveSha256=$componentSha;
+              indexSummary=$indexSummary; os=[Environment]::OSVersion.ToString(); session=[Diagnostics.Process]::GetCurrentProcess().SessionId;
+              failure=$failure; observations=$observations.ToArray()
+            } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $output 'receipt.json')
           }
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: signed-candidate-startup-evidence
-          path: startup-evidence
+          name: signed-candidate-peek-evidence
+          path: peek-evidence
           if-no-files-found: warn
           retention-days: 30
