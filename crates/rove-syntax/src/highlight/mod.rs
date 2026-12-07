@@ -278,7 +278,7 @@ enum ParseTrees {
 
 impl ParseTrees {
     /// Parse from scratch. Partitioned C# also returns the captures it took while the part
-    /// trees were hot; `wanted` keeps that to the parts a visible-first build needs.
+    /// trees were hot; `wanted` narrows highlighting for a visible-first build.
     fn full(
         grammar: Grammar,
         source: &Source,
