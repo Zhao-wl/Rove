@@ -199,6 +199,8 @@ impl Element for AnyView {
                 return Some(element);
             }
 
+            #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+            window.note_five_decoration_anyview_cache_attempt();
             window.with_element_state::<AnyViewState, _>(
                 global_id.unwrap(),
                 |element_state, window| {
@@ -213,6 +215,8 @@ impl Element for AnyView {
                         && !window.refreshing
                     {
                         let prepaint_start = window.prepaint_index();
+                        #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+                        window.note_five_decoration_anyview_prepaint_reuse();
                         window.reuse_prepaint(element_state.prepaint_range.clone());
                         cx.entities
                             .extend_accessed(&element_state.accessed_entities);
@@ -277,6 +281,8 @@ impl Element for AnyView {
                             element.paint(window, cx);
                             window.refreshing = refreshing;
                         } else {
+                            #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+                            window.note_five_decoration_anyview_paint_reuse();
                             window.reuse_paint(element_state.paint_range.clone());
                         }
 

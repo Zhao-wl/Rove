@@ -390,6 +390,10 @@ impl ExplorerView {
                 options,
             );
             let mut view = ListView::new(widget, theme, strings.clone(), cx);
+            #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+            {
+                view.five_decoration_list_kind = Some(gpui::FiveDecorationListKind::Explorer);
+            }
             view.set_renderer(renderer);
             view.drag_and_drop = drag_enabled;
             view
@@ -964,6 +968,10 @@ impl Render for ExplorerView {
             .any(|path| self.render.borrow().changes.get(path) == Some(&Change::Deleted));
         let status = self.branch_summary();
         let menu = self.menu(window, cx);
+        let list = div();
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        let list =
+            list.five_decoration_chrome_region(gpui::FiveDecorationChromeRegion::ExplorerList);
         div()
             .size_full()
             .flex()
@@ -1020,6 +1028,6 @@ impl Render for ExplorerView {
                     .px(px(8.))
                     .child(self.branch_label("explorer.branch.deleted"))
             }))
-            .child(div().flex_1().min_h_0().child(self.list.clone()))
+            .child(list.flex_1().min_h_0().child(self.list.clone()))
     }
 }

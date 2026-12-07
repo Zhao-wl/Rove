@@ -8,6 +8,9 @@ license.workspace = true
 name = "rove"
 path = "src/main.rs"
 
+[features]
+native-five-decoration-probe = ["rove-ui/native-five-decoration-probe"]
+
 [dependencies]
 rove-update.workspace = true
 rove-ui.workspace = true
