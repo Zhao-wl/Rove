@@ -548,6 +548,27 @@ impl CodeView {
             window.paint_quad(fill(bounds, hsla(color)));
         }
         let width = bounds.size.width / 3.0;
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        if self.five_layers.enabled && width > px(0.) && bounds.size.height > px(0.) {
+            let find_color = self.minimap_color(MarkerKind::Find.style().ruler);
+            let has_find_marks = self
+                .minimap
+                .visual_marks
+                .get(&MarkerKind::Find)
+                .is_some_and(|ranges| !ranges.is_empty());
+            self.five_layers.overview_bands.set(
+                overview
+                    .bands
+                    .iter()
+                    .filter(|(_, rows, color)| {
+                        has_find_marks
+                            && !rows.is_empty()
+                            && color.3 > 0
+                            && find_color == Some(*color)
+                    })
+                    .count(),
+            );
+        }
         for (lane, rows, color) in &overview.bands {
             let start = rows.start as f32 / scale;
             let length = (rows.end - rows.start) as f32 / scale;
@@ -984,7 +1005,14 @@ impl CodeView {
                     point(bounds.origin.x, bounds.origin.y + px(y)),
                     size(bounds.size.width, px((rows as f64 * row_height) as f32)),
                 );
-                let _ = window.paint_image(rect, Corners::default(), image, 0, false);
+                let result = window.paint_image(rect, Corners::default(), image, 0, false);
+                #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+                if self.five_layers.enabled && result.is_ok() && rect.size.height > px(0.) {
+                    self.five_layers
+                        .minimap_tiles
+                        .set(self.five_layers.minimap_tiles.get() + 1);
+                }
+                let _ = result;
             }
             self.paint_minimap_marks(panel, window);
             let mut next_label_y = f32::NEG_INFINITY;

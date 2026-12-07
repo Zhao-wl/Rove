@@ -1,9 +1,14 @@
 #[cfg(any(feature = "inspector", debug_assertions))]
 use crate::Inspector;
+#[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+use crate::five_decoration_phase_probe::{
+    FiveDecorationGapTrace, FiveDecorationPhaseMode, FiveDecorationPhaseStamp,
+    FiveDecorationRootStamps,
+};
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncWindowContext, AtlasTile, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow, Capslock,
-    Context, Corners, CursorStyle, Decorations, DevicePixels, DispatchActionListener,
+    AsyncWindowContext, AtlasTile, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow,
+    Capslock, Context, Corners, CursorStyle, Decorations, DevicePixels, DispatchActionListener,
     DispatchNodeId, DispatchTree, DisplayId, Edges, Effect, Entity, EntityId, EventEmitter,
     FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, InputHandler, IsZero,
     KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
@@ -848,6 +853,13 @@ pub struct Window {
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
     pub(crate) rendered_frame: Frame,
     pub(crate) next_frame: Frame,
+    #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+    five_decoration_phase_mode: FiveDecorationPhaseMode,
+    #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+    five_decoration_root_stamps: FiveDecorationRootStamps,
+    #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+    pub(crate) five_decoration_chrome:
+        Option<Box<crate::five_decoration_chrome_probe::ChromePaintProbe>>,
     next_hitbox_id: HitboxId,
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
@@ -1232,6 +1244,12 @@ impl Window {
             requested_autoscroll: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+            #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+            five_decoration_phase_mode: FiveDecorationPhaseMode::Off,
+            #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+            five_decoration_root_stamps: FiveDecorationRootStamps::default(),
+            #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+            five_decoration_chrome: None,
             next_frame_callbacks,
             next_hitbox_id: HitboxId(0),
             next_tooltip_id: TooltipId::default(),
@@ -1918,6 +1936,10 @@ impl Window {
     /// the contents of the new [`Scene`], use [`Self::present`].
     #[profiling::function]
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+        self.begin_five_decoration_draw_work();
+        #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+        self.begin_five_decoration_scroll_draw();
         self.frame_glyphs.clear();
         self.invalidate_entities();
         cx.entities.clear_accessed();
@@ -1983,6 +2005,8 @@ impl Window {
         self.refreshing = false;
         self.invalidator.set_phase(DrawPhase::None);
         self.needs_present.set(true);
+        #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+        self.finish_five_decoration_draw_work();
 
         ArenaClearNeeded
     }
@@ -2017,6 +2041,47 @@ impl Window {
         profiling::finish_frame!();
     }
 
+    /// Enable the isolated Windows five-decoration probe on this window.
+    #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+    pub fn set_five_decoration_phase_mode(&mut self, mode: FiveDecorationPhaseMode) {
+        self.five_decoration_phase_mode = mode;
+        self.five_decoration_root_stamps = FiveDecorationRootStamps::default();
+    }
+
+    /// Mark the end of CodeView prepaint if the isolated diagnostic is active.
+    #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+    pub fn five_decoration_prepaint_done(&self) -> Option<FiveDecorationPhaseStamp> {
+        (self.five_decoration_phase_mode != FiveDecorationPhaseMode::Off)
+            .then(|| FiveDecorationPhaseStamp::capture(Instant::now()))
+    }
+
+    /// Close this CodeView gap with the existing paint-entry wall timestamp.
+    #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+    pub fn five_decoration_gap(
+        &self,
+        code_prepaint: FiveDecorationPhaseStamp,
+        paint_start: Instant,
+    ) -> FiveDecorationGapTrace {
+        self.five_decoration_root_stamps.gap(
+            code_prepaint,
+            FiveDecorationPhaseStamp::capture(paint_start),
+        )
+    }
+
+    #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+    pub(crate) fn five_decoration_chrome_counts(&self) -> [usize; 7] {
+        let f = &self.next_frame;
+        [
+            f.mouse_listeners.len(),
+            f.accessed_element_states.len(),
+            f.scene.len(),
+            f.scene.quads.len(),
+            f.scene.monochrome_sprites.len(),
+            f.scene.polychrome_sprites.len(),
+            f.window_control_hitboxes.len(),
+        ]
+    }
+
     fn draw_roots(&mut self, cx: &mut App) {
         self.invalidator.set_phase(DrawPhase::Prepaint);
         self.tooltip_bounds.take();
@@ -2042,6 +2107,11 @@ impl Window {
         // Layout all root elements.
         let mut root_element = self.root.as_ref().unwrap().clone().into_any();
         root_element.prepaint_as_root(Point::default(), root_size.into(), self, cx);
+        #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+        if self.five_decoration_phase_mode == FiveDecorationPhaseMode::Roots {
+            self.five_decoration_root_stamps.root_prepaint_end =
+                Some(FiveDecorationPhaseStamp::capture(Instant::now()));
+        }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         let inspector_element = self.prepaint_inspector(_inspector_width, cx);
@@ -2050,6 +2120,11 @@ impl Window {
             (0..self.next_frame.deferred_draws.len()).collect::<SmallVec<[_; 8]>>();
         sorted_deferred_draws.sort_by_key(|ix| self.next_frame.deferred_draws[*ix].priority);
         self.prepaint_deferred_draws(&sorted_deferred_draws, cx);
+        #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+        if self.five_decoration_phase_mode == FiveDecorationPhaseMode::Roots {
+            self.five_decoration_root_stamps.deferred_prepaint_end =
+                Some(FiveDecorationPhaseStamp::capture(Instant::now()));
+        }
 
         let mut prompt_element = None;
         let mut active_drag_element = None;
@@ -2070,8 +2145,15 @@ impl Window {
         }
 
         self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+        #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+        if self.five_decoration_phase_mode == FiveDecorationPhaseMode::Roots {
+            self.five_decoration_root_stamps.hit_test_end =
+                Some(FiveDecorationPhaseStamp::capture(Instant::now()));
+        }
 
         // Now actually paint the elements.
+        #[cfg(all(windows, feature = "five-decoration-phase-probe"))]
+        self.begin_five_decoration_chrome_prefix();
         self.invalidator.set_phase(DrawPhase::Paint);
         root_element.paint(self, cx);
 

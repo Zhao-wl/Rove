@@ -164,7 +164,11 @@ impl Workbench {
                 tabs = tabs.child(self.tab_strip(group, "tabs", pane.tabs.iter(), cx))
             }
         }
-        let header = div()
+        let header = div();
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        let header =
+            header.five_decoration_chrome_region(gpui::FiveDecorationChromeRegion::TabHeader);
+        let header = header
             .flex()
             .items_start()
             .min_h(px(settings.tab_height))

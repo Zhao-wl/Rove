@@ -50,6 +50,10 @@ impl Workbench {
             &**settings,
             cx,
         );
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        outline.list.update(cx, |list, _| {
+            list.five_decoration_list_kind = Some(gpui::FiveDecorationListKind::Outline);
+        });
         cx.subscribe(&outline.list, |this, _, event: &ListEvent, cx| {
             this.outline_list_event(event, cx)
         })
@@ -458,8 +462,18 @@ impl Workbench {
                     ),
             );
         }
+        let body_div = |_hint: bool| {
+            let body = div();
+            #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+            let body = body.five_decoration_chrome_region(if _hint {
+                gpui::FiveDecorationChromeRegion::OutlineHint
+            } else {
+                gpui::FiveDecorationChromeRegion::OutlineBody
+            });
+            body
+        };
         let message = |key: &str| {
-            div()
+            body_div(true)
                 .px_4()
                 .py_1()
                 .text_color(fg)
@@ -474,7 +488,7 @@ impl Workbench {
                 if self.structured.nodes.is_empty() {
                     message("outline.noSymbols")
                 } else {
-                    div()
+                    body_div(false)
                         .flex_1()
                         .min_h_0()
                         .child(self.outline.list.clone())
@@ -495,7 +509,7 @@ impl Workbench {
                         .shown
                         .as_ref()
                         .is_some_and(|(_, s)| s.truncated());
-                    div()
+                    body_div(false)
                         .flex()
                         .flex_col()
                         .flex_1()
@@ -563,7 +577,10 @@ impl Workbench {
         let icon_fg = self.ui_color("icon.foreground");
         let file_icons = cx.try_global::<super::theme_host::AppIcons>();
         let theme_kind = self.theme_service.current().kind();
-        let mut bar = div()
+        let bar = div();
+        #[cfg(all(windows, feature = "native-five-decoration-probe"))]
+        let bar = bar.five_decoration_chrome_region(gpui::FiveDecorationChromeRegion::Breadcrumbs);
+        let mut bar = bar
             .id(element_id("breadcrumbs", group, 0))
             .h(height)
             .flex_shrink_0()

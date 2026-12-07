@@ -179,8 +179,12 @@ mod basket_menu;
 #[cfg(test)]
 mod basket_tests;
 mod basket_view;
+#[cfg(all(windows, feature = "native-five-decoration-probe"))]
+mod five_decoration_native_probe;
 mod link_host;
 mod startup_probe;
+#[cfg(all(windows, feature = "native-five-decoration-probe"))]
+pub use five_decoration_native_probe::run_five_decoration_probe;
 // 代码视图（#19）的字号与行高来自 editor.fontSize / editor.lineHeight，
 // 窗口缩放（#16）在 `zoom_changed` 里乘到选项上；骨架不再自己定义常量。
 fn color(c: Color) -> Hsla {
