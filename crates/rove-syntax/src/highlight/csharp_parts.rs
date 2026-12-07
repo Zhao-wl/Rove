@@ -282,10 +282,7 @@ fn parse_parts(
     let Some(layout) = scan(text.as_bytes(), work)? else {
         return Ok(None);
     };
-    // On small worker pools, finer parts help keep all workers busy when
-    // members differ in size. The minimum part size still bounds the work.
-    let parts_per_worker = if workers <= 4 { 8 } else { PARTS_PER_WORKER };
-    let Some(plan) = plan(text.as_bytes(), &layout, workers * parts_per_worker) else {
+    let Some(plan) = plan(text.as_bytes(), &layout, workers * PARTS_PER_WORKER) else {
         return Ok(None);
     };
     let container = layout.container;
