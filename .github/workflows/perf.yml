@@ -32,8 +32,10 @@ jobs:
 
           cargo test -p xtask --locked --test criterion_output
           if ($LASTEXITCODE -ne 0) { throw '结果目录回归失败' }
-          cargo xtask gen-testdata --only 'small,uniq'
+          cargo xtask gen-testdata --only small
           if ($LASTEXITCODE -ne 0) { throw '小型滚动夹具生成失败' }
+          cargo xtask gen-testdata --only uniq
+          if ($LASTEXITCODE -ne 0) { throw '唯一行滚动夹具生成失败' }
 
       - name: 复验 12 项真实窗口指标进入预算报告
         shell: pwsh
