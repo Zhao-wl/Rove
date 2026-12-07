@@ -8,13 +8,12 @@ permissions:
   contents: read
 
 jobs:
-  signed-startup:
-    name: 签名候选启动与空窗内存
+  signed-basket:
+    name: 签名候选双窗口篮子持久化
     runs-on: windows-latest
     timeout-minutes: 20
     env:
       CARGO_TERM_COLOR: never
-      ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest，签名便携版补测
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,9 +25,9 @@ jobs:
           name: rove-release
           run-id: 47908227157
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: startup-packet
+          path: basket-packet
 
-      - name: 验证制品并测量启动
+      - name: 核验制品并触发双进程篮子发布冲突
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -36,40 +35,199 @@ jobs:
           $exeHash = 'f8b29a238212b69d1db83c6f00f0035568acbea83aebba9a9469f4fd76111128'
           if ((git rev-parse HEAD) -ne $commit) { throw '签名候选源码不一致' }
 
-          $portable = @(Get-ChildItem -LiteralPath startup-packet -File -Recurse -Filter Rove-1.0.0-win-x64.zip)
+          $portable = @(Get-ChildItem -LiteralPath basket-packet -File -Recurse -Filter Rove-1.0.0-win-x64.zip)
           if ($portable.Count -ne 1 -or $portable[0].Length -ne 14099162) { throw '便携归档不唯一或大小不符' }
           if ((Get-FileHash -LiteralPath $portable[0].FullName).Hash -ine '1163b6655ac97aeff1b28e511a03ced6aa7681c1401642fc35ca293eb45e78aa') { throw '便携包哈希不符' }
 
-          $run = Join-Path $env:RUNNER_TEMP 'rove-signed-startup'
+          $run = Join-Path $env:RUNNER_TEMP 'rove-signed-basket'
           Expand-Archive -LiteralPath $portable[0].FullName -DestinationPath (Join-Path $run 'image')
           $exe = Join-Path $run 'image/Rove-1.0.0-win-x64/rove.exe'
           if ((Get-FileHash -LiteralPath $exe).Hash -ine $exeHash) { throw '可执行文件哈希不符' }
 
-          $output = Join-Path $env:GITHUB_WORKSPACE 'startup-evidence'
+          $output = Join-Path $env:GITHUB_WORKSPACE 'basket-evidence'
           New-Item -Path $output -ItemType Directory | Out-Null
           $env:APPDATA = Join-Path $run 'profile/roaming'
           $env:LOCALAPPDATA = Join-Path $run 'profile/local'
           New-Item -Path $env:APPDATA,$env:LOCALAPPDATA -ItemType Directory -Force | Out-Null
-          [ordered]@{
-            candidateCommit = $commit
-            appSha256 = $exeHash
-            os = (Get-CimInstance Win32_OperatingSystem).Caption
-            processors = [Environment]::ProcessorCount
-            adapters = @((Get-CimInstance Win32_VideoController).Name)
-            method = 'cargo xtask startup；仓库默认取样参数'
-          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'environment.json')
-          cargo xtask startup --exe $exe --save (Join-Path $output 'startup.json') --require 2>&1 |
-            Tee-Object -FilePath (Join-Path $output 'startup.log')
-          if ($LASTEXITCODE -ne 0) { throw '启动采集未完成' }
-          $result = Get-Content -LiteralPath (Join-Path $output 'startup.json') -Raw | ConvertFrom-Json
-          if ($null -eq $result.benchmarks.'startup/interactive' -or $null -eq $result.metrics.'startup/empty_window_working_set') {
-            throw '未获得完整的可交互耗时和空窗工作集'
+          $fixture = Join-Path $run 'workspace'
+          $settings = Join-Path $run 'user'
+          New-Item -Path $fixture,$settings -ItemType Directory | Out-Null
+          Set-Content -LiteralPath (Join-Path $settings 'settings.json') -Value '{"update.mode":"none"}'
+          foreach ($name in 'first','second','third') {
+            Set-Content -LiteralPath (Join-Path $fixture "$name.cs") -Value "public class $($name)_Acceptance { }"
+          }
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class BasketWin32 {
+              [StructLayout(LayoutKind.Sequential)]
+              public struct Rect { public int Left, Top, Right, Bottom; }
+              [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+              [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+              [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int cmd);
+              [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect bounds);
+          }
+          '@
+          $shell = New-Object -ComObject WScript.Shell
+          $apps = [Collections.Generic.List[Diagnostics.Process]]::new()
+          $events = [Collections.Generic.List[object]]::new()
+          function Record([string] $stage, [object] $value) {
+            $events.Add([ordered]@{ utc = [datetime]::UtcNow.ToString('o'); stage = $stage; value = $value })
+          }
+          function Wait-For([string] $label, [scriptblock] $condition, [int] $seconds = 12) {
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            do {
+              if (& $condition) { return }
+              Start-Sleep -Milliseconds 80
+            } while ($timer.Elapsed.TotalSeconds -lt $seconds)
+            throw "超时 $label"
+          }
+          function Foreground-Owner {
+            [uint32]$owner = 0
+            [void][BasketWin32]::GetWindowThreadProcessId([BasketWin32]::GetForegroundWindow(), [ref]$owner)
+            return $owner
+          }
+          function Focus-Rove([Diagnostics.Process] $app) {
+            $app.Refresh()
+            [void][BasketWin32]::ShowWindow($app.MainWindowHandle, 9)
+            [void]$shell.AppActivate($app.Id)
+            [void][BasketWin32]::SetForegroundWindow($app.MainWindowHandle)
+            Wait-For "取得进程 $($app.Id) 的前台" { (Foreground-Owner) -eq $app.Id } 3
+          }
+          function Send-Rove([Diagnostics.Process] $app, [string] $keys) {
+            if ((Foreground-Owner) -ne $app.Id) { throw '键盘目标失去前台' }
+            $shell.SendKeys($keys)
+          }
+          function Start-Rove([string] $name) {
+            $doc = Join-Path $fixture "$name.cs"
+            $options = @{
+              FilePath = $exe; ArgumentList = ('--vscode-user-dir "{0}" "{1}" "{2}"' -f $settings,$fixture,$doc)
+              PassThru = $true; WorkingDirectory = $fixture
+              RedirectStandardOutput = (Join-Path $output "$name.stdout.log")
+              RedirectStandardError = (Join-Path $output "$name.stderr.log")
+            }
+            $app = Start-Process @options
+            $apps.Add($app)
+            Wait-For "进程 $($app.Id) 创建窗口" {
+              $app.Refresh()
+              if ($app.HasExited) { throw "Rove 在窗口启动前退出 $($app.ExitCode)" }
+              $app.MainWindowHandle -ne [IntPtr]::Zero
+            }
+            Record "launch-$name" $app.Id
+            Focus-Rove $app
+            Start-Sleep -Milliseconds 650
+            return $app
+          }
+          function Add-Line([Diagnostics.Process] $app) {
+            Focus-Rove $app
+            Send-Rove $app '^1'
+            Send-Rove $app '^a'
+            Send-Rove $app '^k'
+            Start-Sleep -Milliseconds 65
+            Send-Rove $app 'b'
+          }
+          function Save-RoveWindow([Diagnostics.Process] $app) {
+            Focus-Rove $app
+            $bounds = [BasketWin32+Rect]::new()
+            if (-not [BasketWin32]::GetWindowRect($app.MainWindowHandle, [ref]$bounds)) { throw '读取窗口边界失败' }
+            $bitmap = [Drawing.Bitmap]::new(($bounds.Right - $bounds.Left),($bounds.Bottom - $bounds.Top))
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            try {
+              $graphics.CopyFromScreen($bounds.Left,$bounds.Top,0,0,$bitmap.Size)
+              $bitmap.Save((Join-Path $output 'close-blocked.png'),[Drawing.Imaging.ImageFormat]::Png)
+            } finally {
+              $graphics.Dispose()
+              $bitmap.Dispose()
+            }
+          }
+          function Verify-Paths([string[]] $expected) {
+            $paths = @((Get-Content -LiteralPath $basket.FullName -Raw | ConvertFrom-Json).entries.path | Sort-Object)
+            if (($paths -join ',') -ne (($expected | Sort-Object) -join ',')) { throw ('篮子条目不一致 ' + ($paths -join ', ')) }
+            return $paths
+          }
+          function Close-Rove([Diagnostics.Process] $app) {
+            $app.Refresh()
+            if (-not $app.CloseMainWindow()) { throw "进程 $($app.Id) 无法接收关窗请求" }
+            Wait-For "进程 $($app.Id) 正常关闭" { $app.Refresh(); $app.HasExited }
+            if ($app.ExitCode -ne 0) { throw "关窗退出码 $($app.ExitCode)" }
+          }
+
+          $guard = $null
+          try {
+            Record 'host' ([ordered]@{ interactive = [Environment]::UserInteractive; initialForegroundOwner = (Foreground-Owner) })
+            $a = Start-Rove 'first'
+            Add-Line $a
+            $state = Join-Path $env:LOCALAPPDATA 'Rove/state'
+            Wait-For '首份快照' {
+              (Test-Path -LiteralPath $state) -and
+                @(Get-ChildItem -LiteralPath $state -Filter 'basket.json' -File -Recurse).Count -eq 1
+            }
+            $basket = @(Get-ChildItem -LiteralPath $state -Filter 'basket.json' -File -Recurse)[0]
+            Record 'initial-published' @(Verify-Paths @('first.cs'))
+            Copy-Item -LiteralPath $basket.FullName -Destination (Join-Path $output 'initial.json')
+
+            $b = Start-Rove 'second'
+            if ($a.Id -eq $b.Id -or $a.HasExited) { throw '需要两个同时在运行的独立进程' }
+            $lock = [IO.Path]::ChangeExtension($basket.FullName, 'publish.lock')
+            $guard = [IO.FileStream]::new($lock,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None,4096,[IO.FileOptions]::DeleteOnClose)
+            Record 'lock-acquired' $b.Id
+            Add-Line $b
+            $backgroundLog = Join-Path $output 'second.stderr.log'
+            Wait-For '后台写盘遇到发布锁' {
+              (Get-Content -LiteralPath $backgroundLog -Raw) -match 'context basket:.*os error (80|183|32|5)'
+            }
+            Record 'background-save-failed' @(Verify-Paths @('first.cs'))
+
+            if (-not $b.CloseMainWindow()) { throw '窗口未收到关闭请求' }
+            Start-Sleep -Milliseconds 900
+            $b.Refresh()
+            if ($b.HasExited) { throw '持锁时窗口意外退出' }
+            Record 'close-blocked' @(Verify-Paths @('first.cs'))
+            Save-RoveWindow $b
+
+            $guard.Dispose()
+            $guard = $null
+            if (Test-Path -LiteralPath $lock) { throw '锁未释放' }
+            Record 'lock-released' $b.Id
+            Send-Rove $b '{ESC}'
+            Start-Sleep -Milliseconds 200
+            Close-Rove $b
+            Record 'saved-after-retry' @(Verify-Paths @('first.cs','second.cs'))
+            Copy-Item -LiteralPath $basket.FullName -Destination (Join-Path $output 'after-retry.json')
+            Close-Rove $a
+            [void](Verify-Paths @('first.cs','second.cs'))
+
+            $c = Start-Rove 'third'
+            Add-Line $c
+            Close-Rove $c
+            Record 'restart-restored' @(Verify-Paths @('first.cs','second.cs','third.cs'))
+            Copy-Item -LiteralPath $basket.FullName -Destination (Join-Path $output 'after-restart.json')
+          } catch {
+            Record 'failure' $_.Exception.Message
+            throw
+          } finally {
+            if ($guard) { $guard.Dispose() }
+            foreach ($app in $apps) {
+              $app.Refresh()
+              if (-not $app.HasExited) {
+                [void]$app.CloseMainWindow()
+                if (-not $app.WaitForExit(2500)) { Stop-Process -InputObject $app -ErrorAction SilentlyContinue }
+              }
+              $app.Dispose()
+            }
+            [ordered]@{
+              candidateCommit = $commit; appSha256 = $exeHash;
+              session = [Diagnostics.Process]::GetCurrentProcess().SessionId;
+              os = [Environment]::OSVersion.ToString(); events = $events.ToArray()
+            } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'receipt.json')
           }
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: signed-candidate-startup-evidence
-          path: startup-evidence
+          name: signed-candidate-basket-evidence
+          path: basket-evidence
           if-no-files-found: warn
           retention-days: 30
