@@ -1131,12 +1131,31 @@ impl Workbench {
     /// 窗口关闭按钮的完整流程：#49 的逐个确认 + #50 的备份与干净退出标记。
     /// 返回是否可以立即关闭。
     pub(super) fn request_window_close(&mut self, cx: &mut Context<Self>) -> bool {
-        let closing = self.window_should_close(cx);
-        if closing {
-            self.flush_basket();
-            self.mark_hot_exit_clean();
+        if !self.window_should_close(cx) {
+            return false;
         }
-        closing
+        if let Err(error) = self.flush_basket() {
+            eprintln!("context basket: {error}");
+            self.report_basket_close_failure(cx);
+            return false;
+        }
+        self.mark_hot_exit_clean();
+        true
+    }
+
+    pub(super) fn discard_basket_and_close_window(&mut self, cx: &mut Context<Self>) {
+        if self.window_should_close(cx) {
+            self.mark_hot_exit_clean();
+            self.remove_window_after_close(cx);
+        }
+    }
+
+    fn remove_window_after_close(&self, cx: &mut Context<Self>) {
+        if let Some(window) = self.editing.window {
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+            });
+        }
     }
 
     /// 一个文档处理完（保存或不保存）：窗口关闭流程中继续下一个，全部处理完就关窗口。
@@ -1145,11 +1164,7 @@ impl Workbench {
             return;
         }
         if self.request_window_close(cx) {
-            if let Some(window) = self.editing.window {
-                cx.defer(move |cx| {
-                    let _ = window.update(cx, |_, window, _| window.remove_window());
-                });
-            }
+            self.remove_window_after_close(cx);
         }
     }
 

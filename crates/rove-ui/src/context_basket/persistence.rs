@@ -148,50 +148,70 @@ impl RetryTarget {
 }
 
 #[cfg(windows)]
+fn acquire_publication_lock(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+
+    File::options()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0)
+        .open(path.with_extension("publish.lock"))
+}
+
+#[cfg(windows)]
+fn observe_retry_target(path: &Path) -> io::Result<Option<RetryTarget>> {
+    match RetryTarget::read(path) {
+        Ok(target) => Ok(Some(target)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(windows)]
 fn persist_with_retry(
     mut pending: tempfile::NamedTempFile,
     path: &Path,
     mut wait: impl FnMut(std::time::Duration),
 ) -> io::Result<()> {
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
-
-    // Open the destination only while inspecting it. A live handle on the target
-    // can prevent MoveFileExW replacement even with delete sharing.
+    // A destination handle can prevent MoveFileExW even with delete sharing.
     let mut original = None;
-    // flush_basket also runs synchronously on close. Allow at most five rename
-    // attempts and 150 ms of requested sleep, exclusive of OS I/O and scheduling.
+    // Both lock acquisition and replacement share the synchronous close budget.
     let mut delays_ms = [10, 20, 40, 80].into_iter();
     loop {
-        let guard = File::options()
-            .write(true)
-            .create_new(true)
-            .share_mode(0)
-            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0)
-            .open(path.with_extension("publish.lock"))?;
-        if let Some((expected, previous_error)) = original.as_ref() {
-            if !RetryTarget::read(path).is_ok_and(|current| &current == expected) {
-                return Err(io::Error::from_raw_os_error(*previous_error));
-            }
-        }
-        match pending.persist(path) {
-            Ok(_) => return Ok(()),
-            Err(error) if matches!(error.error.raw_os_error(), Some(5 | 32 | 33)) => {
-                let Some(delay) = delays_ms.next() else {
-                    return Err(error.error);
-                };
-                if original.is_none() {
-                    let Ok(target) = RetryTarget::read(path) else {
-                        return Err(error.error);
-                    };
-                    original = Some((target, error.error.raw_os_error().unwrap()));
+        let (error, guard) = match acquire_publication_lock(path) {
+            Ok(guard) => {
+                if let Some((expected, previous_error)) = original.as_ref() {
+                    if !observe_retry_target(path).is_ok_and(|current| &current == expected) {
+                        return Err(io::Error::from_raw_os_error(*previous_error));
+                    }
                 }
-                pending = error.file;
-                drop(guard);
-                wait(std::time::Duration::from_millis(delay));
+                match pending.persist(path) {
+                    Ok(_) => return Ok(()),
+                    Err(error) if matches!(error.error.raw_os_error(), Some(5 | 32 | 33)) => {
+                        pending = error.file;
+                        (error.error, Some(guard))
+                    }
+                    Err(error) => return Err(error.error),
+                }
             }
-            Err(error) => return Err(error.error),
+            Err(error) if matches!(error.raw_os_error(), Some(5 | 32 | 33 | 80 | 183)) => {
+                (error, None)
+            }
+            Err(error) => return Err(error),
+        };
+        let Some(delay) = delays_ms.next() else {
+            return Err(error);
+        };
+        if original.is_none() {
+            let Ok(target) = observe_retry_target(path) else {
+                return Err(error);
+            };
+            original = Some((target, error.raw_os_error().unwrap()));
         }
+        drop(guard);
+        wait(std::time::Duration::from_millis(delay));
     }
 }
 
@@ -332,17 +352,60 @@ mod tests {
     }
 
     #[cfg(windows)]
+    fn staged(path: &Path, data: &[u8]) -> tempfile::NamedTempFile {
+        let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+        file.write_all(data).unwrap();
+        file.as_file().sync_all().unwrap();
+        file
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn publishes_first_snapshot_after_a_short_publication_lock() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("basket.json");
+        let mut blocker = Some(acquire_publication_lock(&path).unwrap());
+        let pending = staged(&path, b"first");
+        let staged_path = pending.path().to_owned();
+
+        persist_with_retry(pending, &path, |delay| {
+            assert_eq!(delay.as_millis(), 10);
+            assert!(staged_path.is_file());
+            assert!(!path.exists());
+            drop(blocker.take().expect("release the lock once"));
+        })
+        .unwrap();
+        assert!(blocker.is_none());
+        assert!(!staged_path.exists());
+        assert_eq!(std::fs::read(path).unwrap(), b"first");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn persistent_publication_lock_preserves_the_old_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("basket.json");
+        std::fs::write(&path, b"prior").unwrap();
+        let blocker = acquire_publication_lock(&path).unwrap();
+        let mut waits = Vec::new();
+        let error = persist_with_retry(staged(&path, b"new"), &path, |delay| {
+            waits.push(delay.as_millis());
+        })
+        .unwrap_err();
+
+        assert!(matches!(error.raw_os_error(), Some(5 | 32 | 33 | 80 | 183)));
+        assert_eq!(waits, [10, 20, 40, 80]);
+        assert_eq!(std::fs::read(&path).unwrap(), b"prior");
+        drop(blocker);
+        assert_eq!(temp.path().read_dir().unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
     #[test]
     fn a_newer_process_publication_survives_an_older_retry() {
         use std::process::Command;
 
         const CHILD: &str = "ROVE_TEST_BASKET_TARGET_REPLACEMENT";
-        fn staged(path: &Path, data: &[u8]) -> tempfile::NamedTempFile {
-            let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
-            file.write_all(data).unwrap();
-            file.as_file().sync_all().unwrap();
-            file
-        }
         if let Some(root) = std::env::var_os(CHILD) {
             let path = PathBuf::from(root).join("basket.json");
             persist_with_retry(staged(&path, b"new B"), &path, |_| {
@@ -351,31 +414,37 @@ mod tests {
             .unwrap();
             return;
         }
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("basket.json");
-        std::fs::write(&path, b"prior").unwrap();
-        let mut blocker = Some(lock_against_replacement(&path));
-        let mut waits = Vec::new();
-        let error = persist_with_retry(staged(&path, b"old A"), &path, |delay| {
-            waits.push(delay.as_millis());
-            drop(blocker.take().unwrap());
-            let name = format!(
-                "{}::a_newer_process_publication_survives_an_older_retry",
-                module_path!().split_once("::").unwrap().1
-            );
-            assert!(Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", &name])
-                .env(CHILD, temp.path())
-                .status()
-                .unwrap()
-                .success());
+        for publication_lock in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("basket.json");
+            std::fs::write(&path, b"prior").unwrap();
+            let mut blocker = Some(if publication_lock {
+                acquire_publication_lock(&path).unwrap()
+            } else {
+                lock_against_replacement(&path)
+            });
+            let mut waits = Vec::new();
+            let error = persist_with_retry(staged(&path, b"old A"), &path, |delay| {
+                waits.push(delay.as_millis());
+                drop(blocker.take().unwrap());
+                let name = format!(
+                    "{}::a_newer_process_publication_survives_an_older_retry",
+                    module_path!().split_once("::").unwrap().1
+                );
+                assert!(Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", &name])
+                    .env(CHILD, temp.path())
+                    .status()
+                    .unwrap()
+                    .success());
+                assert_eq!(std::fs::read(&path).unwrap(), b"new B");
+            })
+            .unwrap_err();
+            assert!(matches!(error.raw_os_error(), Some(5 | 32 | 33 | 80 | 183)));
+            assert_eq!(waits, [10]);
             assert_eq!(std::fs::read(&path).unwrap(), b"new B");
-        })
-        .unwrap_err();
-        assert!(matches!(error.raw_os_error(), Some(5 | 32 | 33)));
-        assert_eq!(waits, [10]);
-        assert_eq!(std::fs::read(&path).unwrap(), b"new B");
-        assert_eq!(temp.path().read_dir().unwrap().count(), 1);
+            assert_eq!(temp.path().read_dir().unwrap().count(), 1);
+        }
     }
 
     #[cfg(windows)]

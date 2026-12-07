@@ -1839,6 +1839,16 @@ impl Workbench {
                     }
                     continue;
                 }
+                if key.as_ref() == basket_host::CLOSE_SAVE_FAILURE {
+                    if action.as_ref() == basket_host::DISCARD_ON_CLOSE
+                        && this
+                            .update(cx, |view, cx| view.discard_basket_and_close_window(cx))
+                            .is_err()
+                    {
+                        break;
+                    }
+                    continue;
+                }
                 if !key.starts_with(index_status::FAILURE_KEY_PREFIX)
                     || !index_status::is_index_command(&action)
                 {
