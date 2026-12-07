@@ -236,6 +236,8 @@ impl Workbench {
         let line_height = code.read(cx).line_height();
         let anchor = request.point.position.line.0;
         let widget = cx.new(|cx| PeekWidget::new(services, request, line_height, window, cx));
+        let semantic = self.peek_semantic_context();
+        widget.update(cx, |widget, cx| widget.set_semantic_context(semantic, cx));
         let events = cx.subscribe_in(&widget, window, move |v, _, e: &PeekEvent, window, cx| {
             v.peek_event(group, secondary, e.clone(), window, cx)
         });
@@ -410,6 +412,25 @@ impl Workbench {
         let widgets: Vec<_> = self.peek.open.values().map(|p| p.widget.clone()).collect();
         for w in widgets {
             w.update(cx, |w, cx| w.reload_settings(cx));
+        }
+    }
+
+    fn peek_semantic_context(
+        &self,
+    ) -> Option<(
+        Arc<rove_lang_cs::router::CsRouter>,
+        Arc<rove_theme::ResolvedTheme>,
+    )> {
+        self.semantic_highlighting_on()
+            .then(|| (self.cs_router().clone(), self.theme_service.current()))
+    }
+
+    pub(super) fn refresh_peek_semantic(&self, cx: &mut Context<Self>) {
+        let semantic = self.peek_semantic_context();
+        for open in self.peek.open.values() {
+            open.widget.update(cx, |widget, cx| {
+                widget.set_semantic_context(semantic.clone(), cx);
+            });
         }
     }
 
