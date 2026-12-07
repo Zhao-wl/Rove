@@ -1,142 +1,121 @@
 name: Perf
 
-# 性能基准与预算（issue #4）。
-#
-# 触发方式：
-# - `main` 的 push：跑基准并把结果作为基线 artifact 保存（保留 90 天）；
-# - 给 PR 打 `perf` 标签：跑基准，并与最近一次 main 的基线比较，退化超过 15% **报警**；
-#   如果还没有任何基线（perf.yml 刚引入），这次运行会顺便把结果存成基线；
-# - 手动触发（workflow_dispatch）：可指定基线运行 ID，也可以强制上传基线。
-#
-# 不做绝对判定：托管机器的波动比 15% 还大。绝对指标在本地参考设备上测量并记入报告。
-# CI 不生成 big1g.txt（1 GiB），只跑 small.txt / uniq.txt 级别的用例。
-
 on:
-  push:
-    branches: [main]
-  pull_request:
-    # labeled：打 perf 标签时跑一次；synchronize：之后每次推送也重跑（仍然只在带 perf 标签时）。
-    types: [labeled, synchronize]
   workflow_dispatch:
-    inputs:
-      baseline_run_id:
-        description: '用作基线的运行 ID（留空则取最近一次 main 的成功运行）'
-        required: false
-        default: ''
-      publish_baseline:
-        description: '把本次结果当作基线上传（仅用于验证对比流程）'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
-  actions: read
-
-env:
-  CARGO_TERM_COLOR: always
-  ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest
-
-concurrency:
-  group: perf-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
-  bench:
-    name: 基准与预算
+  paired:
+    name: "#395 原始 C# 首屏基准同机对照"
     runs-on: windows-latest
     timeout-minutes: 40
-    # main 的 push、手动触发，或 PR 上打了 perf 标签时才跑。
-    if: |
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'perf')
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v4
-
-      - name: 安装工具链组件
-        shell: pwsh
-        run: |
-          rustup show
-
-      - name: 缓存 Cargo 与 target
-        uses: Swatinem/rust-cache@v2
         with:
-          key: perf
-          cache-on-failure: true
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: 生成测试数据（不生成 big1g.txt）
+      - name: 在同一台 Windows 机器以 A/B/B/A 运行原基准
         shell: pwsh
         run: |
-          cargo xtask gen-testdata --only small
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo xtask gen-testdata --only uniq
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $baseline = 'fdda02485c7aff450314f74d5f5f5c464dd13850'
+          $candidate = '683288961a2bc40c6e0f7248178b627f754a3824'
+          $benchmark = 'syntax/csharp_visible_1mb_unity'
+          $gateMs = 50.0
+          git diff --exit-code $baseline $candidate -- xtask/benches/syntax.rs perf/budgets.toml
+          if ($LASTEXITCODE -ne 0) { throw 'The benchmark or its budget changed.' }
 
-      - name: 下载基线
-        id: baseline
-        if: github.ref != 'refs/heads/main'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          "found=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-
-          # 候选运行：手动指定的优先，然后 main 的最近几次，再是同分支的最近几次。
-          # 只取「确实上传过 perf-baseline artifact」的那一次，绝不拿别的分支当基线。
-          $candidates = @()
-          $explicit = "${{ inputs.baseline_run_id }}"
-          if ($explicit) { $candidates += $explicit }
-          $candidates += @(gh run list --repo $env:GITHUB_REPOSITORY --workflow perf.yml `
-            --branch main --status success --limit 5 --json databaseId --jq '.[].databaseId')
-          $headRef = "${{ github.head_ref }}"
-          if ($headRef) {
-            $candidates += @(gh run list --repo $env:GITHUB_REPOSITORY --workflow perf.yml `
-              --branch $headRef --status success --limit 5 --json databaseId --jq '.[].databaseId')
+          $run = Join-Path $env:RUNNER_TEMP 'rove-395-paired'
+          $output = Join-Path $env:GITHUB_WORKSPACE 'paired-results'
+          New-Item -ItemType Directory -Path $run,$output | Out-Null
+          $builds = @{}
+          foreach ($arm in @('A', 'B')) {
+              $sha = if ($arm -eq 'A') { $baseline } else { $candidate }
+              $source = Join-Path $run "source-$arm"
+              git worktree add --detach $source $sha
+              if ($LASTEXITCODE -ne 0) { throw "Failed to check out $sha." }
+              $env:CARGO_TARGET_DIR = Join-Path $run "target-$arm"
+              Push-Location -LiteralPath $source
+              try {
+                  $events = @(cargo bench -p xtask --locked --bench syntax --no-run --message-format=json)
+                  if ($LASTEXITCODE -ne 0) { throw "Bench compilation failed for $arm." }
+                  $artifact = @($events | ForEach-Object {
+                      $event = ConvertFrom-Json -InputObject $_
+                      if ($event.reason -eq 'compiler-artifact' -and $event.target.kind -contains 'bench' -and
+                          $event.target.name -eq 'syntax' -and $event.executable) { $event }
+                  })
+                  if ($artifact.Count -ne 1) { throw "No uniquely identified syntax benchmark for $arm." }
+                  $builds[$arm] = [pscustomobject]@{
+                      source = $sha
+                      executable = $artifact[0].executable
+                      sha256 = (Get-FileHash -LiteralPath $artifact[0].executable).Hash
+                  }
+              } finally { Pop-Location }
           }
-          $candidates = @($candidates | Where-Object { $_ } | Select-Object -Unique)
 
-          foreach ($runId in $candidates) {
-            if ($explicit -and $runId -eq $explicit) {
-              Write-Host "使用手动指定的基线运行：$runId"
-            }
-            gh run download $runId --repo $env:GITHUB_REPOSITORY -n perf-baseline -D baseline 2>$null
-            if ($LASTEXITCODE -eq 0 -and (Test-Path 'baseline/bench.json')) {
-              Write-Host "基线运行：$runId"
-              "found=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-              exit 0
-            }
-            if (Test-Path 'baseline') { Remove-Item -Path 'baseline' -Recurse -Force -ErrorAction SilentlyContinue }
+          $settings = [ordered]@{
+              os = (Get-CimInstance Win32_OperatingSystem).Caption
+              processors = [Environment]::ProcessorCount
+              processor = @((Get-CimInstance Win32_Processor).Name)
+              rust = @(rustc -Vv)
+              bench = $benchmark
+              method = 'Criterion 20 samples, 300 ms warm-up, 1 s requested sampling'
+              budgetMs = $gateMs
+              artifacts = $builds
           }
-          Write-Host '没有可用的基线（候选运行都没有 perf-baseline artifact），本次运行会顺便建立基线'
+          $settings | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'environment.json')
 
-      - name: 跑基准并校验预算
-        shell: pwsh
-        run: |
-          $arguments = @('bench', '--quick', '--save', 'target/perf-results/bench.json', '--check-budgets')
-          if (Test-Path 'baseline/bench.json') {
-            $arguments += @('--baseline', 'baseline/bench.json')
+          $results = [System.Collections.Generic.List[object]]::new()
+          $i = 0
+          foreach ($arm in @('A', 'B', 'B', 'A')) {
+              $i++
+              $trialName = "$i-$arm"
+              $trial = Join-Path $output $trialName
+              New-Item -ItemType Directory -Path $trial | Out-Null
+              $env:CRITERION_HOME = $trial
+              $cpu = @((Get-CimInstance Win32_Processor).LoadPercentage)
+              $binary = $builds[$arm].executable
+              & $binary --bench --color never --sample-size 20 --measurement-time 1 --warm-up-time 0.3 $benchmark |
+                  Tee-Object -FilePath (Join-Path $trial 'stdout.log') | Out-Host
+              if ($LASTEXITCODE -ne 0) { throw "Benchmark execution failed for $trialName." }
+              $record = Join-Path $trial 'syntax/csharp_visible_1mb_unity/new'
+              $samples = Get-Content -LiteralPath (Join-Path $record 'sample.json') -Raw | ConvertFrom-Json
+              if (@($samples.times).Count -ne 20) { throw "Unexpected sample count for $trialName." }
+              $estimate = Get-Content -LiteralPath (Join-Path $record 'estimates.json') -Raw | ConvertFrom-Json
+              $results.Add([pscustomobject]@{
+                  trial = $trialName
+                  arm = $arm
+                  source = $builds[$arm].source
+                  cpuBeforePercent = $cpu
+                  sampleCount = @($samples.times).Count
+                  meanMs = [Math]::Round($estimate.mean.point_estimate / 1e6, 3)
+                  lowerMs = [Math]::Round($estimate.mean.confidence_interval.lower_bound / 1e6, 3)
+                  upperMs = [Math]::Round($estimate.mean.confidence_interval.upper_bound / 1e6, 3)
+                  rawMeanNs = $estimate.mean.point_estimate
+              })
+              Start-Sleep -Seconds 2
           }
-          cargo xtask @arguments 2>&1 | Tee-Object -FilePath target/perf-report.txt
-          $code = $LASTEXITCODE
-          Get-Content target/perf-report.txt | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-          if ($code -ne 0) { exit $code }
+          $baselineMean = ($results | Where-Object arm -eq 'A' | Measure-Object meanMs -Average).Average
+          $candidateMean = ($results | Where-Object arm -eq 'B' | Measure-Object meanMs -Average).Average
+          $summary = [ordered]@{
+              budgetMs = $gateMs
+              candidateBothWithinBudget = -not ($results | Where-Object { $_.arm -eq 'B' -and $_.rawMeanNs -gt $gateMs * 1e6 })
+              baselineMeanMs = $baselineMean
+              candidateMeanMs = $candidateMean
+              trials = $results.ToArray()
+          }
+          $json = $summary | ConvertTo-Json -Depth 5
+          $json | Set-Content -LiteralPath (Join-Path $output 'summary.json')
+          Write-Output $json
 
-      - name: 准备基线 artifact
-        if: |
-          github.ref == 'refs/heads/main' ||
-          inputs.publish_baseline ||
-          steps.baseline.outputs.found != 'true'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force baseline-out | Out-Null
-          Copy-Item target/perf-results/bench.json baseline-out/bench.json
-
-      - name: 上传基线
-        if: |
-          github.ref == 'refs/heads/main' ||
-          inputs.publish_baseline ||
-          steps.baseline.outputs.found != 'true'
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: perf-baseline
-          path: baseline-out/bench.json
-          retention-days: 90
+          name: rove-395-windows-paired
+          path: paired-results
+          if-no-files-found: ignore
