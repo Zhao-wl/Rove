@@ -176,15 +176,21 @@ fn persist_with_retry(
     mut wait: impl FnMut(std::time::Duration),
 ) -> io::Result<()> {
     // A destination handle can prevent MoveFileExW even with delete sharing.
-    let mut original = None;
+    // Observe before the first lock attempt. The writer holding the lock can
+    // publish between our failed acquisition and the start of backoff.
+    let original = observe_retry_target(path);
+    let mut first_error = None;
     // Both lock acquisition and replacement share the synchronous close budget.
     let mut delays_ms = [10, 20, 40, 80].into_iter();
     loop {
         let (error, guard) = match acquire_publication_lock(path) {
             Ok(guard) => {
-                if let Some((expected, previous_error)) = original.as_ref() {
-                    if !observe_retry_target(path).is_ok_and(|current| &current == expected) {
-                        return Err(io::Error::from_raw_os_error(*previous_error));
+                if let Some(previous_error) = first_error {
+                    let unchanged = original.as_ref().is_ok_and(|expected| {
+                        observe_retry_target(path).is_ok_and(|current| &current == expected)
+                    });
+                    if !unchanged {
+                        return Err(io::Error::from_raw_os_error(previous_error));
                     }
                 }
                 match pending.persist(path) {
@@ -204,11 +210,11 @@ fn persist_with_retry(
         let Some(delay) = delays_ms.next() else {
             return Err(error);
         };
-        if original.is_none() {
-            let Ok(target) = observe_retry_target(path) else {
+        if first_error.is_none() {
+            if original.is_err() {
                 return Err(error);
-            };
-            original = Some((target, error.raw_os_error().unwrap()));
+            }
+            first_error = error.raw_os_error();
         }
         drop(guard);
         wait(std::time::Duration::from_millis(delay));
