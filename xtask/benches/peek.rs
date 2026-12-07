@@ -10,9 +10,10 @@
 //!
 //! 文档是内存里生成的 C#（每个文件约 40 行），不读盘。无法创建窗口时打印「已跳过」并正常退出。
 
+mod support;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -614,11 +615,10 @@ fn record(id: &str, samples: &[Duration]) {
     if samples.is_empty() {
         return;
     }
-    let target = std::env::current_exe()
-        .ok()
-        .and_then(|exe| Some(exe.parent()?.parent()?.parent()?.to_path_buf()))
-        .unwrap_or_else(|| PathBuf::from("../target"));
-    let dir = target.join("criterion").join("peek").join(id).join("new");
+    let dir = support::criterion_output_dir()
+        .join("peek")
+        .join(id)
+        .join("new");
     let ns: Vec<f64> = samples.iter().map(|d| d.as_nanos() as f64).collect();
     let n = ns.len() as f64;
     let mean = ns.iter().sum::<f64>() / n;

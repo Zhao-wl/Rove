@@ -201,7 +201,8 @@ pub fn run(args: &[String]) -> Result<u8, Box<dyn std::error::Error>> {
         }
         None => {
             // 先清掉上一次的结果：否则 criterion 目录里的旧用例会混进本次汇总。
-            let criterion_dir = util::target_dir().join("criterion");
+            let target_dir = std::path::absolute(util::target_dir())?;
+            let criterion_dir = target_dir.join("criterion");
             if criterion_dir.is_dir() {
                 std::fs::remove_dir_all(&criterion_dir)?;
             }
@@ -226,13 +227,14 @@ pub fn run(args: &[String]) -> Result<u8, Box<dyn std::error::Error>> {
                     quick,
                     cs_index.as_deref(),
                     &testdata,
+                    &criterion_dir,
                 )?;
                 ran += 1;
             }
             if ran == 0 {
                 return Err("没有可运行的基准组".into());
             }
-            let mut results = Results::from_criterion(&util::target_dir())?;
+            let mut results = Results::from_criterion(&target_dir)?;
 
             // 冷启动（首帧、可交互）与空窗口内存用独立测量：启动 release 版 rove.exe，
             // 读它打印的 FIRSTFRAME_SINCE_PROCESS_MS / INTERACTIVE_SINCE_PROCESS_MS（#150）。
@@ -339,6 +341,7 @@ fn run_target(
     quick: bool,
     cs_index: Option<&std::path::Path>,
     testdata: &std::path::Path,
+    criterion_dir: &std::path::Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     println!("\n>>> cargo bench -p xtask --bench {name}");
     let mut cmd = Command::new(cargo_exe());
@@ -360,6 +363,7 @@ fn run_target(
         cmd.env("ROVE_PERF_CS_INDEX", index);
     }
     cmd.env("ROVE_PERF_TESTDATA", testdata);
+    cmd.env("CRITERION_HOME", criterion_dir);
     if let Ok(note) = std::env::var("ROVE_PERF_MACHINE_NOTE") {
         cmd.env("ROVE_PERF_MACHINE_NOTE", note);
     }

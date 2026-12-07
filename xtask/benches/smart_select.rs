@@ -1,5 +1,7 @@
 //! #54：2000 行 C# 的真实快捷键到扩选绘制。
 
+mod support;
+
 use gpui::{
     prelude::*, px, size, AnyWindowHandle, Application, AsyncApp, Bounds, Entity, Focusable,
     Keystroke, Window, WindowBounds, WindowHandle, WindowOptions,
@@ -209,7 +211,7 @@ async fn measure(
 }
 
 fn record(parent: &Path, id: &str, samples: &[f64]) -> Result<()> {
-    let dir = parent.join("criterion/smart_select").join(id).join("new");
+    let dir = parent.join("smart_select").join(id).join("new");
     std::fs::create_dir_all(&dir)?;
     let mean = samples.iter().sum::<f64>() / samples.len() as f64;
     let mean = json!({ "point_estimate": mean });
@@ -293,10 +295,9 @@ fn main() -> Result<()> {
             println!("全部样本验证了快捷键匹配前的未呈现绘制");
             return Ok(());
         }
-        let exe = std::env::current_exe()?;
-        let target = exe.ancestors().nth(3).ok_or("找不到性能目标目录")?;
-        record(target, "key_active", &measurements.active)?;
-        record(target, "key_to_paint", &measurements.wall)?;
+        let output = support::criterion_output_dir();
+        record(&output, "key_active", &measurements.active)?;
+        record(&output, "key_to_paint", &measurements.wall)?;
     }
     Ok(())
 }

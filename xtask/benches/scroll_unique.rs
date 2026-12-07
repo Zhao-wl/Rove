@@ -18,6 +18,8 @@
 //! 这样 `cargo xtask bench` 的汇总、基线比较与预算判定（mean / p99）照常工作。
 //! 无法创建窗口（例如没有图形设备的环境）时打印「已跳过」并正常退出。
 
+mod support;
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -310,11 +312,10 @@ fn record(id: &str, samples: &[Duration]) {
     if samples.is_empty() {
         return;
     }
-    let target = std::env::current_exe()
-        .ok()
-        .and_then(|exe| Some(exe.parent()?.parent()?.parent()?.to_path_buf()))
-        .unwrap_or_else(|| PathBuf::from("../target"));
-    let dir = target.join("criterion").join("scroll").join(id).join("new");
+    let dir = support::criterion_output_dir()
+        .join("scroll")
+        .join(id)
+        .join("new");
     let ns: Vec<f64> = samples.iter().map(|d| d.as_nanos() as f64).collect();
     let n = ns.len() as f64;
     let mean = ns.iter().sum::<f64>() / n;
