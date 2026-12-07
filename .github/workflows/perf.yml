@@ -52,7 +52,7 @@ jobs:
           $fixture = Join-Path $run 'workspace'
           $settings = Join-Path $run 'user'
           New-Item -Path $fixture,$settings -ItemType Directory | Out-Null
-          Set-Content -LiteralPath (Join-Path $settings 'settings.json') -Value '{"update.mode":"none"}'
+          Set-Content -LiteralPath (Join-Path $settings 'settings.json') -Value '{"rove.update.mode":"none"}'
           foreach ($name in 'first','second','third') {
             Set-Content -LiteralPath (Join-Path $fixture "$name.cs") -Value "public class $($name)_Acceptance { }"
           }
