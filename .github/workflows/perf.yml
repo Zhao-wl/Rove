@@ -224,7 +224,14 @@ jobs:
             [void](Verify-Paths @('first.cs','second.cs'))
 
             $c = Start-Rove 'third'
+            Start-Sleep -Milliseconds 500
             Add-Line $c
+            Wait-For '重启进程保存第三条' {
+              try {
+                @((Get-Content -LiteralPath $basket.FullName -Raw | ConvertFrom-Json).entries.path) -contains 'third.cs'
+              } catch { $false }
+            }
+            Record 'after-restart-published' @(Verify-Paths @('first.cs','second.cs','third.cs'))
             Close-Rove $c
             Record 'restart-restored' @(Verify-Paths @('first.cs','second.cs','third.cs'))
             Copy-Item -LiteralPath $basket.FullName -Destination (Join-Path $output 'after-restart.json')
