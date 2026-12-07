@@ -299,6 +299,8 @@ pub struct PeekWidget {
     preview_generation: u64,
     semantic: Option<(Arc<CsRouter>, Arc<ResolvedTheme>)>,
     semantic_cancel: Cancellation,
+    #[cfg(test)]
+    semantic_result_pause: Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>>,
     current: Option<usize>,
     /// 跳到的结果所在文件还没读片段：读好后再把树的焦点放上去。
     pending_focus: Option<usize>,
@@ -403,6 +405,8 @@ impl PeekWidget {
             preview_generation: 0,
             semantic: None,
             semantic_cancel: Cancellation::default(),
+            #[cfg(test)]
+            semantic_result_pause: None,
             current: None,
             pending_focus: None,
             line_height,
@@ -1084,6 +1088,14 @@ impl PeekWidget {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn pause_next_semantic_result(
+        &mut self,
+        pause: impl std::future::Future<Output = ()> + 'static,
+    ) {
+        self.semantic_result_pause = Some(Box::pin(pause));
+    }
+
     fn refresh_preview_semantic(&mut self, cx: &mut Context<Self>) {
         const LANGUAGE: &str = "csharp";
 
@@ -1112,8 +1124,14 @@ impl PeekWidget {
         let query = cx
             .background_executor()
             .spawn(async move { query_router.semantic_preview_tokens(&document, &query_cancel) });
+        #[cfg(test)]
+        let pause = self.semantic_result_pause.take();
         cx.spawn(async move |this, cx| {
             let Ok(result) = query.await else { return };
+            #[cfg(test)]
+            if let Some(pause) = pause {
+                pause.await;
+            }
             let _ = this.update(cx, |widget, cx| {
                 if cancel.check().is_err()
                     || widget.preview_generation != generation
