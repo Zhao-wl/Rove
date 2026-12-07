@@ -2,34 +2,25 @@ use super::*;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use tempfile::TempDir;
 
 struct Fixture {
-    dir: PathBuf,
+    dir: TempDir,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("rove-cs-index-{}-{time}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
+        let dir = tempfile::Builder::new()
+            .prefix("rove-cs-index-")
+            .tempdir()
+            .unwrap();
         Self { dir }
     }
 
     fn open_bytes(&self, data: &[u8]) -> io::Result<CsIndex> {
-        let path = self.dir.join("test.idx");
+        let path = self.dir.path().join("test.idx");
         fs::write(&path, data)?;
         CsIndex::open(path)
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        // Fixture::new creates this unique directory before storing it.
-        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -199,21 +190,21 @@ fn roslyn_writer_uses_utf8_coordinates_and_binary_local_keys() {
         }\n";
     let source_text = SOURCE.replace("中文😀𐐀", &format!("中文😀𐐀{}", "宽".repeat(90)));
     let fixture = Fixture::new();
-    fs::create_dir(fixture.dir.join("Assets")).unwrap();
-    let mut source = File::create(fixture.dir.join("Assets/Unicode.cs")).unwrap();
+    fs::create_dir(fixture.dir.path().join("Assets")).unwrap();
+    let mut source = File::create(fixture.dir.path().join("Assets/Unicode.cs")).unwrap();
     source.write_all(b"\xef\xbb\xbf").unwrap();
     source.write_all(source_text.as_bytes()).unwrap();
     drop(source);
     fs::write(
-        fixture.dir.join("Fixture.csproj"),
+        fixture.dir.path().join("Fixture.csproj"),
         r#"<Project><PropertyGroup><AssemblyName>Assembly-CSharp</AssemblyName><DefineConstants>ROVE_TEST_ACTIVE</DefineConstants></PropertyGroup><ItemGroup><Compile Include="Assets/Unicode.cs"/></ItemGroup></Project>"#,
     ).unwrap();
 
-    let index_path = fixture.dir.join("test.idx");
+    let index_path = fixture.dir.path().join("test.idx");
     let dll = indexer_dll();
     let output = std::process::Command::new("dotnet")
         .arg(dll)
-        .arg(&fixture.dir)
+        .arg(fixture.dir.path())
         .arg(&index_path)
         .output()
         .unwrap();
@@ -253,7 +244,7 @@ fn roslyn_writer_uses_utf8_coordinates_and_binary_local_keys() {
             offset: ByteOffset(expected_offset)
         }
     );
-    let absolute_path = fixture.dir.join("Assets/Unicode.cs");
+    let absolute_path = fixture.dir.path().join("Assets/Unicode.cs");
     let path = absolute_path.to_string_lossy();
     let strings = index.bytes(Section::Strings);
     assert!(!strings
@@ -389,7 +380,7 @@ public static class GeneratedApi {
     let fixture = Fixture::new();
     let dll = indexer_dll();
     let roslyn = dll.with_file_name("Microsoft.CodeAnalysis.dll");
-    let generator = fixture.dir.join("generator");
+    let generator = fixture.dir.path().join("generator");
     fs::create_dir(&generator).unwrap();
     let escape = |path: &Path| {
         path.to_string_lossy()
@@ -463,9 +454,9 @@ public sealed class FixtureGenerator : ISourceGenerator
         })
         .expect(".NET 9 runtime required by the indexer");
     for (project, source) in [("A", CALLER_A), ("B", CALLER_B)] {
-        fs::write(fixture.dir.join(format!("{project}.cs")), source).unwrap();
+        fs::write(fixture.dir.path().join(format!("{project}.cs")), source).unwrap();
         fs::write(
-            fixture.dir.join(format!("{project}.csproj")),
+            fixture.dir.path().join(format!("{project}.csproj")),
             format!(
                 r#"
 <Project>
@@ -484,9 +475,9 @@ public sealed class FixtureGenerator : ISourceGenerator
         .unwrap();
     }
 
-    fs::write(fixture.dir.join("C.cs"), CALLER_C).unwrap();
+    fs::write(fixture.dir.path().join("C.cs"), CALLER_C).unwrap();
     fs::write(
-        fixture.dir.join("C.csproj"),
+        fixture.dir.path().join("C.csproj"),
         format!(
             r#"
 <Project>
@@ -502,10 +493,10 @@ public sealed class FixtureGenerator : ISourceGenerator
     )
     .unwrap();
 
-    let path = fixture.dir.join("test.idx");
+    let path = fixture.dir.path().join("test.idx");
     let output = std::process::Command::new("dotnet")
         .arg(dll)
-        .arg(&fixture.dir)
+        .arg(fixture.dir.path())
         .arg(&path)
         .arg("--generators")
         .output()
@@ -647,19 +638,19 @@ fn cross_project_parameters_resolve_through_metadata_images() {
         ("Old", OLD, "9.0", &[][..]),
         ("User", USER, "latest", &["Api", "Old"][..]),
     ] {
-        fs::write(fixture.dir.join(format!("{name}.cs")), source).unwrap();
+        fs::write(fixture.dir.path().join(format!("{name}.cs")), source).unwrap();
         fs::write(
-            fixture.dir.join(format!("{name}.csproj")),
+            fixture.dir.path().join(format!("{name}.csproj")),
             project(name, lang, refs),
         )
         .unwrap();
     }
 
     let run = |name: &str| {
-        let path = fixture.dir.join(name);
+        let path = fixture.dir.path().join(name);
         let output = std::process::Command::new("dotnet")
             .arg(indexer_dll())
-            .arg(&fixture.dir)
+            .arg(fixture.dir.path())
             .arg(&path)
             .output()
             .unwrap();
@@ -930,7 +921,7 @@ namespace Rove.Fixture
     let refs = netcore_ref_dir();
     let mut libs = Vec::new();
     for version in ["1.0.0", "2.0.0"] {
-        let dir = fixture.dir.join(format!("lib{version}"));
+        let dir = fixture.dir.path().join(format!("lib{version}"));
         fs::create_dir(&dir).unwrap();
         fs::write(
             dir.join("Lib.csproj"),
@@ -961,12 +952,12 @@ namespace Rove.Fixture
     }
     // 2.0 缺文档；被锁的 DLL 是 1.0 的拷贝。
     fs::remove_file(libs[1].with_extension("xml")).unwrap();
-    let locked = fixture.dir.join("Locked.dll");
+    let locked = fixture.dir.path().join("Locked.dll");
     fs::copy(&libs[0], &locked).unwrap();
 
-    fs::create_dir(fixture.dir.join("Assets")).unwrap();
-    fs::write(fixture.dir.join("Assets/A.cs"), A).unwrap();
-    fs::write(fixture.dir.join("Assets/B.cs"), B).unwrap();
+    fs::create_dir(fixture.dir.path().join("Assets")).unwrap();
+    fs::write(fixture.dir.path().join("Assets/A.cs"), A).unwrap();
+    fs::write(fixture.dir.path().join("Assets/B.cs"), B).unwrap();
     let reference = |path: &Path| {
         format!(
             r#"<Reference Include="{0}"><HintPath>{1}</HintPath></Reference>"#,
@@ -986,7 +977,7 @@ namespace Rove.Fixture
         ),
     ] {
         fs::write(
-            fixture.dir.join(format!("{name}.csproj")),
+            fixture.dir.path().join(format!("{name}.csproj")),
             format!(
                 r#"<Project><PropertyGroup><AssemblyName>{name}</AssemblyName><LangVersion>latest</LangVersion></PropertyGroup><ItemGroup><Compile Include="{source}"/>{bcl}{lib}</ItemGroup></Project>"#
             ),
@@ -995,11 +986,11 @@ namespace Rove.Fixture
     }
 
     let run = |name: &str| {
-        let path = fixture.dir.join(name);
-        let report = fixture.dir.join(format!("{name}.json"));
+        let path = fixture.dir.path().join(name);
+        let report = fixture.dir.path().join(format!("{name}.json"));
         let output = std::process::Command::new("dotnet")
             .arg(indexer_dll())
-            .arg(&fixture.dir)
+            .arg(fixture.dir.path())
             .arg(&path)
             .arg("--report")
             .arg(&report)
