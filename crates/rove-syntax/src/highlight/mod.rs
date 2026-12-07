@@ -276,9 +276,6 @@ enum ParseTrees {
     Csharp(Arc<csharp_parts::Parts>),
 }
 
-/// Captures taken during a partitioned parse and the byte range they cover.
-type Captured = (Vec<grammar::Capture>, Range<usize>);
-
 impl ParseTrees {
     /// Parse from scratch. Partitioned C# also returns the captures it took while the part
     /// trees were hot; `wanted` keeps that to the parts a visible-first build needs.
@@ -288,12 +285,10 @@ impl ParseTrees {
         pool: Option<&WorkerPool>,
         wanted: Option<Range<usize>>,
         work: &Work<'_>,
-    ) -> Result<(Self, Option<Captured>)> {
+    ) -> Result<(Self, Option<csharp_parts::Captures>)> {
         if grammar == Grammar::Csharp {
-            if let Some((parts, captures, covered)) =
-                csharp_parts::try_parse(source, pool, wanted, work)?
-            {
-                return Ok((Self::Csharp(parts.into()), Some((captures, covered))));
+            if let Some((parts, captures)) = csharp_parts::try_parse(source, pool, wanted, work)? {
+                return Ok((Self::Csharp(parts.into()), Some(captures)));
             }
         }
         Ok((Self::Whole(grammar.parse(source, None, work)?), None))
@@ -489,7 +484,7 @@ fn build(request: Request<'_>, work: &Work<'_>) -> Result<BuildResult> {
         (full(&source)?, true)
     };
     trace.mark(if captured.is_some() {
-        "parse+query (parallel parts)"
+        "parse+fold+query (parallel parts)"
     } else {
         "parse"
     });
@@ -537,7 +532,14 @@ fn build(request: Request<'_>, work: &Work<'_>) -> Result<BuildResult> {
             grammar.fold_nodes(tree, &source, fold_bytes, &mut nodes, work)?
         }
         ParseTrees::Csharp(parts) => {
-            csharp_parts::fold_nodes(parts, pool, &source, fold_bytes, &mut nodes, work)?
+            if let Some(captures) = captured
+                .as_mut()
+                .filter(|_| fold_bytes == (0..source.len()))
+            {
+                nodes = std::mem::take(&mut captures.folds);
+            } else {
+                csharp_parts::fold_nodes(parts, pool, &source, fold_bytes, &mut nodes, work)?;
+            }
         }
     }
     let mut fold_rows = folds::rows_of(nodes, &source, &ranges);
@@ -550,8 +552,9 @@ fn build(request: Request<'_>, work: &Work<'_>) -> Result<BuildResult> {
 
     let partial = incremental.is_none() && scan != all;
     let scanned = ranges.bytes(scan.clone());
-    let captured = captured.and_then(|(captures, covered)| {
-        (covered.start <= scanned.start && scanned.end <= covered.end).then_some(captures)
+    let captured = captured.and_then(|captures| {
+        (captures.covered.start <= scanned.start && scanned.end <= captures.covered.end)
+            .then_some(captures.highlights)
     });
     let (lines, changed_lines) = highlight(
         grammar,

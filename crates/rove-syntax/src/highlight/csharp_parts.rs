@@ -242,13 +242,17 @@ fn edit_range(mut range: TreeRange, patch: &InputEdit) -> TreeRange {
     range
 }
 
-/// Parts with the captures taken while their trees were hot, sorted for assembly, and
-/// the byte range those captures cover.
-pub(super) type Parsed = (Parts, Vec<Capture>, Range<usize>);
+pub(super) struct Captures {
+    pub(super) highlights: Vec<Capture>,
+    pub(super) covered: Range<usize>,
+    pub(super) folds: Vec<Range<usize>>,
+}
 
-/// Parse and capture each part on the worker that parsed it, while its tree is hot.
-/// `wanted` limits the capture step to the parts that reach into it (visible-first);
-/// `None` captures the whole document.
+pub(super) type Parsed = (Parts, Captures);
+
+/// Parse and collect highlights and folds on the same worker while its tree is hot.
+/// `wanted` limits highlighting to the parts that reach into it (visible-first);
+/// folding covers the whole document.
 pub(super) fn try_parse(
     source: &Source,
     pool: Option<&WorkerPool>,
@@ -297,19 +301,24 @@ fn parse_parts(
             captures.retain(|capture| chunk.span.contains(&capture.start));
             sort_captures(&mut captures);
         }
-        Ok(Some((tree, captures)))
+        let mut folds = Vec::new();
+        Grammar::Csharp.fold_nodes(&tree, source, 0..source.len(), &mut folds, work)?;
+        Ok(Some((tree, captures, folds)))
     })?;
     let mut parts = Vec::with_capacity(parsed.len());
-    let mut all = Vec::with_capacity(parsed.iter().flatten().map(|(_, c)| c.len()).sum());
+    let mut highlights = Vec::with_capacity(parsed.iter().flatten().map(|(_, c, _)| c.len()).sum());
+    let mut folds = Vec::with_capacity(parsed.iter().flatten().map(|(_, _, f)| f.len()).sum());
     let mut covered: Option<Range<usize>> = None;
     for (chunk, parsed) in plan.chunks.into_iter().zip(parsed) {
-        let Some((tree, captures)) = parsed else {
+        let Some((tree, captures, part_folds)) = parsed else {
             return Ok(None);
         };
+        // Shared container nodes may repeat between parts; the snapshot deduplicates them.
+        folds.extend(part_folds);
         // Parts are disjoint and ordered, so the concatenation stays sorted, and the
         // captured parts that reach into `wanted` form one contiguous range.
         if interesting(&chunk.span) {
-            all.extend(captures);
+            highlights.extend(captures);
             covered = Some(match covered {
                 Some(range) => range.start..chunk.span.end,
                 None => chunk.span.clone(),
@@ -328,8 +337,11 @@ fn parse_parts(
             container,
             parts,
         },
-        all,
-        covered.unwrap_or(0..0),
+        Captures {
+            highlights,
+            covered: covered.unwrap_or(0..0),
+            folds,
+        },
     )))
 }
 
