@@ -399,6 +399,115 @@ fn peek_preview_double_click_opens_the_clicked_reference(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn peek_csharp_reference_matches_editor_semantic_colors(cx: &mut TestAppContext) {
+    use rove_lang_cs::router::{
+        hash_bytes,
+        testing::{find_word, TestIndex, KIND_FIELD, KIND_TYPE},
+        ManualSemantic, SemanticStatus,
+    };
+    use rove_theme::Color;
+
+    const PATH: &str = "Assets/AccountState.cs";
+    const SOURCE: &str =
+        "enum AccountState { Bound }\nclass Migration { AccountState State() => AccountState.Bound; }\n";
+    let settings = |enabled| {
+        serde_json::json!({
+            "editor.semanticHighlighting.enabled": enabled,
+            "editor.semanticTokenColorCustomizations": {
+                "rules": { "enum": "#123456", "enumMember": "#dca987" },
+            },
+        })
+        .to_string()
+    };
+    let fixture = Fixture::new(&settings(true));
+    fixture.file(PATH, SOURCE);
+    let mut index = TestIndex::default();
+    let file = index.file(PATH, hash_bytes(SOURCE.as_bytes()));
+    let ty = index.symbol("Game|T:AccountState", "AccountState", KIND_TYPE, None);
+    let member = index.symbol("Game|F:AccountState.Bound", "Bound", KIND_FIELD, Some(ty));
+    let (line, col) = find_word(SOURCE, "AccountState", 0);
+    index.def(ty, file, line, col);
+    let (line, col) = find_word(SOURCE, "Bound", 0);
+    index.def(member, file, line, col);
+    let type_use = find_word(SOURCE, "AccountState", 2);
+    index.reference(ty, file, type_use.0, type_use.1);
+    let member_use = find_word(SOURCE, "Bound", 1);
+    index.reference(member, file, member_use.0, member_use.1);
+    let index_file = fixture.folder.path().join("index.idx");
+    index.write(&index_file).unwrap();
+    let ready = Arc::new(ManualSemantic::ready(Arc::new(
+        rove_lang_cs::CsIndex::open(&index_file).unwrap(),
+    )));
+    let (view, cx, _) = fixture.open(
+        Fake {
+            references: vec![routed(
+                PATH,
+                u64::from(member_use.0),
+                u64::from(member_use.1),
+                5,
+                Precision::Exact,
+            )],
+            ..Default::default()
+        },
+        cx,
+    );
+    view.update(cx, |v, cx| {
+        v.attach_semantic(
+            Some(Arc::new(ManualSemantic::unavailable(
+                SemanticStatus::Building { percent: None },
+            ))),
+            cx,
+        );
+    });
+    caret(&view, pos(3, 22), cx);
+    press("shift-f12", cx);
+    let first_peek = widget(&view, cx);
+    let preview = first_peek.read_with(cx, |w, _| w.preview().clone());
+    assert!(view.read_with(cx, |v, _| v.cs_buffers().get(PATH).is_none()));
+
+    let colors = |code: &Entity<code_view::CodeView>, cx: &mut VisualTestContext| {
+        code.read_with(cx, |code, _| {
+            [type_use, member_use].map(|(line, col)| {
+                code.merged_decorations(u64::from(line))?
+                    .runs
+                    .iter()
+                    .find(|run| run.range.contains(&col))
+                    .and_then(|run| run.style.foreground)
+            })
+        })
+    };
+    let expected = [
+        Some(Color(0x12, 0x34, 0x56, 255)),
+        Some(Color(0xdc, 0xa9, 0x87, 255)),
+    ];
+    let syntax_only = colors(&preview, cx);
+    assert_ne!(syntax_only, expected);
+    view.update(cx, |v, cx| v.attach_semantic(Some(ready), cx));
+    refresh(cx);
+    assert_eq!(colors(&preview, cx), expected);
+
+    fixture.change(&settings(false), cx);
+    refresh(cx);
+    assert_eq!(colors(&preview, cx), syntax_only);
+    fixture.change(&settings(true), cx);
+    refresh(cx);
+    assert_eq!(colors(&preview, cx), expected);
+
+    let target = pos(u64::from(member_use.0), u64::from(member_use.1) + 1);
+    double_click_preview(&first_peek, target, cx);
+    assert!(peek(&view, cx).is_none());
+    assert_eq!(active_tab(&view, cx).0, PATH);
+    let editor = view.read_with(cx, |v, _| v.code_view().clone());
+    assert_eq!(colors(&editor, cx), expected);
+
+    press("shift-f12", cx);
+    let opened_peek = widget(&view, cx);
+    let opened_preview = opened_peek.read_with(cx, |w, _| w.preview().clone());
+    assert!(view.read_with(cx, |v, _| v.cs_buffers().get(PATH).is_some()));
+    assert_eq!(colors(&opened_preview, cx), expected);
+}
+
+#[gpui::test]
 fn peek_shift_f12_shows_grouped_references_and_enter_opens_the_location(cx: &mut TestAppContext) {
     let f = Fixture::new("{}");
     let (view, cx, fake) = f.open(
