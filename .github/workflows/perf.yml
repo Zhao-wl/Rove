@@ -68,6 +68,9 @@ jobs:
               [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int cmd);
               [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
               [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect bounds);
+              [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+              [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+              [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
           }
           '@
           $shell = New-Object -ComObject WScript.Shell
@@ -120,15 +123,34 @@ jobs:
             Start-Sleep -Milliseconds 650
             return $app
           }
+          function Key-Press([byte] $key) {
+            [BasketWin32]::keybd_event($key,0,0,[UIntPtr]::Zero)
+            [BasketWin32]::keybd_event($key,0,2,[UIntPtr]::Zero)
+          }
+          function Control-Key([byte] $key) {
+            [BasketWin32]::keybd_event(0x11,0,0,[UIntPtr]::Zero)
+            try { Key-Press $key } finally {
+              [BasketWin32]::keybd_event(0x11,0,2,[UIntPtr]::Zero)
+            }
+          }
           function Add-Line([Diagnostics.Process] $app) {
             Focus-Rove $app
-            Send-Rove $app '^1'
-            Send-Rove $app '^a'
-            Send-Rove $app '^k'
-            Start-Sleep -Milliseconds 65
-            Send-Rove $app 'b'
+            $bounds = [BasketWin32+Rect]::new()
+            if (-not [BasketWin32]::GetWindowRect($app.MainWindowHandle,[ref]$bounds)) { throw '读取编辑窗口边界失败' }
+            $x = $bounds.Left + [int](($bounds.Right - $bounds.Left) * 0.65)
+            $y = $bounds.Top + [int](($bounds.Bottom - $bounds.Top) * 0.22)
+            if (-not [BasketWin32]::SetCursorPos($x,$y)) { throw '无法将系统指针移入编辑器' }
+            [BasketWin32]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+            [BasketWin32]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 150
+            if ((Foreground-Owner) -ne $app.Id) { throw '编辑器失去前台' }
+            Control-Key 0x41
+            Start-Sleep -Milliseconds 85
+            Control-Key 0x4b
+            Start-Sleep -Milliseconds 85
+            Key-Press 0x42
           }
-          function Save-RoveWindow([Diagnostics.Process] $app) {
+          function Save-RoveWindow([Diagnostics.Process] $app, [string] $name) {
             Focus-Rove $app
             $bounds = [BasketWin32+Rect]::new()
             if (-not [BasketWin32]::GetWindowRect($app.MainWindowHandle, [ref]$bounds)) { throw '读取窗口边界失败' }
@@ -136,7 +158,7 @@ jobs:
             $graphics = [Drawing.Graphics]::FromImage($bitmap)
             try {
               $graphics.CopyFromScreen($bounds.Left,$bounds.Top,0,0,$bitmap.Size)
-              $bitmap.Save((Join-Path $output 'close-blocked.png'),[Drawing.Imaging.ImageFormat]::Png)
+              $bitmap.Save((Join-Path $output "$name.png"),[Drawing.Imaging.ImageFormat]::Png)
             } finally {
               $graphics.Dispose()
               $bitmap.Dispose()
@@ -159,6 +181,8 @@ jobs:
             Record 'host' ([ordered]@{ interactive = [Environment]::UserInteractive; initialForegroundOwner = (Foreground-Owner) })
             $a = Start-Rove 'first'
             Add-Line $a
+            Start-Sleep -Milliseconds 200
+            Save-RoveWindow $a 'initial-editor'
             $state = Join-Path $env:LOCALAPPDATA 'Rove/state'
             Wait-For '首份快照' {
               (Test-Path -LiteralPath $state) -and
@@ -185,7 +209,7 @@ jobs:
             $b.Refresh()
             if ($b.HasExited) { throw '持锁时窗口意外退出' }
             Record 'close-blocked' @(Verify-Paths @('first.cs'))
-            Save-RoveWindow $b
+            Save-RoveWindow $b 'close-blocked'
 
             $guard.Dispose()
             $guard = $null
