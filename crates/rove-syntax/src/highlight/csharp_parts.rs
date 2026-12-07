@@ -287,6 +287,10 @@ fn parse_parts(
     };
     let container = layout.container;
     let len = source.len();
+    let fold_span = 0..len;
+    // Tree-sitter counts LF, whereas RopeText also counts a lone CR.
+    let prune_single_line = memchr::memchr_iter(b'\r', text.as_bytes())
+        .all(|offset| text.as_bytes().get(offset + 1) == Some(&b'\n'));
     let covered = wanted.map_or(0..len, |range| range.start.min(len)..range.end.min(len));
     let parsed = parallel_map(&plan.chunks, workers, |chunk| {
         let tree = Grammar::Csharp.parse_ranges(source, &chunk.included, None, work)?;
@@ -301,7 +305,9 @@ fn parse_parts(
             sort_captures(&mut captures);
         }
         let mut folds = Vec::new();
-        Grammar::Csharp.fold_nodes(&tree, source, 0..source.len(), &mut folds, work)?;
+        if !super::folds::csharp_nodes(&tree, &fold_span, &mut folds, work, prune_single_line)? {
+            Grammar::Csharp.fold_nodes(&tree, source, fold_span.clone(), &mut folds, work)?;
+        }
         Ok(Some((tree, captures, folds)))
     })?;
     let mut parts = Vec::with_capacity(parsed.len());
