@@ -997,6 +997,62 @@ fn r66_explorer_rename_rebinds_an_active_followed_log(cx: &mut TestAppContext) {
 
 #[cfg(windows)]
 #[gpui::test]
+fn explorer_directory_rename_releases_inline_edit_on_submit_and_focus_loss(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::new("{}", &["First/child.txt", "Second/child.txt"]);
+    let (view, cx) = fixture.open(cx);
+    // GPUI emits blur from the focus paths of an active, rendered window.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(cx.update(|window, _| window.is_window_active()));
+    let focus = |name: &str, cx: &mut VisualTestContext| {
+        let index = rows(&view, cx)
+            .iter()
+            .position(|row| row.trim().trim_end_matches('/') == name)
+            .unwrap_or_else(|| panic!("directory {name} is missing"));
+        focus_row(&view, index, cx);
+    };
+    let start_rename = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("f2");
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    };
+
+    focus("First", cx);
+    start_rename(cx);
+    cx.simulate_input("Renamed");
+    cx.simulate_keystrokes("enter");
+    wait_until(&view, cx, "renamed directory appears", |rows| {
+        rows.iter()
+            .any(|row| row.trim_end_matches('/') == "Renamed")
+    });
+    assert!(fixture.path("Renamed/child.txt").is_file());
+    assert!(!fixture.path("First").exists());
+
+    focus("Second", cx);
+    start_rename(cx);
+    cx.simulate_input("Unsubmitted");
+    focus("Renamed", cx);
+    let targets = view.read_with(cx, |view, cx| {
+        view.explorer.read(cx).operation_targets(true, cx)
+    });
+    assert_eq!(targets, [WorkspacePath::new("Renamed").unwrap()]);
+    assert!(fixture.path("Second/child.txt").is_file());
+    assert!(!fixture.path("Unsubmitted").exists());
+
+    start_rename(cx);
+    cx.simulate_input("Final");
+    cx.simulate_keystrokes("enter");
+    wait_until(&view, cx, "second directory rename is accepted", |rows| {
+        rows.iter().any(|row| row.trim_end_matches('/') == "Final")
+    });
+    assert!(fixture.path("Final/child.txt").is_file());
+    assert!(!fixture.path("Renamed").exists());
+}
+
+#[cfg(windows)]
+#[gpui::test]
 fn explorer_inline_create_rename_remaps_the_open_buffer_and_save_target(cx: &mut TestAppContext) {
     check_inline_case_rename(cx, false);
 }

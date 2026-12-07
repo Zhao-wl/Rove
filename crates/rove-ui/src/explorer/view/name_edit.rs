@@ -32,6 +32,7 @@ pub(super) struct NameEdit {
     slot_parent: Option<ItemId>,
     error: Option<&'static str>,
     busy: bool,
+    _blur: Option<gpui::Subscription>,
 }
 
 impl NameEdit {
@@ -257,6 +258,20 @@ impl ExplorerView {
             input
         });
         let focus = input.focus_handle(cx);
+        let blur = matches!(&operation, Operation::Rename { .. }).then(|| {
+            let input_id = input.entity_id();
+            cx.on_blur(&focus, window, move |view, _, cx| {
+                let can_cancel = view
+                    .render
+                    .borrow()
+                    .name_edit
+                    .as_ref()
+                    .is_some_and(|edit| edit.input.entity_id() == input_id && !edit.busy);
+                if can_cancel {
+                    view.close_name_edit(cx);
+                }
+            })
+        });
         self.render.borrow_mut().name_edit = Some(NameEdit {
             operation,
             input,
@@ -264,6 +279,7 @@ impl ExplorerView {
             slot_parent,
             error: None,
             busy: false,
+            _blur: blur,
         });
         self.restore_name_slots(cx);
         window.focus(&focus);
@@ -528,13 +544,22 @@ impl ExplorerView {
                         cx.emit(ExplorerEvent::NameRenameFinished { from, moved: None });
                     }
                     eprintln!("explorer name operation: {error:?}");
-                    if let Some(edit) = view.render.borrow_mut().name_edit.as_mut() {
-                        edit.busy = false;
-                        edit.error = Some(error_label(&error));
-                    }
+                    let focus = view
+                        .render
+                        .borrow_mut()
+                        .name_edit
+                        .as_mut()
+                        .and_then(|edit| {
+                            edit.busy = false;
+                            edit.error = Some(error_label(&error));
+                            // Keep a failed rename available for correction even if
+                            // focus moved while the filesystem operation was pending.
+                            matches!(&edit.operation, Operation::Rename { .. })
+                                .then(|| edit.input.focus_handle(cx))
+                        });
                     view.restore_name_slots(cx);
                     cx.notify();
-                    None
+                    focus
                 }
             });
             if let Ok(Some(focus)) = focus {
