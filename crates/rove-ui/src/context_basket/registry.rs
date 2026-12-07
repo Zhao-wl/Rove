@@ -49,6 +49,15 @@ pub fn register_strings(table: &mut StringTable) -> Result<()> {
         ("contextBasket.copyReferences", "复制为引用"),
         ("contextBasket.clear", "清空"),
         ("contextBasket.loading", "正在恢复上下文篮子。"),
+        (
+            "contextBasket.saveFailed",
+            "无法保存上下文篮子。修改仍保留在当前窗口，关闭窗口时会再尝试保存。",
+        ),
+        (
+            "contextBasket.closeSaveFailed",
+            "无法保存上下文篮子。可以取消关闭并稍后重试，或者关闭窗口并放弃篮子中未保存的修改。",
+        ),
+        ("contextBasket.discardOnClose", "放弃篮子修改并关闭"),
         ("contextBasket.noFile", "请先打开工作区里的文本文件。"),
         (
             "contextBasket.sourceUnavailable",
