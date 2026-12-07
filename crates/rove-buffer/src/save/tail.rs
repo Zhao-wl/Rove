@@ -11,6 +11,7 @@ pub use watch::TailSizeWatch;
 pub struct AppendMetrics {
     pub full_read_attempts: u64,
     pub verified_prefix_bytes: u64,
+    pub verified_prefix_time: std::time::Duration,
     pub decoder_input_bytes: u64,
     pub decoded_utf8_bytes: u64,
 }

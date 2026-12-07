@@ -696,6 +696,7 @@ impl Workbench {
                 let metrics = &mut view.follow_tail.counts.metrics;
                 metrics.full_read_attempts += result.metrics.full_read_attempts;
                 metrics.verified_prefix_bytes += result.metrics.verified_prefix_bytes;
+                metrics.verified_prefix_time += result.metrics.verified_prefix_time;
                 metrics.decoder_input_bytes += result.metrics.decoder_input_bytes;
                 metrics.decoded_utf8_bytes += result.metrics.decoded_utf8_bytes;
                 if matches!(

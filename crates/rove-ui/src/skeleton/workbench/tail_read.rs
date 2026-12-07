@@ -295,9 +295,12 @@ fn apply(job: &mut ReadJob, metrics: &mut AppendMetrics) -> Result<Change> {
                 job.ordinary = None;
                 return ordinary_full(job, metrics);
             }
+            let started = std::time::Instant::now();
             let matches = current
                 .fingerprint
-                .matches_prefix(&mut file, current.stamp.hash)?;
+                .matches_prefix(&mut file, current.stamp.hash);
+            metrics.verified_prefix_time += started.elapsed();
+            let matches = matches?;
             metrics.verified_prefix_bytes += current.stamp.len;
             if !matches {
                 job.ordinary = None;

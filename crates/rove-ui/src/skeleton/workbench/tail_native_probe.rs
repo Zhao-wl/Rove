@@ -3,6 +3,7 @@ use super::*;
 use std::{
     process::{Command, Stdio},
     sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const TAIL_FRAME_CPU_P99_BUDGET: Duration = Duration::from_millis(3);
@@ -31,6 +32,7 @@ fn replay(encoded: Option<(String, String)>) {
     let source = fixture.join("Editor.scale.log");
     let path = temp.path().join("replay-rove.log");
     let writer = temp.path().join("append-log.py");
+    let timed_writer = std::env::var_os("ROVE_TAIL_PROBE_WRITER").map(PathBuf::from);
     let root = temp.path().to_owned();
     let user = tempfile::tempdir().unwrap();
     let row = "日志测试行 ABC\r\n";
@@ -62,7 +64,9 @@ fn replay(encoded: Option<(String, String)>) {
         let bytes = source.metadata().unwrap().len();
         assert!(bytes >= 200 * 1024 * 1024);
         std::fs::copy(source, &path).expect("copy the immutable fixture");
-        std::fs::copy(fixture.join("append-log.py"), &writer).expect("copy the append driver");
+        let default_writer = fixture.join("append-log.py");
+        let writer_source = timed_writer.as_deref().unwrap_or(&default_writer);
+        std::fs::copy(writer_source, &writer).expect("copy the append driver");
         bytes
     };
     let mut settings = rove_config::SettingsOptions::new(user.path(), user.path().join("backup"));
@@ -74,6 +78,8 @@ fn replay(encoded: Option<(String, String)>) {
     let result = Arc::new(Mutex::new(None));
     let report = result.clone();
 
+    let wall_anchor = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let monotonic_anchor = Instant::now();
     let (_temp, _user) = (temp, user);
     Application::new().run(move |cx| {
         cx.text_system().add_fonts(vec![Cow::Borrowed(crate::shell::icons::FONT)]).unwrap();
@@ -227,6 +233,8 @@ fn replay(encoded: Option<(String, String)>) {
                         let output = child.wait_with_output().map_err(|e| e.to_string())?;
                         println!("R66_NATIVE_WRITER {}", String::from_utf8_lossy(&output.stdout).trim());
                         println!("R66_APPEND_WORK full_read_attempts={} verified_prefix_bytes={} decoder_input_bytes={} decoded_utf8_bytes={}", metrics.full_read_attempts - base_metrics.full_read_attempts, metrics.verified_prefix_bytes - base_metrics.verified_prefix_bytes, metrics.decoder_input_bytes - base_metrics.decoder_input_bytes, metrics.decoded_utf8_bytes - base_metrics.decoded_utf8_bytes);
+                        let prefix_time = metrics.verified_prefix_time - base_metrics.verified_prefix_time;
+                        println!("R396_PREFIX_IO logical_bytes={} background_hash_ns={}", metrics.verified_prefix_bytes - base_metrics.verified_prefix_bytes, prefix_time.as_nanos());
                         if !output.status.success() || reopened != 0 || appended == 0 || metrics.full_read_attempts != base_metrics.full_read_attempts {
                             return Err(format!("writer/append counters: {:?}, appends={appended} reopens={reopened} full_read_attempts={}", output.status, metrics.full_read_attempts - base_metrics.full_read_attempts));
                         }
@@ -359,6 +367,29 @@ fn replay(encoded: Option<(String, String)>) {
         "insufficient measured frames: {}",
         samples.len()
     );
+    if timed_writer.is_some() && enforce_scale_budget {
+        let actual_wall = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let predicted_wall = wall_anchor + monotonic_anchor.elapsed();
+        println!(
+            "R396_CLOCK_DRIFT_NS {}",
+            actual_wall.as_nanos().abs_diff(predicted_wall.as_nanos())
+        );
+        for (frame, _) in &samples {
+            if let Some(end) = frame.end {
+                let elapsed = end.duration_since(monotonic_anchor);
+                println!(
+                    "R396_FRAME utc_ns={} first_line={} last_line={} known_lines={} version={} placeholders={} missing={}",
+                    (wall_anchor + elapsed).as_nanos(),
+                    frame.first_line,
+                    frame.last_line,
+                    frame.known_lines,
+                    frame.text_version,
+                    frame.placeholders,
+                    frame.missing,
+                );
+            }
+        }
+    }
     samples.sort_by_key(|(frame, _)| frame.cpu);
     let ms = |duration: Duration| duration.as_secs_f64() * 1_000.0;
     let p50 = ms(samples[samples.len() / 2].0.cpu);

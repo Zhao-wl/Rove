@@ -440,12 +440,15 @@ impl MappedText {
         if appended && shared_reads {
             appended = match old.follow_hash {
                 Some(hash) => {
+                    let started = Instant::now();
                     let actual = crate::save::tail::hash_disk_range(
                         &mut file,
                         0,
                         old.len,
                         crate::save::content_hash(&[]),
-                    )?;
+                    );
+                    metrics.verified_prefix_time += started.elapsed();
+                    let actual = actual?;
                     metrics.verified_prefix_bytes += old.len;
                     actual == hash
                 }
