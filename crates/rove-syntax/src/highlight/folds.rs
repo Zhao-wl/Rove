@@ -54,7 +54,6 @@ pub(super) fn csharp_nodes(
     scan: &Range<usize>,
     output: &mut Vec<Range<usize>>,
     work: &Work<'_>,
-    prune_single_line: bool,
 ) -> Result<bool> {
     let root = tree.root_node();
     if scan.is_empty()
@@ -80,12 +79,7 @@ pub(super) fn csharp_nodes(
         if kinds.get(node.kind_id() as usize).copied().unwrap_or(false) {
             output.push(node.byte_range());
         }
-        // A single-line subtree cannot produce a visible fold. The partition
-        // caller opts in only when parser and buffer recognize the same newlines.
-        let descend = !prune_single_line
-            || node.child_count() < 2
-            || node.start_position().row != node.end_position().row;
-        if descend && cursor.goto_first_child() {
+        if cursor.goto_first_child() {
             continue;
         }
         while !cursor.goto_next_sibling() {

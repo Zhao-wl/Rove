@@ -426,7 +426,7 @@ impl Grammar {
         output: &mut Vec<Range<usize>>,
         work: &Work<'_>,
     ) -> Result<()> {
-        if self == Self::Csharp && super::folds::csharp_nodes(tree, &scan, output, work, false)? {
+        if self == Self::Csharp && super::folds::csharp_nodes(tree, &scan, output, work)? {
             return Ok(());
         }
         self.query_fold_nodes(tree, source, scan, output, work)
@@ -741,22 +741,16 @@ mod tests {
             .query_fold_nodes(&tree, &source, 0..text.len(), &mut expected, &work)
             .unwrap();
         let mut actual = Vec::new();
-        assert!(super::super::folds::csharp_nodes(
-            &tree,
-            &(0..text.len()),
-            &mut actual,
-            &work,
-            false
-        )
-        .unwrap());
+        assert!(
+            super::super::folds::csharp_nodes(&tree, &(0..text.len()), &mut actual, &work).unwrap()
+        );
         actual.sort_unstable_by_key(|node| (node.start, node.end));
         expected.sort_unstable_by_key(|node| (node.start, node.end));
         assert_eq!(actual, expected);
 
         let mut rejected = Vec::new();
         assert!(
-            !super::super::folds::csharp_nodes(&tree, &(20..110), &mut rejected, &work, false)
-                .unwrap()
+            !super::super::folds::csharp_nodes(&tree, &(20..110), &mut rejected, &work).unwrap()
         );
         let broken = "class C { void Broken( { }";
         let broken_tree = grammar
@@ -767,8 +761,7 @@ mod tests {
             &broken_tree,
             &(0..broken.len()),
             &mut rejected,
-            &work,
-            false
+            &work
         )
         .unwrap());
         assert!(rejected.is_empty());

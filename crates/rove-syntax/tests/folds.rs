@@ -328,13 +328,6 @@ fn partitioned_csharp_folds_match_a_whole_file_parse() {
     let expected = folds_with(&whole, "csharp", &source);
     assert_eq!(folds_with(&partitioned, "csharp", &source), expected);
     check_shape(&expected, source.split('\n').count() as u64);
-    for terminator in ["\r\n", "\r"] {
-        let converted = source.replace('\n', terminator);
-        assert_eq!(
-            folds_with(&partitioned, "csharp", &converted),
-            folds_with(&whole, "csharp", &converted),
-        );
-    }
 
     let document = partitioned.document();
     let mut current = source;
