@@ -1,4 +1,4 @@
-param([switch] $OfficialBudget, [switch] $ExportBenchmark, [switch] $ExportSymbols)
+param([switch] $OfficialBudget, [switch] $ExportBenchmark, [switch] $ExportSymbols, [switch] $ExportPair, [switch] $TestPair)
 
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $env:RUNNER_TEMP 'rove-native-profile'
@@ -22,6 +22,17 @@ $fxc = Get-ChildItem -LiteralPath $sdkBins -Directory |
     Select-Object -First 1
 if (-not $fxc) { throw 'Windows SDK fxc.exe was not found.' }
 $env:PATH = "$(Split-Path -Parent $fxc);$env:PATH"
+
+if ($TestPair) {
+    $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work 'pgo'
+    Push-Location -LiteralPath $source
+    try {
+        & cargo --config $cm test --locked --no-fail-fast -p rove-syntax -p rove-lang-cs 2>&1 |
+            Tee-Object -FilePath (Join-Path $out 'candidate-rovesyntax-tests.log') |
+            Out-Host
+        exit $LASTEXITCODE
+    } finally { Pop-Location }
+}
 
 $archiveHashes = [ordered]@{}
 $archiveArms = if ($OfficialBudget -or $ExportBenchmark) { @('pgo') } else { @('base','pgo') }
@@ -195,6 +206,18 @@ debug = 2
     }
     if ($hashes[0].exeSha256 -eq $hashes[1].exeSha256) { throw 'Both built benchmark binaries have the same digest.' }
     $hashes | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'criterion-binaries.json')
+    if ($ExportPair) {
+        $pair = Join-Path $env:GITHUB_WORKSPACE 'portable-benchmark'
+        $null = New-Item -ItemType Directory -Path $pair
+        foreach ($arm in @('base', 'pgo')) {
+            Copy-Item -LiteralPath $armExecutables[$arm] -Destination (Join-Path $pair "$arm.exe")
+        }
+        $manifest = Get-Content -LiteralPath (Join-Path $out 'environment.json') -Raw | ConvertFrom-Json
+        if ($manifest.measurementSource -ne $env:GITHUB_SHA) { throw 'Unexpected pair source.' }
+        $manifest | Add-Member -NotePropertyName 'builds' -NotePropertyValue @($hashes)
+        $manifest | ConvertTo-Json -Depth 9 | Set-Content -LiteralPath (Join-Path $pair 'benchmark-manifest.json')
+        exit 0
+    }
     $round = 0
     $summary = foreach ($arm in @('base','pgo','pgo','base','pgo','base','base','pgo')) {
         $round++

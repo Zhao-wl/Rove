@@ -143,10 +143,10 @@ $environment = [ordered]@{
     })
 }
 $environment | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'environment.json')
-function Build-Native([string] $Arm, [string[]] $Flags) {
+function Build-Native([string] $Arm, [string[]] $Flags, [object[]] $Units = $native) {
     $dir = Join-Path $work $Arm
     $null = New-Item -ItemType Directory -Path $dir
-    foreach ($unit in $native) {
+    foreach ($unit in $Units) {
         $obj = Join-Path $dir ($unit.name + '.obj')
         & $clang @cc @Flags -c $unit.path -o $obj
         if ($LASTEXITCODE -ne 0) { throw "C compilation failed for $Arm/$($unit.name)." }
@@ -163,10 +163,53 @@ if ($PinnedProfile) {
     }
     $mergedProfile = Join-Path $work 'training.profdata'
     Copy-Item -LiteralPath $PinnedProfile -Destination $mergedProfile
-    $objects = @(Build-Native 'pgo' @("-fprofile-instr-use=$mergedProfile", '-Werror=profile-instr-out-of-date'))
+    $pgoFlags = @("-fprofile-instr-use=$mergedProfile", '-Werror=profile-instr-out-of-date')
+    $baseObjects = @(Build-Native 'base' $pgoFlags)
+    $subtree = Join-Path $core 'src/subtree.c'
+    $subtreeBefore = Join-Path $work 'subtree-original.c'
+    Copy-Item -LiteralPath $subtree -Destination $subtreeBefore
+    & python (Join-Path $scriptRoot 'keep-summary-local.py') $subtree
+    if ($LASTEXITCODE -ne 0) { throw 'Could not apply the single subtree summary change.' }
+    git --no-pager diff --no-index -- $subtreeBefore $subtree |
+        Set-Content -LiteralPath (Join-Path $out 'subtree-summary.diff')
+    if ($LASTEXITCODE -ne 1) { throw 'Expected one subtree summary diff.' }
+
+    $candidate = @(Build-Native 'pgo' $pgoFlags @($native[0]))
+    foreach ($object in $baseObjects | Where-Object { (Split-Path -Leaf $_) -ne 'tree-sitter.obj' }) {
+        $destination = Join-Path (Join-Path $work 'pgo') (Split-Path -Leaf $object)
+        Copy-Item -LiteralPath $object -Destination $destination
+        $candidate += $destination
+    }
+    $objects = $candidate
+    $environment['nativeChange'] = @{
+        baseline=(Get-FileHash -LiteralPath $subtreeBefore).Hash.ToLowerInvariant()
+        candidate=(Get-FileHash -LiteralPath $subtree).Hash.ToLowerInvariant()
+        samePgoProfile=$true
+        description='Local numeric and flag accumulators in ts_subtree_summarize_children'
+    }
+    $parseProof = [ordered]@{}
+    Push-Location -LiteralPath $work
+    try {
+        foreach ($arm in @('base', 'pgo')) {
+            $parse = Join-Path $work "$arm/fingerprint.exe"
+            $armObjects = if ($arm -eq 'base') { $baseObjects } else { $candidate }
+            & $clang @cc (Join-Path $scriptRoot 'parse.c') @armObjects $standaloneAllocator @windowsLibraries -o $parse
+            if ($LASTEXITCODE -ne 0) { throw "Could not link the $arm tree fingerprint executable." }
+            $measurements = @(& $parse)
+            if ($LASTEXITCODE -ne 0 -or $measurements.Count -ne 12) { throw "Could not fingerprint the $arm trees." }
+            $measurements | Set-Content -LiteralPath (Join-Path $out "fingerprint-$arm.csv")
+            $identities = @($measurements | ForEach-Object { ($_ -split ',')[3..4] -join ',' } | Sort-Object -Unique)
+            if ($identities.Count -ne 1 -or $identities[0] -notmatch '^[1-9][0-9]*,[0-9a-f]{16}$') {
+                throw "The $arm trees are unstable."
+            }
+            $parseProof[$arm] = $identities[0]
+        }
+    } finally { Pop-Location }
+    if ($parseProof.base -cne $parseProof.pgo) { throw 'Tree fingerprints differ.' }
+    $environment['fixtureTreeFingerprint'] = $parseProof
     $environment['profileSha256'] = $expectedProfile
     $environment['profileOriginRun'] = 48066830138
-    $environment['nativeArms'] = @{ pgo='-O2 -fprofile-instr-use' }
+    $environment['nativeArms'] = @{ base='-O2 -fprofile-instr-use'; pgo='-O2 -fprofile-instr-use' }
     $environment['nativeObjects'] = @(
         Get-FileHash -LiteralPath $objects |
             ForEach-Object { @{ name=(Split-Path -Leaf $_.Path); sha256=$_.Hash.ToLowerInvariant() } }
