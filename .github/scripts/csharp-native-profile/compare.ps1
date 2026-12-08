@@ -228,6 +228,30 @@ if ($packing.checkedLookups -ne 2097210 -or $packing.packedDataSha256 -ne '3e970
 $packedTraining = New-TrainingProfile 'packed'
 $packed = @(Build-Native 'pgo-packed' @("-fprofile-instr-use=$packedTraining", '-Werror=profile-instr-out-of-date'))
 $objectsByArm['pgo-packed'] = $packed
+
+$advance = Join-Path $core 'src/parser.c'
+$advanceStock = Join-Path $work 'parser-before-inplace.c'
+$stackStock = Join-Path $work 'stack-before-inplace.c'
+Copy-Item -LiteralPath $advance -Destination $advanceStock
+Copy-Item -LiteralPath $stack -Destination $stackStock
+& python (Join-Path $scriptRoot 'inplace-reduction.py') (Join-Path $core 'src')
+if ($LASTEXITCODE -ne 0) { throw 'Could not enable the guarded reduction.' }
+git --no-pager diff --no-index -- $advanceStock $advance |
+    Set-Content -LiteralPath (Join-Path $out 'inplace-parser.diff')
+if ($LASTEXITCODE -ne 1) { throw 'Expected the guarded parser branch.' }
+git --no-pager diff --no-index -- $stackStock $stack |
+    Set-Content -LiteralPath (Join-Path $out 'inplace-stack.diff')
+if ($LASTEXITCODE -ne 1) { throw 'Expected the guarded stack path.' }
+
+$inplaceTraining = New-TrainingProfile 'inplace'
+$inplace = @(Build-Native 'pgo-inplace' @("-fprofile-instr-use=$inplaceTraining", '-Werror=profile-instr-out-of-date'))
+$objectsByArm['pgo-inplace'] = $inplace
+$counts = @(& $profdata show --counts '--function=ts_stack__replace_reduction_head' $inplaceTraining)
+if ($LASTEXITCODE -ne 0 -or (-not ($counts -match 'Function count: [1-9][0-9]*'))) {
+    throw 'The training profile did not exercise in-place reductions.'
+}
+$counts | Set-Content -LiteralPath (Join-Path $out 'inplace-training-counts.txt')
+
 $check = Join-Path $work 'check-packed-lookups.exe'
 & $clang @cc (Join-Path $scriptRoot 'check-packed-lookups.c') @packed $standaloneAllocator @windowsLibraries -o $check
 if ($LASTEXITCODE -ne 0) { throw 'Could not link the independent lookup comparison.' }
@@ -238,7 +262,7 @@ $fingerprints = [ordered]@{}
 $editProofs = [ordered]@{}
 Push-Location -LiteralPath $work
 try {
-    foreach ($arm in @('base','pgo','pgo-packed')) {
+    foreach ($arm in @('base','pgo-packed','pgo-inplace')) {
         $parse = Join-Path $work "$arm/fingerprint.exe"
         $regression = Join-Path $work "$arm/edit-fingerprint.exe"
         $armObjects = $objectsByArm[$arm]
@@ -260,14 +284,18 @@ try {
         $editProofs[$arm] = (Get-FileHash -LiteralPath $edits).Hash.ToLowerInvariant()
     }
 } finally { Pop-Location }
-if ($editProofs.base -ne $editProofs.pgo -or $editProofs.pgo -ne $editProofs['pgo-packed']) {
+if ($editProofs.base -ne $editProofs['pgo-packed'] -or $editProofs['pgo-packed'] -ne $editProofs['pgo-inplace']) {
     throw 'The parse or edit fingerprints differ.'
 }
 
 $environment['profileSha256'] = $expectedProfile
 $environment['candidateProfileSha256'] = (Get-FileHash -LiteralPath $variantProfile).Hash.ToLowerInvariant()
 $environment['packedProfileSha256'] = (Get-FileHash -LiteralPath $packedTraining).Hash.ToLowerInvariant()
-$environment['nativeArms'] = @{ base='original stack'; pgo='grouped action lookup'; 'pgo-packed'='packed C# action lookup' }
+$environment['inplaceProfileSha256'] = (Get-FileHash -LiteralPath $inplaceTraining).Hash.ToLowerInvariant()
+$environment['nativeArms'] = @{
+    base='original stack'; pgo='grouped action lookup'; 'pgo-packed'='packed C# action lookup'
+    'pgo-inplace'='packed C# action lookup and guarded in-place reduction'
+}
 $environment['packedActions'] = $packing
 $environment['grammarSources'] = @{ grouped=$grammarBefore; packed=(Get-FileHash -LiteralPath $parserPath).Hash.ToLowerInvariant() }
 $environment['packedNativeObjects'] = @(

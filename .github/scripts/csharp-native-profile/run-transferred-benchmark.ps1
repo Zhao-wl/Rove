@@ -12,7 +12,7 @@ if ($manifest.profileSha256 -ne '844368c1af773cbcbe828b0e78bcfb0dafaa9dcdde912b6
 }
 $executables = [ordered]@{}
 $exeHashes = [ordered]@{}
-foreach ($variant in @('grouped','packed')) {
+foreach ($variant in @('packed','inplace')) {
     $exe = Join-Path $inputDir "syntax-$variant.exe"
     $digest = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
     if ($digest -ne $manifest.executables[$variant].sha256) { throw "The transferred $variant executable differs." }
@@ -58,7 +58,7 @@ try {
 }
 
 $completed = [Collections.Generic.List[object]]::new()
-$schedule = @('grouped','packed','packed','grouped','packed','grouped','grouped','packed')
+$schedule = @('packed','inplace','inplace','packed','inplace','packed','packed','inplace')
 foreach ($round in 1..$schedule.Count) {
     $variant = $schedule[$round - 1]
     $executable = $executables[$variant]
