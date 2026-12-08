@@ -24,20 +24,28 @@ if (-not $fxc) { throw 'Windows SDK fxc.exe was not found.' }
 $env:PATH = "$(Split-Path -Parent $fxc);$env:PATH"
 
 if ($TestPair) {
+    $env:ROVE_PARTS_PER_WORKER_BENCH = '8'
     $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work 'pgo'
     Push-Location -LiteralPath $source
     try {
-        foreach ($count in @('2','4','8','12')) {
-            $env:ROVE_PARTS_PER_WORKER_BENCH = $count
+        foreach ($variant in @('rust','native')) {
+            $env:ROVE_CSHARP_FOLD_WALK = $variant
             & cargo --config $cm test --locked --no-fail-fast -p rove-syntax -p rove-lang-cs 2>&1 |
-                Tee-Object -FilePath (Join-Path $out "syntax-tests-$count.log") |
+                Tee-Object -FilePath (Join-Path $out "syntax-tests-$variant.log") |
                 Out-Host
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
-        Remove-Item Env:ROVE_PARTS_PER_WORKER_BENCH
+        Remove-Item Env:ROVE_PARTS_PER_WORKER_BENCH, Env:ROVE_CSHARP_FOLD_WALK
         exit 0
     } finally { Pop-Location }
 }
+
+$foldObject = Join-Path $work 'fold-walk.obj'
+$clang = Join-Path $env:ProgramFiles 'LLVM/bin/clang.exe'
+& $clang --target=x86_64-pc-windows-msvc -O2 -DNDEBUG "-I$core/include" "-I$core/src" -c (Join-Path $PSScriptRoot 'fold-walk.c') -o $foldObject
+if ($LASTEXITCODE -ne 0) { throw 'Could not compile the native fold traversal.' }
+(Get-FileHash -LiteralPath $foldObject).Hash.ToLowerInvariant() |
+    Set-Content -LiteralPath (Join-Path $out 'native-fold-object.sha256')
 
 $archiveHashes = [ordered]@{}
 $archiveArms = if ($OfficialBudget -or $ExportBenchmark) { @('pgo') } else { @('base','pgo') }
@@ -45,7 +53,7 @@ foreach ($arm in $archiveArms) {
     $dir = Join-Path $work $arm
     Push-Location -LiteralPath $dir
     try {
-        & lib.exe /nologo /out:tree-sitter.lib tree-sitter.obj (Join-Path $work 'mimalloc.obj')
+        & lib.exe /nologo /out:tree-sitter.lib tree-sitter.obj $foldObject (Join-Path $work 'mimalloc.obj')
         if ($LASTEXITCODE -ne 0) { throw "tree-sitter archive failed for $arm." }
         & lib.exe /nologo /out:tree-sitter-c-sharp.lib csharp-parser.obj csharp-scanner.obj
         if ($LASTEXITCODE -ne 0) { throw "C# grammar archive failed for $arm." }
@@ -138,6 +146,13 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Could not configure the diagnostic partition count.' }
         git --no-pager diff -- crates/rove-syntax/src/highlight/csharp_parts.rs |
             Set-Content -LiteralPath (Join-Path $out 'partition-planner.diff')
+        $foldSource = Join-Path $source 'crates/rove-syntax/src/highlight/folds.rs'
+        & python (Join-Path $PSScriptRoot 'configure-fold-walk.py') $foldSource
+        if ($LASTEXITCODE -ne 0) { throw 'Could not enable the native fold experiment.' }
+        git --no-pager diff -- crates/rove-syntax/src/highlight/folds.rs |
+            Set-Content -LiteralPath (Join-Path $out 'fold-walk.diff')
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fold-walk.c') -Destination (Join-Path $out 'fold-walk.c')
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fold-walk.rs') -Destination (Join-Path $out 'fold-walk.rs')
         $example = Join-Path $source 'xtask/examples/partition_fingerprint.rs'
         $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $example)
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'partition-fingerprint.rs') -Destination $example
@@ -170,19 +185,20 @@ debug = 2
         $digest = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
         $env:ROVE_TRACE_CSHARP_PLAN = '1'
         $env:ROVE_SYNTAX_TRACE = '1'
+        $env:ROVE_PARTS_PER_WORKER_BENCH = '8'
         try {
-            foreach ($count in @('2','4','8','12')) {
-                $env:ROVE_PARTS_PER_WORKER_BENCH = $count
-                & cargo --config $cm run --locked -p xtask --example partition_fingerprint --profile bench -- (Join-Path $work 'sample.cs') 2> (Join-Path $out "partition-plan-$count.log") |
-                    Tee-Object -FilePath (Join-Path $out "partition-fingerprint-$count.txt") | Out-Host
-                if ($LASTEXITCODE -ne 0) { throw "Partition correctness probe failed for $count." }
+            foreach ($variant in @('rust','native')) {
+                $env:ROVE_CSHARP_FOLD_WALK = $variant
+                & cargo --config $cm run --locked -p xtask --example partition_fingerprint --profile bench -- (Join-Path $work 'sample.cs') 2> (Join-Path $out "partition-plan-$variant.log") |
+                    Tee-Object -FilePath (Join-Path $out "partition-fingerprint-$variant.txt") | Out-Host
+                if ($LASTEXITCODE -ne 0) { throw "Fold correctness probe failed for $variant." }
+                $nativeUsed = Select-String -LiteralPath (Join-Path $out "partition-plan-$variant.log") -Quiet -SimpleMatch 'ROVE_NATIVE_FOLD executed'
+                if ($nativeUsed -ne ($variant -eq 'native')) { throw "Unexpected traversal for $variant." }
             }
-        } finally { Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE, Env:ROVE_PARTS_PER_WORKER_BENCH }
-        $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-2.txt')).Hash
-        foreach ($count in @('4','8','12')) {
-            if ((Get-FileHash -LiteralPath (Join-Path $out "partition-fingerprint-$count.txt")).Hash -ne $fingerprint) {
-                throw "Whole-document folds or tokens changed at $count partitions per worker."
-            }
+        } finally { Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE, Env:ROVE_PARTS_PER_WORKER_BENCH, Env:ROVE_CSHARP_FOLD_WALK }
+        $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-rust.txt')).Hash
+        if ((Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-native.txt')).Hash -ne $fingerprint) {
+            throw 'The native traversal changed whole-document folds or tokens.'
         }
         $buildEnvironment = Get-Content -LiteralPath (Join-Path $out 'environment.json') -Raw | ConvertFrom-Json
         if ($buildEnvironment.measurementSource -ne $env:GITHUB_SHA) { throw 'Unexpected build commit.' }

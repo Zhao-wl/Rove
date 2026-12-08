@@ -29,28 +29,30 @@ $environment = [ordered]@{
 }
 $environment | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'environment.json')
 
+$env:ROVE_PARTS_PER_WORKER_BENCH = '8'
 $env:ROVE_TRACE_CSHARP_PLAN = '1'
 $env:ROVE_SYNTAX_TRACE = '1'
 try {
-    foreach ($partsPerWorker in @('2','4','8','12')) {
-        $env:ROVE_PARTS_PER_WORKER_BENCH = $partsPerWorker
-        $traceLog = Join-Path $out "partition-plan-$partsPerWorker.log"
-        & $executable --test 'syntax/csharp_visible_1mb_unity' 1> (Join-Path $out "partition-check-$partsPerWorker.log") 2> $traceLog
+    foreach ($variant in @('rust','native')) {
+        $env:ROVE_CSHARP_FOLD_WALK = $variant
+        $traceLog = Join-Path $out "partition-plan-$variant.log"
+        & $executable --test 'syntax/csharp_visible_1mb_unity' 1> (Join-Path $out "partition-check-$variant.log") 2> $traceLog
         if ($LASTEXITCODE -ne 0 -or
             -not (Select-String -LiteralPath $traceLog -Quiet -Pattern 'ROVE_PLAN workers=') -or
             -not (Select-String -LiteralPath $traceLog -Quiet -SimpleMatch 'parse+fold+query (parallel parts)')) {
-            throw "Expected parallel parsing for $partsPerWorker parts per worker."
+            throw "Expected parallel parsing for $variant."
         }
+        $nativeUsed = Select-String -LiteralPath $traceLog -Quiet -SimpleMatch 'ROVE_NATIVE_FOLD executed'
+        if ($nativeUsed -ne ($variant -eq 'native')) { throw "Unexpected traversal for $variant." }
     }
 } finally {
-    Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE, Env:ROVE_PARTS_PER_WORKER_BENCH
+    Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE, Env:ROVE_CSHARP_FOLD_WALK
 }
 
 $completed = [Collections.Generic.List[object]]::new()
-# Every setting occupies each run position once and directly follows each other setting once.
-$schedule = @('2','4','12','8', '4','8','2','12', '8','12','4','2', '12','2','8','4')
+$schedule = @('rust','native','native','rust','native','rust','rust','native')
 foreach ($round in 1..$schedule.Count) {
-    $env:ROVE_PARTS_PER_WORKER_BENCH = $schedule[$round - 1]
+    $env:ROVE_CSHARP_FOLD_WALK = $schedule[$round - 1]
     $roundDir = Join-Path $out "round-$round"
     $null = New-Item -ItemType Directory -Path $roundDir
     $admissions = [Collections.Generic.List[object]]::new()
@@ -63,7 +65,7 @@ foreach ($round in 1..$schedule.Count) {
     $admissions.ToArray() | ConvertTo-Json -Depth 4 -AsArray |
         Set-Content -LiteralPath (Join-Path $roundDir 'admissions.json')
     if (-not $admitted) {
-        $completed.Add(@{ round=$round; partsPerWorker=$env:ROVE_PARTS_PER_WORKER_BENCH; status='not-started'; cpuBefore=$before })
+        $completed.Add(@{ round=$round; foldWalk=$env:ROVE_CSHARP_FOLD_WALK; partsPerWorker=$env:ROVE_PARTS_PER_WORKER_BENCH; status='not-started'; cpuBefore=$before })
         continue
     }
 
@@ -98,7 +100,7 @@ foreach ($round in 1..$schedule.Count) {
         throw "Samples or benchmark identity changed for round $round."
     }
     $completed.Add(@{
-        round=$round; partsPerWorker=$env:ROVE_PARTS_PER_WORKER_BENCH; status='measured'; startedUtc=$start
+        round=$round; foldWalk=$env:ROVE_CSHARP_FOLD_WALK; partsPerWorker=$env:ROVE_PARTS_PER_WORKER_BENCH; status='measured'; startedUtc=$start
         cpuBefore=$before; cpuAfter=$after; processWallMs=$wall.Elapsed.TotalMilliseconds
         meanMs=$estimate.mean.point_estimate / 1000000.0
     })
