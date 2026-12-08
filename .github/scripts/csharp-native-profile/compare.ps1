@@ -94,10 +94,15 @@ $arguments = @($trainFiles.FullName)
 & $trainer @arguments | Tee-Object -FilePath (Join-Path $out 'training.log')
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $profileRaw)) { throw 'Training profiles were not produced.' }
 Remove-Item Env:LLVM_PROFILE_FILE
-& $profdata merge -output=$profile $profileRaw
-if ($LASTEXITCODE -ne 0) { throw 'LLVM could not merge the collected training data.' }
-& $profdata show $profile | Set-Content -LiteralPath (Join-Path $out 'profile-summary.txt')
-if ($LASTEXITCODE -ne 0) { throw 'LLVM profile inspection failed.' }
+Push-Location -LiteralPath $work
+try {
+    & $profdata merge -o 'training.profdata' 'training.profraw'
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $profile -PathType Leaf)) {
+        throw 'LLVM could not write the merged training profile.'
+    }
+    & $profdata show 'training.profdata' | Set-Content -LiteralPath (Join-Path $out 'profile-summary.txt')
+    if ($LASTEXITCODE -ne 0) { throw 'LLVM profile inspection failed.' }
+} finally { Pop-Location }
 $builds = @{}
 foreach ($arm in @('base','pgo')) {
     $flags = if ($arm -eq 'pgo') { @("-fprofile-instr-use=$profile",'-Werror=profile-instr-out-of-date') } else { @() }
