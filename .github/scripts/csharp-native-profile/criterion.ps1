@@ -8,7 +8,7 @@ $cm = Join-Path $work 'native-profile.toml'
 $core = Join-Path $work 'tree-sitter-0.25.10'
 $grammar = Join-Path $work 'tree-sitter-c-sharp-0.23.5'
 $liveCriterion = Join-Path $source 'target/criterion/syntax/csharp_visible_1mb_unity/new'
-$experimentLibraries = [ordered]@{ grouped='pgo'; packed='pgo-packed' }
+$experimentLibraries = [ordered]@{ packed='pgo-packed'; timed='pgo-packed' }
 
 $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio/Installer/vswhere.exe'
 $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -49,7 +49,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not compile the native fold traversal.' 
     Set-Content -LiteralPath (Join-Path $out 'native-fold-object.sha256')
 
 $archiveHashes = [ordered]@{}
-$archiveArms = if ($ExportBenchmark) { @($experimentLibraries.Values) } elseif ($OfficialBudget) { @('pgo') } else { @('base','pgo') }
+$archiveArms = if ($ExportBenchmark) { @($experimentLibraries.Values | Select-Object -Unique) } elseif ($OfficialBudget) { @('pgo') } else { @('base','pgo') }
 foreach ($arm in $archiveArms) {
     $dir = Join-Path $work $arm
     Push-Location -LiteralPath $dir
@@ -166,6 +166,12 @@ try {
         $env:ROVE_CSHARP_FOLD_WALK = 'native'
         try {
             foreach ($variant in $experimentLibraries.Keys) {
+                if ($variant -eq 'timed') {
+                    & python (Join-Path $PSScriptRoot 'configure-partition-timing.py') $syntaxSource
+                    if ($LASTEXITCODE -ne 0) { throw 'Could not apply C# partition instrumentation.' }
+                    git --no-pager diff -- crates/rove-syntax/src/highlight/csharp_parts.rs |
+                        Set-Content -LiteralPath (Join-Path $out 'partition-timing.diff')
+                }
                 $library = $experimentLibraries[$variant]
                 $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work $library
                 $compiled = @(
@@ -192,11 +198,11 @@ try {
                 }
             }
         } finally { Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE, Env:ROVE_PARTS_PER_WORKER_BENCH, Env:ROVE_CSHARP_FOLD_WALK }
-        $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-grouped.txt')).Hash
+        $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-timed.txt')).Hash
         if ((Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-packed.txt')).Hash -ne $fingerprint) {
-            throw 'Packed lookup changed whole-document folds or tokens.'
+            throw 'Partition instrumentation changed whole-document folds or tokens.'
         }
-        if ($executables.grouped.sha256 -eq $executables.packed.sha256) { throw 'The packed executable did not change.' }
+        if ($executables.timed.sha256 -eq $executables.packed.sha256) { throw 'Partition instrumentation did not change the executable.' }
         $buildEnvironment = Get-Content -LiteralPath (Join-Path $out 'environment.json') -Raw | ConvertFrom-Json
         if ($buildEnvironment.measurementSource -ne $env:GITHUB_SHA) { throw 'Unexpected build commit.' }
         $manifest = [ordered]@{
@@ -211,6 +217,8 @@ try {
         }
         $manifest | ConvertTo-Json -Depth 5 |
             Set-Content -LiteralPath (Join-Path $exportDir 'benchmark-manifest.json')
+        $expectedPackedProfile = '6ad7c9f60ca50f93b14613263a9dfb20816b85e46ad5b4d9cf2e1cf23ce7ced7'
+        if ($manifest.packedProfileSha256 -ne $expectedPackedProfile) { throw 'Packed PGO profile differs from the previously measured baseline.' }
         exit 0
     }
 

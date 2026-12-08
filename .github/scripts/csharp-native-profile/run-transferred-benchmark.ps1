@@ -7,12 +7,13 @@ $manifestPath = Join-Path $inputDir 'benchmark-manifest.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
 if ($manifest.profileSha256 -ne '844368c1af773cbcbe828b0e78bcfb0dafaa9dcdde912b6bcead73feee2c7e50' -or
     $manifest.diagnosticSource -ne $env:GITHUB_SHA -or
-    $manifest.source -ne '9a4922d9f4e21bd303301dc0b500a24a64a4282c') {
+    $manifest.source -ne '9a4922d9f4e21bd303301dc0b500a24a64a4282c' -or
+    $manifest.packedProfileSha256 -ne '6ad7c9f60ca50f93b14613263a9dfb20816b85e46ad5b4d9cf2e1cf23ce7ced7') {
     throw 'The transferred benchmark pair does not match the pinned build.'
 }
 $executables = [ordered]@{}
 $exeHashes = [ordered]@{}
-foreach ($variant in @('grouped','packed')) {
+foreach ($variant in @('packed','timed')) {
     $exe = Join-Path $inputDir "syntax-$variant.exe"
     $digest = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
     if ($digest -ne $manifest.executables[$variant].sha256) { throw "The transferred $variant executable differs." }
@@ -58,7 +59,7 @@ try {
 }
 
 $completed = [Collections.Generic.List[object]]::new()
-$schedule = @('grouped','packed','packed','grouped','packed','grouped','grouped','packed')
+$schedule = @('packed','timed','timed','packed')
 foreach ($round in 1..$schedule.Count) {
     $variant = $schedule[$round - 1]
     $executable = $executables[$variant]
@@ -120,3 +121,28 @@ $completed.ToArray() | ConvertTo-Json -AsArray -Depth 6 |
 if (@($completed | Where-Object { $_.status -ne 'measured' }).Count) {
     throw 'At least one round did not reach the planned low-load start condition.'
 }
+
+# Compare instrumentation-disabled builds first. Measure enabled phases separately
+# so timestamping and writing the rows do not affect the paired benchmark estimates.
+$admissions = [Collections.Generic.List[object]]::new()
+$deadline = [DateTimeOffset]::UtcNow.AddSeconds($environment.admissionTimeoutSeconds)
+do {
+    $before = @(Get-RoveHostCpu -Samples 3)
+    $admissions.Add(@{ utc=[DateTimeOffset]::UtcNow.ToString('o'); cpuPercent=$before })
+    $admitted = ($before.Count -eq 3 -and ($before | Measure-Object -Maximum).Maximum -le $environment.admissionCpuMaxPercent)
+} while (-not $admitted -and [DateTimeOffset]::UtcNow -lt $deadline)
+if (-not $admitted) { throw 'The partition trace did not reach the planned low-load start condition.' }
+$traceArgs = @('--bench','--noplot','--profile-time','4','syntax/csharp_visible_1mb_unity')
+$traceLog = Join-Path $out 'partitions.log'
+$env:ROVE_CSHARP_PART_TRACE = '1'
+try {
+    & $executables.timed @traceArgs 1> (Join-Path $out 'trace-stdout.log') 2> $traceLog
+    if ($LASTEXITCODE -ne 0) { throw 'The partition trace did not finish.' }
+} finally { Remove-Item Env:ROVE_CSHARP_PART_TRACE }
+$batches = @(Select-String -LiteralPath $traceLog -Pattern '^ROVE_PART_BATCH ').Count
+$stages = @(Select-String -LiteralPath $traceLog -Pattern '^ROVE_PART_STAGE ').Count
+if ($batches -lt 20 -or $stages -lt 2 * $batches) { throw "Incomplete partition trace $batches/$stages." }
+[ordered]@{
+    lane=$env:ROVE_BENCHMARK_LANE; source=$env:GITHUB_SHA; executableSha256=$exeHashes.timed
+    traceArgs=$traceArgs; batches=$batches; stages=$stages; admissions=$admissions.ToArray()
+} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'trace-run.json')
