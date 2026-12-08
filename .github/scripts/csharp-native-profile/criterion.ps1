@@ -1,4 +1,4 @@
-param([switch] $OfficialBudget, [switch] $ExportBenchmark, [switch] $ExportSymbols)
+param([switch] $OfficialBudget, [switch] $ExportBenchmark, [switch] $ExportSymbols, [switch] $ReleaseDryRun)
 
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $env:RUNNER_TEMP 'rove-native-profile'
@@ -24,7 +24,7 @@ if (-not $fxc) { throw 'Windows SDK fxc.exe was not found.' }
 $env:PATH = "$(Split-Path -Parent $fxc);$env:PATH"
 
 $archiveHashes = [ordered]@{}
-$archiveArms = if ($OfficialBudget -or $ExportBenchmark) { @('pgo') } else { @('base','pgo') }
+$archiveArms = if ($OfficialBudget -or $ExportBenchmark -or $ReleaseDryRun) { @('pgo') } else { @('base','pgo') }
 foreach ($arm in $archiveArms) {
     $dir = Join-Path $work $arm
     Push-Location -LiteralPath $dir
@@ -109,6 +109,11 @@ try {
     if ([regex]::Matches($lock, $regex).Count -ne 2) { throw 'Expected exactly two pinned registry lock entries.' }
     Set-Content -LiteralPath Cargo.lock -NoNewline -Value ([regex]::Replace($lock, $regex, '$1'))
     git --no-pager diff -- Cargo.lock | Set-Content -LiteralPath (Join-Path $out 'lock-native-libraries.diff')
+
+    if ($ReleaseDryRun) {
+        & (Join-Path $PSScriptRoot 'release-dry-run.ps1') -Config $cm -ArtifactDirectory $out -LibraryDirectory (Join-Path $work 'pgo')
+        exit $LASTEXITCODE
+    }
 
     if ($OfficialBudget) {
         & (Join-Path $PSScriptRoot 'official-budget.ps1') -Config $cm -ArtifactDirectory $out `

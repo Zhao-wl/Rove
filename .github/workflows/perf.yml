@@ -7,71 +7,37 @@ permissions:
   actions: read
 
 jobs:
-  build:
-    name: Build one C# benchmark and matching symbols
+  package:
+    name: Verify the native parser in an unsigned Windows package
     runs-on: windows-latest
-    timeout-minutes: 40
-    outputs:
-      sha256: ${{ steps.executable.outputs.sha256 }}
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - name: Fetch the pinned product source
+        shell: pwsh
+        run: git fetch --depth=1 origin 9a4922d9f4e21bd303301dc0b500a24a64a4282c
       - uses: actions/download-artifact@v4
         with:
           name: csharp-combined-pgo
           path: profile-input
           run-id: 48066830138
           github-token: ${{ github.token }}
-      - name: Rebuild the pinned PGO libraries
-        shell: pwsh
-        run: .github/scripts/csharp-native-profile/compare.ps1 -PinnedProfile profile-input/training.profdata -ExportSymbols
-      - name: Compile the original benchmark once
-        id: executable
-        shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -ExportBenchmark -ExportSymbols
-      - uses: actions/upload-artifact@v4
+      - uses: actions/setup-dotnet@v4
         with:
-          name: original-csharp-benchmark
-          path: portable-benchmark/
-          if-no-files-found: error
-          retention-days: 30
+          dotnet-version: 9.0.x
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+      - name: Rebuild the pinned parser
+        shell: pwsh
+        run: .github/scripts/csharp-native-profile/compare.ps1 -PinnedProfile profile-input/training.profdata
+      - name: Build and verify packages with cargo xtask
+        shell: pwsh
+        run: .github/scripts/csharp-native-profile/criterion.ps1 -ReleaseDryRun
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: original-csharp-benchmark-build
+          name: unsigned-native-package-diagnostic
           path: profile-results/
-          if-no-files-found: error
-          retention-days: 30
-  bench:
-    name: Time and profile shared C# benchmark (${{ matrix.lane }})
-    needs: build
-    runs-on: windows-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [windows-a, windows-b, windows-c, windows-d]
-    env:
-      ROVE_BENCHMARK_LANE: ${{ matrix.lane }}
-      ROVE_BENCHMARK_SHA256: ${{ needs.build.outputs.sha256 }}
-      ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: original-csharp-benchmark
-          path: portable-benchmark
-      - name: Replay the unchanged benchmark
-        shell: pwsh
-        run: .github/scripts/csharp-native-profile/run-transferred-benchmark.ps1
-      - name: Collect CPU samples separately from budget timing
-        shell: pwsh
-        run: .github/scripts/csharp-cpu-profile/profile-transferred.ps1
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: original-csharp-result-${{ matrix.lane }}
-          path: portable-results/
           if-no-files-found: error
           retention-days: 30
