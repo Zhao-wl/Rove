@@ -1032,3 +1032,138 @@ fn a_file_deleted_while_backed_up_restores_as_a_deleted_tab(cx: &mut TestAppCont
         "恢复后保存会清理原备份"
     );
 }
+
+mod rc_v050_transition {
+    use super::*;
+
+    fn launch<'a>(
+        cx: &'a mut TestAppContext,
+        project: &Path,
+        state: &Path,
+        user: &Path,
+        layout: LayoutStore,
+    ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+        let mut options = SettingsOptions::new(user, user.join("backup"));
+        options.watch = None;
+        let settings = Arc::new(SettingsService::open(
+            options,
+            crate::app_settings::registry().unwrap(),
+        ));
+        let project = project.to_owned();
+        let (view, window) = cx.add_window_view(|_, cx| {
+            let mut view =
+                Workbench::with_settings(project, Instant::now(), layout, settings, cx).unwrap();
+            view.start_hot_exit_in(state, cx);
+            view
+        });
+        settle(window);
+        (view, window)
+    }
+
+    #[gpui::test]
+    fn observes_v050_close_and_v100_reopen_with_shared_workspace_state(cx: &mut TestAppContext) {
+        let stage =
+            std::env::var("ROVE_RC_TRANSITION_STAGE").expect("diagnostic stage is required");
+        let root = PathBuf::from(
+            std::env::var_os("ROVE_RC_TRANSITION_DIR")
+                .expect("isolated diagnostic root is required"),
+        );
+        assert!(matches!(stage.as_str(), "v0.5.0-close" | "v1.0-reopen"));
+        for scenario in ["mixed", "all-clean"] {
+            let directory = root.join(scenario);
+            let project = directory.join("project");
+            let state = directory.join("state");
+            let user = directory.join("user");
+            let dirty = project.join("dirty.txt");
+            let saved = project.join("saved.txt");
+            let layout = LayoutStore::with_base(Some(directory.join("layout")), &project);
+            let layout_path = layout.layout_path().unwrap();
+            let store = BackupStore::new(&state, &project);
+            let mixed = scenario == "mixed";
+            let expected_before = vec![
+                ("dirty.txt".to_owned(), false, mixed),
+                ("saved.txt".to_owned(), true, false),
+            ];
+            let settings = "{\"files.hotExit\":\"onExit\"}";
+            if stage == "v0.5.0-close" {
+                std::fs::create_dir_all(&project).unwrap();
+                std::fs::create_dir_all(&user).unwrap();
+                std::fs::write(user.join("settings.json"), settings).unwrap();
+                std::fs::write(&dirty, "original contents\n").unwrap();
+                std::fs::write(&saved, "saved contents\n").unwrap();
+                std::fs::create_dir_all(layout_path.parent().unwrap()).unwrap();
+                std::fs::write(
+                    &layout_path,
+                    br#"{"version":1,"sideBar":{"visible":false,"width":351}}"#,
+                )
+                .unwrap();
+                let (view, window) = launch(cx, &project, &state, &user, layout.clone());
+                let source = open_file(&view, window, "dirty.txt");
+                if mixed {
+                    window.simulate_input("X");
+                    settle(window);
+                    assert_eq!(shown_text(&source, window), "Xoriginal contents\n");
+                }
+                open_file(&view, window, "saved.txt");
+                let before = tabs(&view, window);
+                assert_eq!(before, expected_before);
+                assert!(quit(&view, window));
+                window.update(|window, _| window.remove_window());
+                window.run_until_parked();
+                assert_eq!(store.backups().len(), usize::from(mixed));
+                assert_eq!(store.session_path().is_file(), mixed);
+                if mixed {
+                    assert!(store.session().clean_exit);
+                }
+                eprintln!(
+                    "RC_TRANSITION {}",
+                    serde_json::json!({
+                        "stage": stage, "scenario": scenario, "tabs": before,
+                        "backupCount": store.backups().len(),
+                        "sessionExists": store.session_path().is_file(),
+                    })
+                );
+            } else {
+                assert_eq!(store.backups().len(), usize::from(mixed));
+                assert_eq!(store.session_path().is_file(), mixed);
+                let (view, window) = launch(cx, &project, &state, &user, layout.clone());
+                let after = tabs(&view, window);
+                let expected_after = if mixed {
+                    vec![("dirty.txt".to_owned(), true, true)]
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(after, expected_after, "observed legacy upgrade migration");
+                let restored = if mixed {
+                    let source = view.read_with(window, |v, _| v.code_view().clone());
+                    Some(shown_text(&source, window))
+                } else {
+                    None
+                };
+                if mixed {
+                    assert_eq!(restored.as_deref(), Some("Xoriginal contents\n"));
+                }
+                eprintln!(
+                    "RC_TRANSITION {}",
+                    serde_json::json!({
+                        "stage": stage, "scenario": scenario, "tabs": after,
+                        "restoredText": restored,
+                    })
+                );
+                window.update(|window, _| window.remove_window());
+                window.run_until_parked();
+            }
+            assert_eq!(
+                std::fs::read_to_string(&dirty).unwrap(),
+                "original contents\n"
+            );
+            assert_eq!(std::fs::read_to_string(&saved).unwrap(), "saved contents\n");
+            assert_eq!(
+                std::fs::read_to_string(user.join("settings.json")).unwrap(),
+                settings
+            );
+            assert_eq!(layout.load().sidebar_width, 351.0);
+            assert!(!layout.load().sidebar_visible);
+        }
+    }
+}
