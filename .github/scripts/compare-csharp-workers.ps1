@@ -19,12 +19,17 @@ if (-not $fxc) { throw 'The Windows SDK shader compiler is missing.' }
 $env:PATH = "$(Split-Path -Parent $fxc);$env:PATH"
 $case = 'syntax/csharp_visible_1mb_unity'
 $env:ROVE_PERF_MACHINE_NOTE = 'GitHub Actions windows-latest, paired C# worker measurement'
+if ([Environment]::ProcessorCount -lt 4) {
+    throw 'This paired scheduling diagnostic requires at least four logical processors.'
+}
 $settings = [ordered]@{
     reference = $reference
     source = $head
     originalBenchmarkGitBlob = $actual
     originalBenchmarkFileSha256 = (Get-FileHash -LiteralPath 'xtask/benches/syntax.rs').Hash.ToLowerInvariant()
     benchmark = $case
+    normalGrammarPartitionCount = 8
+    comparison = '2 versus 4 workers; both modes use scoped helpers and identical partitions'
     processors = [Environment]::ProcessorCount
     cpu = @(Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors)
     os = @(Get-CimInstance Win32_OperatingSystem | Select-Object Caption,BuildNumber)
@@ -46,7 +51,7 @@ $settings['benchmarkExeSha256'] = (Get-FileHash -LiteralPath $benchmark).Hash.To
 $settings | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'environment.json')
 
 $round = 0
-$summary = foreach ($mode in @('scoped','reuse','reuse','scoped','reuse','scoped','scoped','reuse')) {
+$summary = foreach ($mode in @('cap4','cap2','cap2','cap4','cap2','cap4','cap4','cap2')) {
     $round++
     $env:ROVE_DIAG_CSHARP_WORKERS = $mode
     $cpu = @((Get-CimInstance Win32_Processor).LoadPercentage)
@@ -57,8 +62,9 @@ $summary = foreach ($mode in @('scoped','reuse','reuse','scoped','reuse','scoped
         Tee-Object -FilePath $log |
         Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Original Criterion case failed in round $round." }
-    $marker = @(Select-String -LiteralPath $log -SimpleMatch 'rove-syntax: reusable C# executor initialized')
-    if ($marker.Count -ne [int]($mode -eq 'reuse')) { throw "The selected executor did not run exactly once in round $round." }
+    $expectedWorkers = [int]$mode.Substring(3)
+    $marker = @(Select-String -LiteralPath $log -SimpleMatch "rove-syntax: controlled C# partitions=8, workers=$expectedWorkers")
+    if ($marker.Count -ne 1) { throw "The requested worker cap and partition count were not observed in round $round." }
     $criterion = Join-Path $env:GITHUB_WORKSPACE 'target/criterion/syntax/csharp_visible_1mb_unity/new'
     foreach ($file in @('benchmark.json','sample.json','estimates.json','tukey.json')) {
         Copy-Item -LiteralPath (Join-Path $criterion $file) -Destination $dest
@@ -70,7 +76,7 @@ $summary = foreach ($mode in @('scoped','reuse','reuse','scoped','reuse','scoped
 }
 $summary | ConvertTo-Json -Depth 6 | Tee-Object -FilePath (Join-Path $out 'rounds.json')
 
-foreach ($mode in @('scoped','reuse')) {
+foreach ($mode in @('cap4','cap2')) {
     $env:ROVE_DIAG_CSHARP_WORKERS = $mode
     $env:ROVE_SYNTAX_TRACE = '1'
     & $benchmark --test --noplot $case 2>&1 |

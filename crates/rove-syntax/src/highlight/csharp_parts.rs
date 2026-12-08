@@ -33,6 +33,16 @@ const MAX_THREADS: usize = 16;
 const PARTS_PER_WORKER: usize = 2;
 const MIN_PART: usize = 16 * 1024;
 
+/// Diagnostic only: compare exactly eight identical partitions at different concurrency.
+static DIAGNOSTIC_WORKER_CAP: LazyLock<Option<usize>> =
+    LazyLock::new(
+        || match std::env::var("ROVE_DIAG_CSHARP_WORKERS").as_deref() {
+            Ok("cap2") => Some(2),
+            Ok("cap4") => Some(4),
+            _ => None,
+        },
+    );
+
 /// Threads that partitioned parsing may use across all documents of one pool.
 /// Each analysis takes what is free (at least two) and returns it when done, so
 /// concurrent documents share the machine instead of serialising on a global flag.
@@ -54,11 +64,10 @@ impl WorkerPool {
     /// Process-wide pool sized to the hardware threads (at most 16).
     pub fn shared() -> Arc<Self> {
         static SHARED: LazyLock<Arc<WorkerPool>> = LazyLock::new(|| {
-            WorkerPool::new(
-                thread::available_parallelism()
-                    .map_or(1, |n| n.get())
-                    .min(MAX_THREADS),
-            )
+            let available = thread::available_parallelism()
+                .map_or(1, |n| n.get())
+                .min(MAX_THREADS);
+            WorkerPool::new(available.min(DIAGNOSTIC_WORKER_CAP.unwrap_or(available)))
         });
         SHARED.clone()
     }
@@ -320,9 +329,24 @@ fn parse_parts(
     let Some(layout) = scan(text.as_bytes(), work)? else {
         return Ok(None);
     };
-    let Some(plan) = plan(text.as_bytes(), &layout, permit.workers * PARTS_PER_WORKER) else {
+    let part_count = if DIAGNOSTIC_WORKER_CAP.is_some() && source.len() == 1_000_000 {
+        8
+    } else {
+        permit.workers * PARTS_PER_WORKER
+    };
+    let Some(plan) = plan(text.as_bytes(), &layout, part_count) else {
         return Ok(None);
     };
+    if DIAGNOSTIC_WORKER_CAP.is_some() && source.len() == 1_000_000 {
+        static PRINT: std::sync::Once = std::sync::Once::new();
+        PRINT.call_once(|| {
+            eprintln!(
+                "rove-syntax: controlled C# partitions={}, workers={}",
+                plan.chunks.len(),
+                permit.workers
+            );
+        });
+    }
     let container = layout.container;
     let len = source.len();
     let covered = wanted.map_or(0..len, |range| range.start.min(len)..range.end.min(len));
