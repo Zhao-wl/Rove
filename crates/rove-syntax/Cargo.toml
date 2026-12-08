@@ -23,6 +23,7 @@ tree-sitter-lua = "0.5"
 tree-sitter-proto = "0.6"
 globset = "0.4"
 memchr.workspace = true
+rayon.workspace = true
 
 [build-dependencies]
 cc = "1"

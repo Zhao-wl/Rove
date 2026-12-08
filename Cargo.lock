@@ -4534,6 +4534,7 @@ dependencies = [
  "globset",
  "jsonc-parser",
  "memchr",
+ "rayon",
  "rove-base",
  "rove-buffer",
  "rove-config",

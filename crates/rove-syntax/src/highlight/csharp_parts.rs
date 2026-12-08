@@ -20,7 +20,7 @@ use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Arc, LazyLock,
+        Arc, LazyLock, OnceLock,
     },
     thread,
 };
@@ -38,12 +38,16 @@ const MIN_PART: usize = 16 * 1024;
 /// concurrent documents share the machine instead of serialising on a global flag.
 pub struct WorkerPool {
     free: AtomicUsize,
+    capacity: usize,
+    executor: OnceLock<Option<rayon::ThreadPool>>,
 }
 
 impl WorkerPool {
     pub fn new(threads: usize) -> Arc<Self> {
         Arc::new(Self {
             free: AtomicUsize::new(threads),
+            capacity: threads,
+            executor: OnceLock::new(),
         })
     }
 
@@ -57,6 +61,27 @@ impl WorkerPool {
             )
         });
         SHARED.clone()
+    }
+
+    /// Lazily start the helper threads when the first large document needs them.
+    fn reusable_executor(&self) -> Option<&rayon::ThreadPool> {
+        self.executor
+            .get_or_init(|| {
+                let executor = rayon::ThreadPoolBuilder::new()
+                    .num_threads(self.capacity - 1)
+                    .thread_name(|index| format!("rove-csharp-{index}"))
+                    .build()
+                    .ok();
+                if executor.is_some() {
+                    eprintln!("rove-syntax: reusable C# executor initialized");
+                }
+                executor;
+                if executor.is_some() {
+                    eprintln!("rove-syntax: reusable C# executor initialized");
+                }
+                executor
+            })
+            .as_ref()
     }
 
     pub(super) fn acquire(&self, want: usize) -> Option<Permit<'_>> {
@@ -87,6 +112,23 @@ impl WorkerPool {
 pub(super) struct Permit<'a> {
     pool: &'a WorkerPool,
     pub(super) workers: usize,
+}
+
+impl Permit<'_> {
+    fn map<T: Sync, U: Send>(
+        &self,
+        items: &[T],
+        read: impl Fn(&T) -> Result<U> + Sync,
+    ) -> Result<Vec<U>> {
+        static REUSE: LazyLock<bool> =
+            LazyLock::new(|| std::env::var("ROVE_DIAG_CSHARP_WORKERS").as_deref() == Ok("reuse"));
+        let executor = if *REUSE && items.len() > 1 {
+            self.pool.reusable_executor()
+        } else {
+            None
+        };
+        parallel_map(items, self.workers, executor, read)
+    }
 }
 
 impl Drop for Permit<'_> {
@@ -269,12 +311,12 @@ pub(super) fn try_parse(
     let Some(permit) = pool.acquire(want) else {
         return Ok(None);
     };
-    parse_parts(source, permit.workers, wanted, work)
+    parse_parts(source, &permit, wanted, work)
 }
 
 fn parse_parts(
     source: &Source,
-    workers: usize,
+    permit: &Permit<'_>,
     wanted: Option<Range<usize>>,
     work: &Work<'_>,
 ) -> Result<Option<Parsed>> {
@@ -282,13 +324,13 @@ fn parse_parts(
     let Some(layout) = scan(text.as_bytes(), work)? else {
         return Ok(None);
     };
-    let Some(plan) = plan(text.as_bytes(), &layout, workers * PARTS_PER_WORKER) else {
+    let Some(plan) = plan(text.as_bytes(), &layout, permit.workers * PARTS_PER_WORKER) else {
         return Ok(None);
     };
     let container = layout.container;
     let len = source.len();
     let covered = wanted.map_or(0..len, |range| range.start.min(len)..range.end.min(len));
-    let parsed = parallel_map(&plan.chunks, workers, |chunk| {
+    let parsed = permit.map(&plan.chunks, |chunk| {
         let tree = Grammar::Csharp.parse_ranges(source, &chunk.included, None, work)?;
         if !is_independent(&tree, plan.header_end, plan.footer_start, container) {
             return Ok(None);
@@ -369,7 +411,7 @@ pub(super) fn capture(
         .then(|| pool.and_then(|pool| pool.acquire(relevant.len())))
         .flatten();
     let captures = match &permit {
-        Some(permit) => parallel_map(&relevant, permit.workers, read)?,
+        Some(permit) => permit.map(&relevant, read)?,
         None => relevant.iter().map(read).collect::<Result<Vec<_>>>()?,
     };
     output.reserve(captures.iter().map(Vec::len).sum());
@@ -403,7 +445,7 @@ pub(super) fn fold_nodes(
         .then(|| pool.and_then(|pool| pool.acquire(relevant.len())))
         .flatten();
     let nodes = match &permit {
-        Some(permit) => parallel_map(&relevant, permit.workers, read)?,
+        Some(permit) => permit.map(&relevant, read)?,
         None => relevant.iter().map(read).collect::<Result<Vec<_>>>()?,
     };
     output.reserve(nodes.iter().map(Vec::len).sum());
@@ -426,6 +468,7 @@ fn panic_message(payload: &(dyn Any + Send)) -> String {
 fn parallel_map<T: Sync, U: Send>(
     items: &[T],
     workers: usize,
+    executor: Option<&rayon::ThreadPool>,
     read: impl Fn(&T) -> Result<U> + Sync,
 ) -> Result<Vec<U>> {
     let next = AtomicUsize::new(0);
@@ -452,26 +495,40 @@ fn parallel_map<T: Sync, U: Send>(
             }
         }
     };
-    let mut results: Vec<(usize, Result<U>)> = thread::scope(|scope| {
-        let helpers: Vec<_> = (1..workers.min(items.len()))
-            .filter_map(|_| thread::Builder::new().spawn_scoped(scope, run).ok())
-            .collect();
-        let mut all = run();
-        for helper in helpers {
-            // `run` catches panics, so a join error cannot carry an analysis panic.
-            match helper.join() {
-                Ok(done) => all.extend(done),
-                Err(payload) => {
-                    eprintln!(
-                        "rove-syntax: C# part worker failed: {}",
-                        panic_message(payload.as_ref())
-                    );
-                    all.push((usize::MAX, Err(Error::NotReady)));
+    let mut results: Vec<(usize, Result<U>)> = if let Some(executor) = executor {
+        let mut slots: Vec<_> = (0..workers.min(items.len())).map(|_| Vec::new()).collect();
+        let Some((caller, helpers)) = slots.split_first_mut() else {
+            return Ok(Vec::new());
+        };
+        executor.in_place_scope(|scope| {
+            for slot in helpers {
+                scope.spawn(move |_| *slot = run());
+            }
+            *caller = run();
+        });
+        slots.into_iter().flatten().collect()
+    } else {
+        thread::scope(|scope| {
+            let helpers: Vec<_> = (1..workers.min(items.len()))
+                .filter_map(|_| thread::Builder::new().spawn_scoped(scope, run).ok())
+                .collect();
+            let mut all = run();
+            for helper in helpers {
+                // `run` catches panics, so a join error cannot carry an analysis panic.
+                match helper.join() {
+                    Ok(done) => all.extend(done),
+                    Err(payload) => {
+                        eprintln!(
+                            "rove-syntax: C# part worker failed: {}",
+                            panic_message(payload.as_ref())
+                        );
+                        all.push((usize::MAX, Err(Error::NotReady)));
+                    }
                 }
             }
-        }
-        all
-    });
+            all
+        })
+    };
     if let Some(error) = results.iter().find_map(|(_, r)| r.as_ref().err()) {
         return Err(error.clone());
     }
@@ -1079,9 +1136,35 @@ mod tests {
     }
 
     #[test]
+    fn reusable_worker_keeps_its_identity_across_jobs() {
+        let pool = WorkerPool::new(2);
+        let executor = pool.reusable_executor().unwrap();
+        let caller = thread::current().id();
+        let two_threads = || {
+            let barrier = std::sync::Barrier::new(2);
+            let ids = parallel_map(&[0, 1], 2, Some(executor), |_| {
+                barrier.wait();
+                Ok(thread::current().id())
+            })
+            .unwrap();
+            assert!(ids.contains(&caller));
+            ids.into_iter().find(|id| *id != caller).unwrap()
+        };
+
+        assert_eq!(two_threads(), two_threads());
+        assert!(matches!(
+            parallel_map(&[0, 1], 2, Some(executor), |_| -> Result<()> {
+                panic!("deliberate reusable worker failure");
+            }),
+            Err(Error::NotReady)
+        ));
+        assert_eq!(two_threads(), two_threads());
+    }
+
+    #[test]
     fn panics_return_a_service_error_and_keep_the_message() {
         for failed in [0, 1] {
-            let result = parallel_map(&[0, 1, 2], 3, |worker| {
+            let result = parallel_map(&[0, 1, 2], 3, None, |worker| {
                 assert_ne!(*worker, failed, "deliberate worker failure");
                 Ok(*worker)
             });
@@ -1090,7 +1173,7 @@ mod tests {
         let payload = catch_unwind(|| panic!("detail {}", 7)).unwrap_err();
         assert_eq!(panic_message(payload.as_ref()), "detail 7");
         assert_eq!(
-            parallel_map(&[1, 2, 3], 2, |n| Ok(n * 2)),
+            parallel_map(&[1, 2, 3], 2, None, |n| Ok(n * 2)),
             Ok(vec![2, 4, 6])
         );
     }
