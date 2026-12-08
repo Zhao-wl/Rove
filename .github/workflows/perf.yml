@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   signed-peek:
-    name: 签名候选 C# 速览实窗着色
+    name: 关闭粘性滚动后的速览跳转对照
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -91,6 +91,7 @@ jobs:
             'rove.index.enabled' = $true
             'rove.index.cacheDir' = $cache
             'references.preferredLocation' = 'peek'
+            'editor.stickyScroll.enabled' = $false
             'editor.semanticHighlighting.enabled' = $true
             'editor.semanticTokenColorCustomizations' = @{ rules = @{ enum = '#14D8FE'; enumMember = '#FF42AB' } }
             'workbench.colorCustomizations' = @{
@@ -328,7 +329,7 @@ jobs:
               $app.Dispose()
             }
             [ordered]@{ candidateCommit=$commit; exeSha256=$exeHash; componentArchiveSha256=$componentSha;
-              indexSummary=$indexSummary; os=[Environment]::OSVersion.ToString(); session=[Diagnostics.Process]::GetCurrentProcess().SessionId;
+              stickyScrollEnabled=$userSettings['editor.stickyScroll.enabled']; indexSummary=$indexSummary; os=[Environment]::OSVersion.ToString(); session=[Diagnostics.Process]::GetCurrentProcess().SessionId;
               failure=$failure; observations=$observations.ToArray()
             } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $output 'receipt.json')
           }
