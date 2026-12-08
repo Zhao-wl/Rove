@@ -86,10 +86,15 @@ $mi = Join-Path $work "$miPackage/c_src/mimalloc/v3"
 $miObj = Join-Path $work 'mimalloc.obj'
 & cl.exe /nologo /c /TP /std:c++17 /Zc:__cplusplus /utf-8 /MD /O2 /DNDEBUG /DMI_DEBUG=0 /DMI_BUILD_RELEASE "/I$mi/include" "/I$mi/src" (Join-Path $mi 'src/static.c') "/Fo:$miObj"
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile mimalloc.' }
+$trainingAllocator = Join-Path $work 'mimalloc-training.obj'
+# This Clang distribution's instrumentation runtime links the static CRT.
+& cl.exe /nologo /c /TP /std:c++17 /Zc:__cplusplus /utf-8 /MT /O2 /DNDEBUG /DMI_DEBUG=0 /DMI_BUILD_RELEASE "/I$mi/include" "/I$mi/src" (Join-Path $mi 'src/static.c') "/Fo:$trainingAllocator"
+if ($LASTEXITCODE -ne 0) { throw 'Could not compile mimalloc for LLVM instrumentation.' }
 [ordered]@{
     package = $miPackage
     archiveSha256 = $miSha
     objectSha256 = (Get-FileHash -LiteralPath $miObj).Hash.ToLowerInvariant()
+    trainingObjectSha256 = (Get-FileHash -LiteralPath $trainingAllocator).Hash.ToLowerInvariant()
     originalAllocatorSha256 = (Get-FileHash -LiteralPath $originalCopy).Hash.ToLowerInvariant()
     selectedAllocatorSha256 = (Get-FileHash -LiteralPath $allocSource).Hash.ToLowerInvariant()
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'native-allocator-pins.json')
@@ -99,7 +104,7 @@ $native = @(
     @{ name='csharp-parser'; path=(Join-Path $grammar 'src/parser.c') },
     @{ name='csharp-scanner'; path=(Join-Path $grammar 'src/scanner.c') }
 )
-$cc = @('--target=x86_64-pc-windows-msvc', '-fms-runtime-lib=dll', '-O2', '-DNDEBUG', '-D_POSIX_C_SOURCE=200112L',
+$cc = @('--target=x86_64-pc-windows-msvc', '-O2', '-DNDEBUG', '-D_POSIX_C_SOURCE=200112L',
     '-D_DEFAULT_SOURCE', '-D_DARWIN_C_SOURCE', "-I$core/include", "-I$core/src", "-I$core/wasm", "-I$grammar/src", "-I$mi/include")
 $windowsLibraries = @('-ladvapi32','-lbcrypt','-lshell32','-lpsapi','-luser32')
 $trainFiles = @(Get-ChildItem -LiteralPath (Join-Path $source 'tools/rove-indexer-cs') -File -Filter '*.cs' | Sort-Object Name)
@@ -130,7 +135,7 @@ function Build-Native([string] $Arm, [string[]] $Flags) {
 }
 $instrumented = @(Build-Native 'instrumented' @('-fprofile-instr-generate'))
 $trainer = Join-Path $work 'trainer.exe'
-& $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented $miObj -fprofile-instr-generate @windowsLibraries -o $trainer
+& $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented $trainingAllocator -fprofile-instr-generate @windowsLibraries -o $trainer
 if ($LASTEXITCODE -ne 0) { throw 'Profile training binary failed to link.' }
 $profileRaw = Join-Path $work 'training.profraw'
 $mergedProfile = Join-Path $work 'training.profdata'
@@ -150,11 +155,11 @@ try {
 } finally { Pop-Location }
 $builds = @{}
 foreach ($arm in @('base','pgo')) {
-    $flags = @("-fprofile-instr-use=$mergedProfile", '-Werror=profile-instr-out-of-date')
+    $flags = @('-fms-runtime-lib=dll', "-fprofile-instr-use=$mergedProfile", '-Werror=profile-instr-out-of-date')
     if ($arm -eq 'pgo') { $flags += '-O3' }
     $objects = @(Build-Native $arm $flags)
     $exe = Join-Path (Join-Path $work $arm) 'parse.exe'
-    & $clang @cc (Join-Path $scriptRoot 'input-abba/input.c') @objects $miObj @windowsLibraries -o $exe
+    & $clang @cc -fms-runtime-lib=dll (Join-Path $scriptRoot 'input-abba/input.c') @objects $miObj @windowsLibraries -o $exe
     if ($LASTEXITCODE -ne 0) { throw "Comparison binary link failed for $arm." }
     $builds[$arm] = $exe
 }
