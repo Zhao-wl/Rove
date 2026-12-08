@@ -306,7 +306,7 @@ impl Grammar {
         }
     }
 
-    fn parser(self) -> Parser {
+    pub(super) fn parser(self) -> Parser {
         let mut parser = Parser::new();
         parser
             .set_language(&self.language())
@@ -326,11 +326,20 @@ impl Grammar {
         previous: Option<&Tree>,
         work: &Work<'_>,
     ) -> Result<Tree> {
-        let mut parser = self.parser();
+        Self::parse_ranges_with(&mut self.parser(), source, ranges, previous, work)
+    }
+
+    pub(super) fn parse_ranges_with(
+        parser: &mut Parser,
+        source: &Source,
+        ranges: &[TreeRange],
+        previous: Option<&Tree>,
+        work: &Work<'_>,
+    ) -> Result<Tree> {
         parser
             .set_included_ranges(ranges)
             .map_err(|_| Error::InvalidInput)?;
-        parse(&mut parser, source, previous, work)
+        parse(parser, source, previous, work)
     }
 
     /// Reparse a lexeme in isolation only when the surrounding parse is provably unchanged.

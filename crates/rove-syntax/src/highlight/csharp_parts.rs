@@ -292,24 +292,30 @@ fn parse_parts(
     let prune_single_line = memchr::memchr_iter(b'\r', text.as_bytes())
         .all(|offset| text.as_bytes().get(offset + 1) == Some(&b'\n'));
     let covered = wanted.map_or(0..len, |range| range.start.min(len)..range.end.min(len));
-    let parsed = parallel_map(&plan.chunks, workers, |chunk| {
-        let tree = Grammar::Csharp.parse_ranges(source, &chunk.included, None, work)?;
-        if !is_independent(&tree, plan.header_end, plan.footer_start, container) {
-            return Ok(None);
-        }
-        let mut captures = Vec::new();
-        let scan = covered.start.max(chunk.span.start)..covered.end.min(chunk.span.end);
-        if !scan.is_empty() {
-            Grammar::Csharp.capture(&tree, source, scan, &mut captures, work)?;
-            captures.retain(|capture| chunk.span.contains(&capture.start));
-            sort_captures(&mut captures);
-        }
-        let mut folds = Vec::new();
-        if !super::folds::csharp_nodes(&tree, &fold_span, &mut folds, work, prune_single_line)? {
-            Grammar::Csharp.fold_nodes(&tree, source, fold_span.clone(), &mut folds, work)?;
-        }
-        Ok(Some((tree, captures, folds)))
-    })?;
+    let parsed = parallel_map(
+        &plan.chunks,
+        workers,
+        || Grammar::Csharp.parser(),
+        |chunk, parser| {
+            let tree = Grammar::parse_ranges_with(parser, source, &chunk.included, None, work)?;
+            if !is_independent(&tree, plan.header_end, plan.footer_start, container) {
+                return Ok(None);
+            }
+            let mut captures = Vec::new();
+            let scan = covered.start.max(chunk.span.start)..covered.end.min(chunk.span.end);
+            if !scan.is_empty() {
+                Grammar::Csharp.capture(&tree, source, scan, &mut captures, work)?;
+                captures.retain(|capture| chunk.span.contains(&capture.start));
+                sort_captures(&mut captures);
+            }
+            let mut folds = Vec::new();
+            if !super::folds::csharp_nodes(&tree, &fold_span, &mut folds, work, prune_single_line)?
+            {
+                Grammar::Csharp.fold_nodes(&tree, source, fold_span.clone(), &mut folds, work)?;
+            }
+            Ok(Some((tree, captures, folds)))
+        },
+    )?;
     let mut parts = Vec::with_capacity(parsed.len());
     let mut highlights = Vec::with_capacity(parsed.iter().flatten().map(|(_, c, _)| c.len()).sum());
     let mut folds = Vec::with_capacity(parsed.iter().flatten().map(|(_, _, f)| f.len()).sum());
@@ -375,7 +381,7 @@ pub(super) fn capture(
         .then(|| pool.and_then(|pool| pool.acquire(relevant.len())))
         .flatten();
     let captures = match &permit {
-        Some(permit) => parallel_map(&relevant, permit.workers, read)?,
+        Some(permit) => parallel_map(&relevant, permit.workers, || (), |item, _| read(item))?,
         None => relevant.iter().map(read).collect::<Result<Vec<_>>>()?,
     };
     output.reserve(captures.iter().map(Vec::len).sum());
@@ -409,7 +415,7 @@ pub(super) fn fold_nodes(
         .then(|| pool.and_then(|pool| pool.acquire(relevant.len())))
         .flatten();
     let nodes = match &permit {
-        Some(permit) => parallel_map(&relevant, permit.workers, read)?,
+        Some(permit) => parallel_map(&relevant, permit.workers, || (), |item, _| read(item))?,
         None => relevant.iter().map(read).collect::<Result<Vec<_>>>()?,
     };
     output.reserve(nodes.iter().map(Vec::len).sum());
@@ -427,22 +433,27 @@ fn panic_message(payload: &(dyn Any + Send)) -> String {
 }
 
 /// Run `read` over `items` on up to `workers` threads (the caller's thread included).
-/// Panics become `Error::NotReady` after their message is written to stderr, and every
-/// thread is joined before an error is returned.
-fn parallel_map<T: Sync, U: Send>(
+/// Each active worker lazily creates its own state. Panics become `Error::NotReady`
+/// after their message is written to stderr, and all workers are joined before returning.
+fn parallel_map<T: Sync, U: Send, S>(
     items: &[T],
     workers: usize,
-    read: impl Fn(&T) -> Result<U> + Sync,
+    init: impl Fn() -> S + Sync,
+    read: impl Fn(&T, &mut S) -> Result<U> + Sync,
 ) -> Result<Vec<U>> {
     let next = AtomicUsize::new(0);
     let run = &|| {
+        let mut state = None;
         let mut done = Vec::new();
         loop {
             let index = next.fetch_add(1, Ordering::Relaxed);
             let Some(item) = items.get(index) else {
                 return done;
             };
-            let result = catch_unwind(AssertUnwindSafe(|| read(item))).unwrap_or_else(|payload| {
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                read(item, state.get_or_insert_with(&init))
+            }))
+            .unwrap_or_else(|payload| {
                 eprintln!(
                     "rove-syntax: C# part worker panicked: {}",
                     panic_message(payload.as_ref())
@@ -1087,18 +1098,68 @@ mod tests {
     #[test]
     fn panics_return_a_service_error_and_keep_the_message() {
         for failed in [0, 1] {
-            let result = parallel_map(&[0, 1, 2], 3, |worker| {
-                assert_ne!(*worker, failed, "deliberate worker failure");
-                Ok(*worker)
-            });
+            let result = parallel_map(
+                &[0, 1, 2],
+                3,
+                || (),
+                |worker, _| {
+                    assert_ne!(*worker, failed, "deliberate worker failure");
+                    Ok(*worker)
+                },
+            );
             assert_eq!(result, Err(Error::NotReady));
         }
         let payload = catch_unwind(|| panic!("detail {}", 7)).unwrap_err();
         assert_eq!(panic_message(payload.as_ref()), "detail 7");
         assert_eq!(
-            parallel_map(&[1, 2, 3], 2, |n| Ok(n * 2)),
+            parallel_map(&[1, 2, 3], 2, || (), |n, _| Ok(n * 2)),
             Ok(vec![2, 4, 6])
         );
+    }
+
+    #[test]
+    fn one_worker_reuses_its_parser_for_independent_csharp_ranges() {
+        let first = "class C { int A; }\n";
+        let second = "class D { void M() {} }\n";
+        let source = Source::from_str(&format!("{first}{second}"));
+        let ranges = [
+            TreeRange {
+                start_byte: 0,
+                end_byte: first.len(),
+                start_point: Point::new(0, 0),
+                end_point: Point::new(1, 0),
+            },
+            TreeRange {
+                start_byte: first.len(),
+                end_byte: source.len(),
+                start_point: Point::new(1, 0),
+                end_point: Point::new(2, 0),
+            },
+        ];
+        let cancel = Cancellation::default();
+        let work = work(&cancel);
+        let parser_count = AtomicUsize::new(0);
+        let results = parallel_map(
+            &ranges,
+            1,
+            || {
+                parser_count.fetch_add(1, Ordering::Relaxed);
+                Grammar::Csharp.parser()
+            },
+            |range, parser| Grammar::parse_ranges_with(parser, &source, &[*range], None, &work),
+        )
+        .unwrap();
+
+        assert_eq!(parser_count.load(Ordering::Relaxed), 1);
+        assert_eq!(results.len(), 2);
+        for (tree, range) in results.into_iter().zip(ranges) {
+            let fresh = Grammar::Csharp
+                .parse_ranges(&source, &[range], None, &work)
+                .unwrap();
+            assert!(!tree.root_node().has_error());
+            assert_eq!(tree.root_node().start_byte(), range.start_byte);
+            assert_eq!(tree.root_node().to_sexp(), fresh.root_node().to_sexp());
+        }
     }
 
     #[test]

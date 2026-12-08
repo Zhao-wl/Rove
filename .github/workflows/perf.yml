@@ -8,15 +8,11 @@ permissions:
 
 jobs:
   bench:
-    name: C# first-screen budget (${{ matrix.lane }})
+    name: C# batch parser and original first-screen budget
     runs-on: windows-latest
-    timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [windows-a, windows-b]
+    timeout-minutes: 55
     env:
-      ROVE_BUDGET_LANE: ${{ matrix.lane }}
+      ROVE_BUDGET_LANE: windows-batch-parser
       ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,13 +27,13 @@ jobs:
       - name: Rebuild the pinned PGO libraries
         shell: pwsh
         run: .github/scripts/csharp-native-profile/compare.ps1 -PinnedProfile profile-input/training.profdata
-      - name: Check the original scoped Windows budget
+      - name: Compare per-worker parser reuse and check the original scoped Windows budget
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -OfficialBudget
+        run: .github/scripts/csharp-native-profile/criterion.ps1 -CompareBatchParser
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: csharp-official-budget-${{ matrix.lane }}
+          name: csharp-pgo-batch-parser
           path: profile-results/
           if-no-files-found: error
           retention-days: 30
