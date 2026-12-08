@@ -1,4 +1,4 @@
-param([string] $PinnedProfile, [switch] $ExportSymbols)
+param([switch] $ExportSymbols)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -153,134 +153,104 @@ function Build-Native([string] $Arm, [string[]] $Flags, [object[]] $Units = $nat
         $obj
     }
 }
-if ($PinnedProfile) {
-    $expectedProfile = 'b7281c493dc4ce6f3ac23eb409d391d26a63a991f42816083ea9f22d1e0da95b'
-    if ((Get-FileHash -LiteralPath $PinnedProfile).Hash -ine $expectedProfile) {
-        throw 'Archived Clang profile differs from the previously measured candidate.'
-    }
-    if ($environment.compiler[0] -notmatch '^clang version 20\.1\.8\b') {
-        throw 'Clang compiler version differs from the prior PGO build.'
-    }
-    $mergedProfile = Join-Path $work 'training.profdata'
-    Copy-Item -LiteralPath $PinnedProfile -Destination $mergedProfile
-    $pgoFlags = @("-fprofile-instr-use=$mergedProfile", '-Werror=profile-instr-out-of-date')
-    $baseObjects = @(Build-Native 'base' $pgoFlags)
-    $subtree = Join-Path $core 'src/subtree.c'
-    $subtreeBefore = Join-Path $work 'subtree-original.c'
-    Copy-Item -LiteralPath $subtree -Destination $subtreeBefore
-    & python (Join-Path $scriptRoot 'keep-summary-local.py') $subtree
-    if ($LASTEXITCODE -ne 0) { throw 'Could not apply the single subtree summary change.' }
-    git --no-pager diff --no-index -- $subtreeBefore $subtree |
-        Set-Content -LiteralPath (Join-Path $out 'subtree-summary.diff')
-    if ($LASTEXITCODE -ne 1) { throw 'Expected one subtree summary diff.' }
+if ($environment.compiler[0] -notmatch '^clang version 20\.1\.8\b') {
+    throw 'Clang compiler version differs from the prior PGO build.'
+}
 
-    $candidate = @(Build-Native 'pgo' $pgoFlags @($native[0]))
-    foreach ($object in $baseObjects | Where-Object { (Split-Path -Leaf $_) -ne 'tree-sitter.obj' }) {
-        $destination = Join-Path (Join-Path $work 'pgo') (Split-Path -Leaf $object)
-        Copy-Item -LiteralPath $object -Destination $destination
-        $candidate += $destination
-    }
-    $objects = $candidate
-    $environment['nativeChange'] = @{
-        baseline=(Get-FileHash -LiteralPath $subtreeBefore).Hash.ToLowerInvariant()
-        candidate=(Get-FileHash -LiteralPath $subtree).Hash.ToLowerInvariant()
-        samePgoProfile=$true
-        description='Local numeric and flag accumulators in ts_subtree_summarize_children'
-    }
-    $parseProof = [ordered]@{}
-    Push-Location -LiteralPath $work
+function New-TrainingProfile([string] $Arm) {
+    $instrumented = @(Build-Native "$Arm-instrumented" @('-fprofile-instr-generate'))
+    $trainer = Join-Path $work "$Arm-trainer.exe"
+    & $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented $standaloneAllocator -fprofile-instr-generate @windowsLibraries -o $trainer
+    if ($LASTEXITCODE -ne 0) { throw "Could not link the $Arm trainer." }
+    $raw = Join-Path $work "$Arm.profraw"
+    $profile = Join-Path $out "$Arm.profdata"
+    $env:LLVM_PROFILE_FILE = $raw
     try {
-        foreach ($arm in @('base', 'pgo')) {
-            $parse = Join-Path $work "$arm/fingerprint.exe"
-            $armObjects = if ($arm -eq 'base') { $baseObjects } else { $candidate }
-            & $clang @cc (Join-Path $scriptRoot 'parse.c') @armObjects $standaloneAllocator @windowsLibraries -o $parse
-            if ($LASTEXITCODE -ne 0) { throw "Could not link the $arm tree fingerprint executable." }
-            $measurements = @(& $parse)
-            if ($LASTEXITCODE -ne 0 -or $measurements.Count -ne 12) { throw "Could not fingerprint the $arm trees." }
-            $measurements | Set-Content -LiteralPath (Join-Path $out "fingerprint-$arm.csv")
-            $identities = @($measurements | ForEach-Object { ($_ -split ',')[3..4] -join ',' } | Sort-Object -Unique)
-            if ($identities.Count -ne 1 -or $identities[0] -notmatch '^[1-9][0-9]*,[0-9a-f]{16}$') {
-                throw "The $arm trees are unstable."
-            }
-            $parseProof[$arm] = $identities[0]
+        $trainingFiles = @($trainFiles.FullName)
+        & $trainer @trainingFiles |
+            Tee-Object -FilePath (Join-Path $out "$Arm-training.log") | Out-Host
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $raw)) {
+            throw "Could not collect the $Arm training profile."
         }
-    } finally { Pop-Location }
-    if ($parseProof.base -cne $parseProof.pgo) { throw 'Tree fingerprints differ.' }
-    $environment['fixtureTreeFingerprint'] = $parseProof
-    $environment['profileSha256'] = $expectedProfile
-    $environment['profileOriginRun'] = 48066830138
-    $environment['nativeArms'] = @{ base='-O2 -fprofile-instr-use'; pgo='-O2 -fprofile-instr-use' }
-    $environment['nativeObjects'] = @(
-        Get-FileHash -LiteralPath $objects |
-            ForEach-Object { @{ name=(Split-Path -Leaf $_.Path); sha256=$_.Hash.ToLowerInvariant() } }
-    )
-    $environment['hostCpu'] = @(Get-CimInstance Win32_Processor |
-        Select-Object Name, NumberOfCores, NumberOfLogicalProcessors)
-    $environment['imageVersion'] = $env:ImageVersion
-    $environment | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'environment.json')
-    return
+    } finally { Remove-Item Env:LLVM_PROFILE_FILE }
+    & $profdata merge "-o=$profile" $raw
+    if ($LASTEXITCODE -ne 0) { throw "Could not build the $Arm merged profile." }
+    return $profile
 }
 
-$instrumented = @(Build-Native 'instrumented' @('-fprofile-instr-generate'))
-$trainer = Join-Path $work 'trainer.exe'
-& $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented $standaloneAllocator -fprofile-instr-generate @windowsLibraries -o $trainer
-if ($LASTEXITCODE -ne 0) { throw 'Profile training binary failed to link.' }
-$profileRaw = Join-Path $work 'training.profraw'
-$mergedProfile = Join-Path $work 'training.profdata'
-$env:LLVM_PROFILE_FILE = $profileRaw
-$arguments = @($trainFiles.FullName)
-& $trainer @arguments | Tee-Object -FilePath (Join-Path $out 'training.log')
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $profileRaw)) { throw 'Training profiles were not produced.' }
-Remove-Item Env:LLVM_PROFILE_FILE
-Push-Location -LiteralPath $work
-try {
-    & $profdata merge -o 'training.profdata' 'training.profraw'
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $mergedProfile -PathType Leaf)) {
-        throw 'LLVM could not write the merged training profile.'
-    }
-    & $profdata show 'training.profdata' | Set-Content -LiteralPath (Join-Path $out 'profile-summary.txt')
-    if ($LASTEXITCODE -ne 0) { throw 'LLVM profile inspection failed.' }
-} finally { Pop-Location }
-$builds = @{}
-foreach ($arm in @('base','pgo')) {
-    $flags = @()
-    if ($arm -eq 'pgo') {
-        $flags = @("-fprofile-instr-use=$mergedProfile", '-Werror=profile-instr-out-of-date')
-    }
-    $objects = @(Build-Native $arm $flags)
-    $exe = Join-Path (Join-Path $work $arm) 'parse.exe'
-    & $clang @cc (Join-Path $scriptRoot 'input-abba/input.c') @objects $standaloneAllocator @windowsLibraries -o $exe
-    if ($LASTEXITCODE -ne 0) { throw "Comparison binary link failed for $arm." }
-    $builds[$arm] = $exe
+$reference = New-TrainingProfile 'base'
+$expectedProfile = 'b7281c493dc4ce6f3ac23eb409d391d26a63a991f42816083ea9f22d1e0da95b'
+if ((Get-FileHash -LiteralPath $reference).Hash -ine $expectedProfile) {
+    throw 'The freshly regenerated baseline profile differs from the last measured candidate.'
 }
-Copy-Item -LiteralPath $mergedProfile -Destination (Join-Path $out 'training.profdata')
-$environment['profileSha256'] = (Get-FileHash -LiteralPath $mergedProfile).Hash.ToLowerInvariant()
-$environment['exeSha256'] = @{base=(Get-FileHash -LiteralPath $builds.base).Hash.ToLowerInvariant(); pgo=(Get-FileHash -LiteralPath $builds.pgo).Hash.ToLowerInvariant()}
-$environment | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'environment.json')
-$round = 0
-$rows = [Collections.Generic.List[object]]::new()
+$baseObjects = @(Build-Native 'base' @("-fprofile-instr-use=$reference", '-Werror=profile-instr-out-of-date'))
+$stack = Join-Path $core 'src/stack.c'
+$before = Join-Path $work 'stack-original.c'
+Copy-Item -LiteralPath $stack -Destination $before
+foreach ($transform in @('stack-initialization.py','linear-reduction.py')) {
+    & python (Join-Path $scriptRoot $transform) $stack
+    if ($LASTEXITCODE -ne 0) { throw "Could not apply $transform." }
+}
+git --no-pager diff --no-index -- $before $stack |
+    Set-Content -LiteralPath (Join-Path $out 'stack-combination.diff')
+if ($LASTEXITCODE -ne 1) { throw 'Expected a single changed native source file.' }
+
+$variantProfile = New-TrainingProfile 'candidate'
+$candidate = @(Build-Native 'pgo' @("-fprofile-instr-use=$variantProfile", '-Werror=profile-instr-out-of-date') @($native[0]))
+$shared = @($baseObjects[1], $baseObjects[2])
+foreach ($object in $shared) {
+    $destination = Join-Path (Join-Path $work 'pgo') (Split-Path -Leaf $object)
+    Copy-Item -LiteralPath $object -Destination $destination
+    $candidate += $destination
+}
+
+$fingerprints = [ordered]@{}
+$editProofs = [ordered]@{}
 Push-Location -LiteralPath $work
 try {
-    foreach ($arm in @('base','pgo','pgo','base','pgo','base','base','pgo')) {
-        $round++
-        $cpu = @((Get-CimInstance Win32_Processor).LoadPercentage)
-        $data = @(& $builds[$arm] chunks)
-        if ($LASTEXITCODE -ne 0 -or $data.Count -ne 9) { throw "Invalid round $round." }
-        $data | Set-Content -LiteralPath (Join-Path $out ("round-$round.csv"))
-        foreach ($row in ($data | ConvertFrom-Csv -Header sample,cycles,wallMs,nodes,treeHash)){
-            if ($row.nodes -ne '253017' -or $row.treeHash -ne '2cc4a8fe7f30415b') { throw "Original tree fingerprint changed on round $round." }
-            $rows.Add([pscustomobject]@{
-                round=$round; arm=$arm; sample=[int]$row.sample; cycles=[uint64]$row.cycles
-                wallMs=[double]$row.wallMs; nodes=[int]$row.nodes; treeHash=$row.treeHash; cpuBefore=($cpu -join '/')
-            })
+    foreach ($arm in @('base','pgo')) {
+        $parse = Join-Path $work "$arm/fingerprint.exe"
+        $regression = Join-Path $work "$arm/edit-fingerprint.exe"
+        $armObjects = if ($arm -eq 'base') { $baseObjects } else { $candidate }
+        & $clang @cc (Join-Path $scriptRoot 'parse.c') @armObjects $standaloneAllocator @windowsLibraries -o $parse
+        if ($LASTEXITCODE -ne 0) { throw "Could not link the $arm parser." }
+        & $clang @cc (Join-Path $scriptRoot 'linear-reduction-regression.c') @armObjects $standaloneAllocator @windowsLibraries -o $regression
+        if ($LASTEXITCODE -ne 0) { throw "Could not link the $arm edit verifier." }
+        $measurements = @(& $parse)
+        if ($LASTEXITCODE -ne 0 -or $measurements.Count -ne 12) { throw "Could not fingerprint the $arm trees." }
+        $measurements | Set-Content -LiteralPath (Join-Path $out "fingerprint-$arm.csv")
+        $fingerprint = @($measurements | ForEach-Object { ($_ -split ',')[3..4] -join ',' } | Sort-Object -Unique)
+        if ($fingerprint.Count -ne 1 -or $fingerprint[0] -ne '253017,2cc4a8fe7f30415b') {
+            throw "The $arm fixture trees differ from the original."
         }
+        $fingerprints[$arm] = $fingerprint[0]
+        $edits = Join-Path $out "edits-$arm.csv"
+        & $regression | Set-Content -LiteralPath $edits
+        if ($LASTEXITCODE -ne 0) { throw "Could not fingerprint the $arm edited trees." }
+        $editProofs[$arm] = (Get-FileHash -LiteralPath $edits).Hash.ToLowerInvariant()
     }
 } finally { Pop-Location }
-$rows.ToArray() | Export-Csv -LiteralPath (Join-Path $out 'all-samples.csv') -NoTypeInformation
-$rows | Group-Object round | ForEach-Object {
-    $values = @($_.Group | Sort-Object cycles)
-    [pscustomobject]@{
-        round=$_.Name; arm=$values[0].arm; samples=$_.Count; medianCycles=$values[4].cycles
-        wallValues=@($_.Group.wallMs | Sort-Object); cpuBefore=$values[0].cpuBefore
-    }
-} | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $out 'results.json')
+if ($editProofs.base -ne $editProofs.pgo) { throw 'The parse or edit fingerprints differ.' }
+
+$environment['profileSha256'] = $expectedProfile
+$environment['candidateProfileSha256'] = (Get-FileHash -LiteralPath $variantProfile).Hash.ToLowerInvariant()
+$environment['nativeArms'] = @{ base='-O2 -fprofile-instr-use'; pgo='-O2 -fprofile-instr-use' }
+$environment['nativeChange'] = @{
+    baseline=(Get-FileHash -LiteralPath $before).Hash.ToLowerInvariant()
+    candidate=(Get-FileHash -LiteralPath $stack).Hash.ToLowerInvariant()
+    translationUnit='stack.c'
+}
+$environment['fixtureTreeFingerprint'] = $fingerprints
+$environment['editFingerprint'] = $editProofs
+$environment['nativeObjects'] = @(
+    Get-FileHash -LiteralPath $candidate |
+        ForEach-Object { @{name=(Split-Path -Leaf $_.Path); sha256=$_.Hash.ToLowerInvariant()} }
+)
+$environment['sharedGrammarObjects'] = @(
+    Get-FileHash -LiteralPath $shared |
+        ForEach-Object { @{name=(Split-Path -Leaf $_.Path); sha256=$_.Hash.ToLowerInvariant()} }
+)
+$environment['hostCpu'] = @(Get-CimInstance Win32_Processor |
+    Select-Object Name, NumberOfCores, NumberOfLogicalProcessors)
+$environment['imageVersion'] = $env:ImageVersion
+$environment | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'environment.json')

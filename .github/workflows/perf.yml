@@ -8,22 +8,17 @@ permissions:
 
 jobs:
   build:
-    name: Build and check the C# subtree summary pair
+    name: Build and check the C# parser stack pair
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@v4
-        with:
-          name: csharp-combined-pgo
-          path: profile-input
-          run-id: 48066830138
-          github-token: ${{ github.token }}
-      - name: Rebuild the pinned PGO libraries
+      - name: Fetch the pinned product source
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/compare.ps1 -PinnedProfile profile-input/training.profdata
+        run: git fetch --depth=1 origin 9a4922d9f4e21bd303301dc0b500a24a64a4282c
+      - name: Rebuild the baseline and candidate PGO libraries
+        shell: pwsh
+        run: .github/scripts/csharp-native-profile/compare.ps1
       - name: Compile the original benchmark for each arm
         id: executable
         shell: pwsh
@@ -45,7 +40,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   bench:
-    name: Compare the subtree summary pair (${{ matrix.lane }})
+    name: Compare the C# parser stack pair (${{ matrix.lane }})
     needs: build
     runs-on: windows-latest
     timeout-minutes: 15
