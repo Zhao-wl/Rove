@@ -1,4 +1,4 @@
-param([switch] $OfficialBudget, [switch] $ExportBenchmark, [switch] $ExportSymbols, [switch] $ReleaseDryRun)
+param([switch] $OfficialBudget, [switch] $ExportBenchmark, [switch] $ExportSymbols, [switch] $ReleaseDryRun, [switch] $AllSyntax)
 
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $env:RUNNER_TEMP 'rove-native-profile'
@@ -117,7 +117,7 @@ try {
 
     if ($OfficialBudget) {
         & (Join-Path $PSScriptRoot 'official-budget.ps1') -Config $cm -ArtifactDirectory $out `
-            -LibraryDirectory (Join-Path $work 'pgo') -CriterionDirectory $liveCriterion -ArchiveHashes $archiveHashes
+            -LibraryDirectory (Join-Path $work 'pgo') -CriterionDirectory $liveCriterion -ArchiveHashes $archiveHashes -AllSyntax:$AllSyntax
         exit $LASTEXITCODE
     }
 

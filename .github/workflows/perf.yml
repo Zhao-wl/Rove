@@ -1,43 +1,37 @@
 name: Perf
-
 on: workflow_dispatch
-
 permissions:
   contents: read
-  actions: read
 
 jobs:
-  reproduce:
-    name: Rebuild PGO profile (${{ matrix.work_name }})
+  syntax:
+    name: Run the syntax budgets with a locally regenerated profile
     runs-on: windows-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        work_name: [rove-native-profile, rove-native-rebuild-longer-path]
+    timeout-minutes: 35
+    env:
+      ROVE_BUDGET_LANE: regenerated-headless
+      ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest
     steps:
       - uses: actions/checkout@v4
       - name: Fetch the pinned product source
         shell: pwsh
         run: git fetch --depth=1 origin 9a4922d9f4e21bd303301dc0b500a24a64a4282c
-      - name: Regenerate on a fresh runner
+      - name: Regenerate the tested native profile from source
         shell: pwsh
-        env:
-          ROVE_PROFILE_WORK: ${{ matrix.work_name }}
-        run: .github/scripts/csharp-native-profile/compare.ps1 -RegenerateOnly -WorkName $env:ROVE_PROFILE_WORK
-      - uses: actions/download-artifact@v4
-        with:
-          name: csharp-combined-pgo
-          path: prior-profile
-          run-id: 48066830138
-          github-token: ${{ github.token }}
-      - name: Compare binary profile and optimizer counters
+        run: |
+          .github/scripts/csharp-native-profile/compare.ps1 -RegenerateOnly
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $profile = (Get-FileHash -LiteralPath profile-results/training.profdata).Hash.ToLowerInvariant()
+          if ($profile -ne 'b7281c493dc4ce6f3ac23eb409d391d26a63a991f42816083ea9f22d1e0da95b') {
+            throw 'The newly generated profile differs from the measured candidate.'
+          }
+      - name: Check the original Windows syntax budgets and regressions
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/check-rebuilt-profile.ps1
+        run: .github/scripts/csharp-native-profile/criterion.ps1 -OfficialBudget -AllSyntax
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: reproduced-pgo-${{ matrix.work_name }}
+          name: regenerated-syntax-budget
           path: profile-results/
           if-no-files-found: error
           retention-days: 30

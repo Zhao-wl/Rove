@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)] [string] $ArtifactDirectory,
     [Parameter(Mandatory)] [string] $LibraryDirectory,
     [Parameter(Mandatory)] [string] $CriterionDirectory,
-    [Parameter(Mandatory)] [hashtable] $ArchiveHashes
+    [Parameter(Mandatory)] [hashtable] $ArchiveHashes,
+    [switch] $AllSyntax
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,7 +40,8 @@ $benchmarkExe = $compiled[0]
 $benchmarkHash = (Get-FileHash -LiteralPath $benchmarkExe).Hash.ToLowerInvariant()
 
 $filter = 'syntax/csharp_visible_1mb_unity'
-$arguments = @('bench', '--quick', '--only', 'syntax', '--filter', $filter, '--no-startup')
+$arguments = @('bench', '--quick', '--only', 'syntax', '--no-startup')
+if (-not $AllSyntax) { $arguments += @('--filter', $filter) }
 $admissionLimit = 15
 $admissionSeconds = 120
 $rows = [Collections.Generic.List[object]]::new()
