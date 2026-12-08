@@ -1,10 +1,15 @@
-param([string] $PinnedProfile, [switch] $ExportSymbols)
+param(
+    [string] $PinnedProfile,
+    [switch] $ExportSymbols,
+    [switch] $RegenerateOnly,
+    [ValidateSet('rove-native-profile','rove-native-rebuild-longer-path')] [string] $WorkName = 'rove-native-profile'
+)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $product = '9a4922d9f4e21bd303301dc0b500a24a64a4282c'
 $scriptRoot = $PSScriptRoot
-$work = Join-Path $env:RUNNER_TEMP 'rove-native-profile'
+$work = Join-Path $env:RUNNER_TEMP $WorkName
 $out = Join-Path $env:GITHUB_WORKSPACE 'profile-results'
 $null = New-Item -ItemType Directory -Path $work,$out
 $source = Join-Path $work 'reference'
@@ -123,6 +128,10 @@ $cc = @('--target=x86_64-pc-windows-msvc', '-O2', '-DNDEBUG', '-D_POSIX_C_SOURCE
     '-D_DEFAULT_SOURCE', '-D_DARWIN_C_SOURCE', "-I$core/include", "-I$core/src", "-I$core/wasm", "-I$grammar/src", "-I$mi/include")
 if ($ExportSymbols) { $cc += @('-g','-gcodeview') }
 $windowsLibraries = @('-ladvapi32','-lbcrypt','-lshell32','-lpsapi','-luser32')
+$trainingTree = git -C $source rev-parse 'HEAD:tools/rove-indexer-cs'
+if ($LASTEXITCODE -ne 0 -or $trainingTree -ne 'a7f6bec711636462475a7d54238b845844f55397') {
+    throw 'The reference training source tree differs.'
+}
 $trainFiles = @(Get-ChildItem -LiteralPath (Join-Path $source 'tools/rove-indexer-cs') -File -Filter '*.cs' | Sort-Object Name)
 if ($trainFiles.Count -lt 10) { throw 'Training source set is incomplete.' }
 $environment = [ordered]@{
@@ -138,6 +147,7 @@ $environment = [ordered]@{
     compilerArgs = $cc
     exportedSymbols = [bool]$ExportSymbols
     nativeArms = @{ base='-O2'; pgo='-O2 -fprofile-instr-use' }
+    trainingTree = $trainingTree
     trainingSet = @($trainFiles | ForEach-Object {
         [pscustomobject]@{ file=$_.Name; bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() }
     })
@@ -178,6 +188,9 @@ if ($PinnedProfile) {
     return
 }
 
+if ($RegenerateOnly -and $environment.compiler[0] -notmatch '^clang version 20\.1\.8\b') {
+    throw 'Clang compiler version differs from the prior PGO build.'
+}
 $instrumented = @(Build-Native 'instrumented' @('-fprofile-instr-generate'))
 $trainer = Join-Path $work 'trainer.exe'
 & $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented $standaloneAllocator -fprofile-instr-generate @windowsLibraries -o $trainer
@@ -198,6 +211,24 @@ try {
     & $profdata show 'training.profdata' | Set-Content -LiteralPath (Join-Path $out 'profile-summary.txt')
     if ($LASTEXITCODE -ne 0) { throw 'LLVM profile inspection failed.' }
 } finally { Pop-Location }
+if ($RegenerateOnly) {
+    $objects = @(Build-Native 'pgo' @("-fprofile-instr-use=$mergedProfile", '-Werror=profile-instr-out-of-date'))
+    $emitted = Join-Path $out 'training.profdata'
+    Copy-Item -LiteralPath $mergedProfile -Destination $emitted
+    $environment['profileSha256'] = (Get-FileHash -LiteralPath $emitted).Hash.ToLowerInvariant()
+    $environment['rawProfileSha256'] = (Get-FileHash -LiteralPath $profileRaw).Hash.ToLowerInvariant()
+    $environment['workName'] = $WorkName
+    $environment['trainerSha256'] = (Get-FileHash -LiteralPath $trainer).Hash.ToLowerInvariant()
+    $environment['nativeObjects'] = @(
+        Get-FileHash -LiteralPath $objects |
+            ForEach-Object { @{ name=(Split-Path -Leaf $_.Path); sha256=$_.Hash.ToLowerInvariant() } }
+    )
+    $environment['hostCpu'] = @(Get-CimInstance Win32_Processor |
+        Select-Object Name, NumberOfCores, NumberOfLogicalProcessors)
+    $environment['imageVersion'] = $env:ImageVersion
+    $environment | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'environment.json')
+    return
+}
 $builds = @{}
 foreach ($arm in @('base','pgo')) {
     $flags = @()
