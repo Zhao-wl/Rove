@@ -60,9 +60,9 @@ for ($round = 1; $round -le 3; $round++) {
         continue
     }
 
-    $report = Join-Path $directory 'bench.json'
+    $benchReportPath = Join-Path $directory 'bench.json'
     $started = [DateTimeOffset]::UtcNow.ToString('o')
-    & cargo xtask @arguments --save $report --check-budgets 2>&1 |
+    & cargo xtask @arguments --save $benchReportPath --check-budgets 2>&1 |
         Tee-Object -FilePath (Join-Path $directory 'benchmark.log') | Out-Host
     $officialExit = $LASTEXITCODE
     $cpuAfter = @(Get-RoveHostCpu -Samples 1)
@@ -75,7 +75,7 @@ for ($round = 1; $round -le 3; $round++) {
     $estimatesPath = Join-Path $directory 'estimates.json'
     $samplePath = Join-Path $directory 'sample.json'
     $result = $null
-    if ((Test-Path -LiteralPath $report -PathType Leaf) -and (Test-Path -LiteralPath $estimatesPath -PathType Leaf) -and
+    if ((Test-Path -LiteralPath $benchReportPath -PathType Leaf) -and (Test-Path -LiteralPath $estimatesPath -PathType Leaf) -and
         (Test-Path -LiteralPath $samplePath -PathType Leaf)) {
         $estimate = Get-Content -LiteralPath $estimatesPath -Raw | ConvertFrom-Json
         $samples = Get-Content -LiteralPath $samplePath -Raw | ConvertFrom-Json

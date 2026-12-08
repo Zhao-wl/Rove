@@ -1,5 +1,3 @@
-param([switch] $Report)
-
 if (-not ('RoveAcceptanceCpu' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
@@ -34,12 +32,4 @@ function Get-RoveHostCpu {
         [math]::Round(100.0 * ($total - $idle) / $total, 2)
         $previous = $now
     }
-}
-
-if ($Report) {
-    [ordered]@{
-        utc = [DateTimeOffset]::UtcNow
-        systemTimesCpuPercent = @(Get-RoveHostCpu)
-        wmiCpuPercent = @(Get-CimInstance Win32_Processor | ForEach-Object LoadPercentage)
-    } | ConvertTo-Json -Depth 4
 }
