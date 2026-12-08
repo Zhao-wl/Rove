@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WindowsPerformanceRecorder Version="1.0">
+  <Profiles>
+    <SystemCollector Id="RoveCollector" Name="Rove Syntax Scheduling">
+      <BufferSize Value="256"/>
+      <Buffers Value="128"/>
+    </SystemCollector>
+    <SystemProvider Id="RoveProvider">
+      <Keywords>
+        <Keyword Value="ProcessThread"/>
+        <Keyword Value="CSwitch"/>
+        <Keyword Value="ReadyThread"/>
+      </Keywords>
+    </SystemProvider>
+    <Profile Id="RoveSchedule.Verbose.File" Name="RoveSchedule"
+             Description="Rove benchmark context switches and ready intervals"
+             LoggingMode="File" DetailLevel="Verbose">
+      <Collectors>
+        <SystemCollectorId Value="RoveCollector">
+          <SystemProviderId Value="RoveProvider"/>
+        </SystemCollectorId>
+      </Collectors>
+    </Profile>
+  </Profiles>
+</WindowsPerformanceRecorder>

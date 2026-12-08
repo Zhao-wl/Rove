@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    name: Build the pinned C# partition timing probe
+    name: Build the pinned C# partition QPC probe
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
@@ -16,11 +16,10 @@ jobs:
       - name: Fetch the pinned product source
         shell: pwsh
         run: git fetch --depth=1 origin 9a4922d9f4e21bd303301dc0b500a24a64a4282c
-      - name: Rebuild the baseline and candidate PGO libraries
+      - name: Rebuild the pinned PGO parser
         shell: pwsh
         run: .github/scripts/csharp-native-profile/compare.ps1
-      - name: Compile the original benchmark for each arm
-        id: executable
+      - name: Compile the original benchmark with QPC markers
         shell: pwsh
         run: .github/scripts/csharp-native-profile/criterion.ps1 -ExportBenchmark
       - uses: actions/upload-artifact@v4
@@ -29,9 +28,6 @@ jobs:
           path: portable-benchmark/
           if-no-files-found: error
           retention-days: 30
-      - name: Run candidate syntax and C# navigation regressions
-        shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -TestPair
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -39,31 +35,31 @@ jobs:
           path: profile-results/
           if-no-files-found: error
           retention-days: 30
+
   bench:
-    name: Measure C# partition phases (${{ matrix.lane }})
-    needs: build
+    name: Trace benchmark thread scheduling (${{ matrix.lane }})
     runs-on: windows-latest
-    timeout-minutes: 15
+    needs: build
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        lane: [windows-a, windows-b, windows-c]
+        lane: [windows-a, windows-b, windows-c, windows-d, windows-e]
     env:
       ROVE_BENCHMARK_LANE: ${{ matrix.lane }}
-      ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: original-csharp-benchmark
           path: portable-benchmark
-      - name: Replay the original benchmark and time its partitions
+      - name: Collect and attribute guest scheduler events
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/run-transferred-benchmark.ps1
+        run: .github/scripts/csharp-thread-schedule/collect.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: original-csharp-result-${{ matrix.lane }}
-          path: portable-results/
+          name: scheduler-result-${{ matrix.lane }}
+          path: schedule-results/
           if-no-files-found: error
           retention-days: 30

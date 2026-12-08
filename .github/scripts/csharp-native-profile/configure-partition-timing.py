@@ -20,6 +20,8 @@ replace(
 unsafe extern "system" {
     fn GetCurrentThread() -> *mut std::ffi::c_void;
     fn GetCurrentThreadId() -> u32;
+    fn QueryPerformanceCounter(value: *mut i64) -> i32;
+    fn QueryPerformanceFrequency(frequency: *mut i64) -> i32;
     fn QueryThreadCycleTime(thread: *mut std::ffi::c_void, cycles: *mut u64) -> i32;
 }
 
@@ -46,24 +48,54 @@ fn part_thread_id() -> u32 {
     0
 }
 
+#[cfg(windows)]
+fn partition_qpc() -> i64 {
+    let mut value = 0;
+    assert_ne!(unsafe { QueryPerformanceCounter(&mut value) }, 0);
+    value
+}
+
+#[cfg(not(windows))]
+fn partition_qpc() -> i64 {
+    0
+}
+
+#[cfg(windows)]
+fn partition_qpc_frequency() -> i64 {
+    let mut frequency = 0;
+    assert_ne!(unsafe { QueryPerformanceFrequency(&mut frequency) }, 0);
+    frequency
+}
+
+#[cfg(not(windows))]
+fn partition_qpc_frequency() -> i64 {
+    0
+}
+
 struct PartTiming {
     thread: u32,
     at: [std::time::Instant; 5],
     cycles: [u64; 5],
+    parse_qpc: [i64; 2],
 }
 
 impl PartTiming {
     fn start() -> Self {
         let thread = part_thread_id();
         let cycles = part_thread_cycles();
+        let parse_start = partition_qpc();
         Self {
             thread,
             at: [std::time::Instant::now(); 5],
             cycles: [cycles; 5],
+            parse_qpc: [parse_start, 0],
         }
     }
 
     fn mark(&mut self, stage: usize) {
+        if stage == 1 {
+            self.parse_qpc[1] = partition_qpc();
+        }
         self.at[stage] = std::time::Instant::now();
         self.cycles[stage] = part_thread_cycles();
     }
@@ -159,18 +191,18 @@ replace(
         let mut output = String::new();
         writeln!(
             &mut output,
-            "ROVE_PART_BATCH {} {} {} {} {} {}",
-            len, workers, timings.len(), ns(queued), ns(joined), ns(assembled)
+            "ROVE_PART_BATCH {} {} {} {} {} {} {}",
+            len, workers, timings.len(), ns(queued), ns(joined), ns(assembled), partition_qpc_frequency()
         ).unwrap();
         for (span, captures, folds, timing) in timings {
             writeln!(
                 &mut output,
-                "ROVE_PART_STAGE {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+                "ROVE_PART_STAGE {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
                 span.start, span.end, timing.thread, ns(timing.at[0]), ns(timing.at[1]),
                 ns(timing.at[2]), ns(timing.at[3]), ns(timing.at[4]),
                 timing.cycles[1] - timing.cycles[0], timing.cycles[2] - timing.cycles[1],
                 timing.cycles[3] - timing.cycles[2], timing.cycles[4] - timing.cycles[3],
-                captures, folds
+                captures, folds, timing.parse_qpc[0], timing.parse_qpc[1]
             ).unwrap();
         }
         eprint!("{output}");
