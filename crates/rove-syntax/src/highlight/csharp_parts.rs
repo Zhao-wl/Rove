@@ -278,10 +278,15 @@ fn parse_parts(
     wanted: Option<Range<usize>>,
     work: &Work<'_>,
 ) -> Result<Option<Parsed>> {
+    let trace = (wanted.is_some() && std::env::var_os("ROVE_CSHARP_PART_PHASES").is_some())
+        .then(std::time::Instant::now);
+    let elapsed = || trace.map_or(0, |started| started.elapsed().as_micros());
     let text = source.contiguous();
+    let source_ready = elapsed();
     let Some(layout) = scan(text.as_bytes(), work)? else {
         return Ok(None);
     };
+    let scanned = elapsed();
     let Some(plan) = plan(text.as_bytes(), &layout, workers * PARTS_PER_WORKER) else {
         return Ok(None);
     };
@@ -292,11 +297,15 @@ fn parse_parts(
     let prune_single_line = memchr::memchr_iter(b'\r', text.as_bytes())
         .all(|offset| text.as_bytes().get(offset + 1) == Some(&b'\n'));
     let covered = wanted.map_or(0..len, |range| range.start.min(len)..range.end.min(len));
+    let planned = elapsed();
     let parsed = parallel_map(&plan.chunks, workers, |chunk| {
+        let began = elapsed();
         let tree = Grammar::Csharp.parse_ranges(source, &chunk.included, None, work)?;
+        let parsed = elapsed();
         if !is_independent(&tree, plan.header_end, plan.footer_start, container) {
             return Ok(None);
         }
+        let validated = elapsed();
         let mut captures = Vec::new();
         let scan = covered.start.max(chunk.span.start)..covered.end.min(chunk.span.end);
         if !scan.is_empty() {
@@ -304,20 +313,36 @@ fn parse_parts(
             captures.retain(|capture| chunk.span.contains(&capture.start));
             sort_captures(&mut captures);
         }
+        let queried = elapsed();
         let mut folds = Vec::new();
         if !super::folds::csharp_nodes(&tree, &fold_span, &mut folds, work, prune_single_line)? {
             Grammar::Csharp.fold_nodes(&tree, source, fold_span.clone(), &mut folds, work)?;
         }
-        Ok(Some((tree, captures, folds)))
+        let folded = elapsed();
+        let timing = [began, parsed, validated, queried, folded];
+        Ok(Some((tree, captures, folds, timing)))
     })?;
+    let workers_finished = elapsed();
+    let mut part_timings = Vec::new();
     let mut parts = Vec::with_capacity(parsed.len());
-    let mut highlights = Vec::with_capacity(parsed.iter().flatten().map(|(_, c, _)| c.len()).sum());
-    let mut folds = Vec::with_capacity(parsed.iter().flatten().map(|(_, _, f)| f.len()).sum());
+    let mut highlights = Vec::with_capacity(parsed.iter().flatten().map(|(_, c, _, _)| c.len()).sum());
+    let mut folds = Vec::with_capacity(parsed.iter().flatten().map(|(_, _, f, _)| f.len()).sum());
     for (chunk, parsed) in plan.chunks.into_iter().zip(parsed) {
-        let Some((tree, captures, part_folds)) = parsed else {
+        let Some((tree, captures, part_folds, timing)) = parsed else {
             return Ok(None);
         };
         // Shared container nodes may repeat between parts; the snapshot deduplicates them.
+        if trace.is_some() {
+            part_timings.push([
+                chunk.span.start as u128,
+                chunk.span.end as u128,
+                timing[0],
+                timing[1],
+                timing[2],
+                timing[3],
+                timing[4],
+            ]);
+        }
         folds.extend(part_folds);
         // Parts are disjoint and ordered, so concatenation keeps captures sorted.
         highlights.extend(captures);
@@ -326,6 +351,12 @@ fn parse_parts(
             included: chunk.included,
             tree,
         });
+    }
+    if trace.is_some() {
+        eprintln!(
+            "ROVE_CSHARP_PART_PHASES {{\"bytes\":{len},\"workers\":{workers},\"outer_us\":[{source_ready},{scanned},{planned},{workers_finished},{}],\"parts_us\":{part_timings:?}}}",
+            elapsed()
+        );
     }
     Ok(Some((
         Parts {
