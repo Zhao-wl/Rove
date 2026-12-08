@@ -4,20 +4,23 @@ on:
 permissions:
   contents: read
 jobs:
-  combined-first-screen:
-    name: Measure combined C# lexer, allocator and folding changes
+  combined-profile:
+    name: Measure the additional LLVM PGO effect on the combined C# path
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Alternate the signed control and combined candidate
+      - name: Train profiles on indexer sources and verify native output
         shell: pwsh
-        run: .github/scripts/csharp-combined-first-screen.ps1
+        run: .github/scripts/csharp-native-profile/compare.ps1
+      - name: Compare the original Rust Criterion benchmark and run regressions
+        shell: pwsh
+        run: .github/scripts/csharp-native-profile/criterion.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: csharp-combined-first-screen
-          path: csharp-combined-results
+          name: csharp-combined-pgo
+          path: profile-results
           if-no-files-found: error
