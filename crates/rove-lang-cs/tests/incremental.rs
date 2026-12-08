@@ -73,6 +73,30 @@ fn indexer_command(path: &Path) -> Command {
     }
 }
 
+#[test]
+fn current_indexer_package_enables_memory_conservation() {
+    let Some(indexer) = indexer_dll() else {
+        return;
+    };
+    let output = indexer_command(&indexer).arg("--version").output().unwrap();
+    assert!(output.status.success(), "indexer --version: {:?}", output);
+    let manifest: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let [major, minor, patch, revision] =
+        rove_lang_cs::lifecycle::validity::EXPECTED_INDEXER_VERSION;
+    let expected = format!("{major}.{minor}.{patch}.{revision}");
+    if manifest["version"].as_str() != Some(expected.as_str()) {
+        eprintln!("已跳过：外部索引器版本不是当前构建的 {expected}");
+        return;
+    }
+    let path = indexer.with_extension("runtimeconfig.json");
+    let bytes = fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let config: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        config["runtimeOptions"]["configProperties"]["System.GC.ConserveMemory"].as_u64(),
+        Some(7)
+    );
+}
+
 fn net9_corelib() -> PathBuf {
     let runtimes = Command::new("dotnet")
         .arg("--list-runtimes")
