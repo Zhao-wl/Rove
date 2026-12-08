@@ -40,9 +40,12 @@ jobs:
               throw 'clang-cl was not found on this Windows runner.'
           }
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-          $msvc = @(& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\cl.exe' | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1)
-          if ($msvc.Count -ne 1) { throw 'Could not identify an explicit MSVC compiler.' }
-          $msvc = (Resolve-Path -LiteralPath $msvc[0]).Path
+          $vsRoot = @(& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+          if ($vsRoot.Count -ne 1) { throw 'Could not identify a Visual Studio environment.' }
+          Import-Module (Join-Path $vsRoot[0] 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vsRoot[0] -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $msvc = (Get-Command cl.exe -CommandType Application | Select-Object -First 1).Source
+          if (-not $msvc -or -not $env:INCLUDE) { throw 'Visual Studio headers were not initialized.' }
           $clangVersion = @(& $clang --version)
           if ($LASTEXITCODE -ne 0) { throw 'clang-cl version check failed.' }
 
@@ -71,10 +74,15 @@ jobs:
                           $event.target.name -eq 'syntax' -and $event.executable) { $event }
                   })
                   if ($artifact.Count -ne 1) { throw "No uniquely identified syntax benchmark for $arm." }
-                  $grammarRecords = @(Get-ChildItem -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'release/build') -Directory -Filter 'tree-sitter-c-sharp-*' |
-                      Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'output') -PathType Leaf })
-                  if ($grammarRecords.Count -ne 1) { throw "Could not find the unique C# grammar build receipt for $arm." }
-                  $grammarFolder = $grammarRecords[0].FullName
+                  $grammarEvents = @($events | ForEach-Object {
+                      $event = ConvertFrom-Json -InputObject $_
+                      if ($event.reason -eq 'build-script-executed' -and
+                          $event.package_id -match '(?:^|[/#])tree-sitter-c-sharp(?:[@# ]|$)') { $event }
+                  })
+                  if ($grammarEvents.Count -ne 1 -or -not $grammarEvents[0].out_dir) {
+                      throw "Could not find the unique C# grammar build event for $arm."
+                  }
+                  $grammarFolder = Split-Path -Parent $grammarEvents[0].out_dir
                   $grammarOutput = @(Get-Content -LiteralPath (Join-Path $grammarFolder 'output'))
                   $evidence = @($grammarOutput | Where-Object { $_ -match '(?i)^CC_x86_64_pc_windows_msvc = Some|(?:parser\.c|scanner\.c)' })
                   if (-not ($evidence -match ('^CC_x86_64_pc_windows_msvc = Some.*' + [regex]::Escape((Split-Path -Leaf $compilerPath)) + '(?=[" )]|$)')) -or
