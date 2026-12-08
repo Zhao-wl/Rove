@@ -11,9 +11,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: signed-348-probe
-            commit: 031b1bae5d369d2d0fa452fa2553d839903a4e92
-            feature: native-five-decoration-probe
           - name: signed-396-probe
             commit: 3a305ec3dcfd65feabcba7239217fa601a2c43a6
             feature: ""
@@ -47,13 +44,22 @@ jobs:
       - name: Compile the probe
         shell: pwsh
         run: |
-          $buildArgs = @('build', '--locked', '--release', '-p', 'rove-app')
-          if ($env:PROBE_FEATURE) { $buildArgs += @('--features', $env:PROBE_FEATURE) }
-          cargo @buildArgs
+          $messages = cargo test --locked --release -p rove-ui --lib --no-run --message-format=json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $exe = Get-Item -LiteralPath 'target/release/rove.exe'
+          $executables = @($messages | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+            $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'rove_ui' -and $_.profile.test -and $_.executable
+          } | ForEach-Object executable)
+          if ($executables.Count -ne 1) { throw 'Expected one rove-ui library test executable.' }
+          $exe = Get-Item -LiteralPath $executables[0]
+          $tests = @(& $exe.FullName --list)
+          if ($LASTEXITCODE -ne 0 -or
+              $tests -notcontains 'skeleton::workbench::tail_native_probe::r66_native_tail_replay: test' -or
+              $tests -notcontains 'skeleton::workbench::tail_native_probe::r381_native_encoded_tail_replay: test') {
+            throw 'The required native tail replay entries are missing.'
+          }
           $out = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'rove-probe')
-          Copy-Item -LiteralPath $exe.FullName -Destination $out.FullName
+          Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $out.FullName 'rove-ui-tail-probe.exe')
+          $tests | Set-Content -LiteralPath (Join-Path $out.FullName 'tests.txt') -Encoding utf8
           [ordered]@{
             commit = $env:PROBE_HEAD
             signed_source = $env:SIGNED_PARENT
