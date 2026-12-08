@@ -138,13 +138,7 @@ jobs:
                   if (-not $m.Success) { continue }
                   $entry = [ordered]@{total_ms=[double]$m.Groups[1].Value}
                   foreach ($segment in $m.Groups[2].Value -split ', ') {
-                      $phase = [regex]::Match($segment, '^(.+) ([0-9.]+) ms      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rove-395-windows-phase-trace
-          path: paired-results
-          if-no-files-found: ignore
-)
+                      $phase = [regex]::Match($segment, '^(.+) ([0-9.]+) ms$')
                       if (-not $phase.Success) { throw "Unexpected phase entry $segment." }
                       $entry[$phase.Groups[1].Value] = [double]$phase.Groups[2].Value
                   }
@@ -167,6 +161,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rove-395-windows-paired
+          name: rove-395-windows-phase-trace
           path: paired-results
           if-no-files-found: ignore
