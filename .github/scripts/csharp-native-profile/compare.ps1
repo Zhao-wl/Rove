@@ -157,17 +157,34 @@ if ($environment.compiler[0] -notmatch '^clang version 20\.1\.8\b') {
     throw 'Clang compiler version differs from the prior PGO build.'
 }
 
-function New-TrainingProfile([string] $Arm) {
+function New-TrainingProfile([string] $Arm, [switch] $Partitioned) {
     $instrumented = @(Build-Native "$Arm-instrumented" @('-fprofile-instr-generate'))
     $trainer = Join-Path $work "$Arm-trainer.exe"
-    & $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented $standaloneAllocator -fprofile-instr-generate @windowsLibraries -o $trainer | Out-Host
+    $driverSource = Join-Path $scriptRoot 'train.c'
+    if ($Partitioned) {
+        $driverSource = Join-Path $work "$Arm-driver.obj"
+        & $clang @cc -c (Join-Path $scriptRoot 'train-partitions.c') -o $driverSource | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'Could not build the uninstrumented training driver.' }
+    }
+    & $clang @cc $driverSource @instrumented $standaloneAllocator -fprofile-instr-generate @windowsLibraries -o $trainer | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Could not link the $Arm trainer." }
     $raw = Join-Path $work "$Arm.profraw"
     $profile = Join-Path $out "$Arm.profdata"
-    $env:LLVM_PROFILE_FILE = $raw
+    $trainingFiles = @($trainFiles.FullName)
     try {
-        $trainingFiles = @($trainFiles.FullName)
-        & $trainer @trainingFiles |
+        $trainerArguments = $trainingFiles
+        if ($Partitioned) {
+            $plan = Join-Path $out "$Arm-plan.txt"
+            $env:LLVM_PROFILE_FILE = Join-Path $work "$Arm-plan.profraw"
+            & $trainer '--plan' $plan @trainingFiles |
+                Tee-Object -FilePath (Join-Path $out "$Arm-planning.log") | Out-Host
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $plan)) {
+                throw 'Could not plan balanced C# declaration ranges.'
+            }
+            $trainerArguments = @('--train', $plan) + $trainingFiles
+        }
+        $env:LLVM_PROFILE_FILE = $raw
+        & $trainer @trainerArguments |
             Tee-Object -FilePath (Join-Path $out "$Arm-training.log") | Out-Host
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $raw)) {
             throw "Could not collect the $Arm training profile."
@@ -178,12 +195,6 @@ function New-TrainingProfile([string] $Arm) {
     return $profile
 }
 
-$reference = New-TrainingProfile 'base'
-$expectedProfile = 'b7281c493dc4ce6f3ac23eb409d391d26a63a991f42816083ea9f22d1e0da95b'
-if ((Get-FileHash -LiteralPath $reference).Hash -ine $expectedProfile) {
-    throw 'The freshly regenerated baseline profile differs from the last measured candidate.'
-}
-$baseObjects = @(Build-Native 'base' @("-fprofile-instr-use=$reference", '-Werror=profile-instr-out-of-date'))
 $stack = Join-Path $core 'src/stack.c'
 $before = Join-Path $work 'stack-original.c'
 Copy-Item -LiteralPath $stack -Destination $before
@@ -195,7 +206,13 @@ git --no-pager diff --no-index -- $before $stack |
     Set-Content -LiteralPath (Join-Path $out 'stack-combination.diff')
 if ($LASTEXITCODE -ne 1) { throw 'Expected a single changed native source file.' }
 
-$variantProfile = New-TrainingProfile 'candidate'
+$reference = New-TrainingProfile 'base'
+$expectedProfile = '844368c1af773cbcbe828b0e78bcfb0dafaa9dcdde912b6bcead73feee2c7e50'
+if ((Get-FileHash -LiteralPath $reference).Hash -ine $expectedProfile) {
+    throw 'The freshly regenerated baseline profile differs from the last measured candidate.'
+}
+$baseObjects = @(Build-Native 'base' @("-fprofile-instr-use=$reference", '-Werror=profile-instr-out-of-date'))
+$variantProfile = New-TrainingProfile 'candidate' -Partitioned
 $candidate = @(Build-Native 'pgo' @("-fprofile-instr-use=$variantProfile", '-Werror=profile-instr-out-of-date') @($native[0]))
 $shared = @($baseObjects[1], $baseObjects[2])
 foreach ($object in $shared) {
@@ -239,7 +256,9 @@ $environment['nativeChange'] = @{
     baseline=(Get-FileHash -LiteralPath $before).Hash.ToLowerInvariant()
     candidate=(Get-FileHash -LiteralPath $stack).Hash.ToLowerInvariant()
     translationUnit='stack.c'
+    sameStackForBothArms=$true
 }
+$environment['trainingModes'] = @{base='whole files only'; pgo='whole files and balanced member ranges'}
 $environment['fixtureTreeFingerprint'] = $fingerprints
 $environment['editFingerprint'] = $editProofs
 $environment['nativeObjects'] = @(
