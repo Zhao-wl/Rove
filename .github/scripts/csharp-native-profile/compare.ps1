@@ -160,7 +160,7 @@ if ($environment.compiler[0] -notmatch '^clang version 20\.1\.8\b') {
 function New-TrainingProfile([string] $Arm) {
     $instrumented = @(Build-Native "$Arm-instrumented" @('-fprofile-instr-generate'))
     $trainer = Join-Path $work "$Arm-trainer.exe"
-    & $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented $standaloneAllocator -fprofile-instr-generate @windowsLibraries -o $trainer
+    & $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented $standaloneAllocator -fprofile-instr-generate @windowsLibraries -o $trainer | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Could not link the $Arm trainer." }
     $raw = Join-Path $work "$Arm.profraw"
     $profile = Join-Path $out "$Arm.profdata"
@@ -173,7 +173,7 @@ function New-TrainingProfile([string] $Arm) {
             throw "Could not collect the $Arm training profile."
         }
     } finally { Remove-Item Env:LLVM_PROFILE_FILE }
-    & $profdata merge "-o=$profile" $raw
+    & $profdata merge "-o=$profile" $raw | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Could not build the $Arm merged profile." }
     return $profile
 }
