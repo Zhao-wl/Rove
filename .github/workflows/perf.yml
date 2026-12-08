@@ -7,7 +7,7 @@ jobs:
   csharp-native-profile:
     name: Native C# parser profile contrast
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -15,6 +15,9 @@ jobs:
       - name: Train on project sources and measure the held-out fixture
         shell: pwsh
         run: .github/scripts/csharp-native-profile/compare.ps1
+      - name: Run the exact Rove first-screen Criterion harness
+        shell: pwsh
+        run: .github/scripts/csharp-native-profile/criterion.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
