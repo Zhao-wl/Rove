@@ -60,6 +60,29 @@ function Set-NativeLibrary(
 "@
     Set-Content -LiteralPath $BuildFile -Value ($original.Substring(0,$left) + $link + [Environment]::NewLine + $original.Substring($right))
 }
+# Tree-sitter owns the FFI strings and ranges returned by its C API. Match the
+# Rust binding's default and reset free handler to the selected native default.
+$binding = Join-Path $core 'binding_rust/lib.rs'
+$rustSource = Get-Content -LiteralPath $binding -Raw
+$rustPatched = $rustSource
+$freeSites = [ordered]@{
+    'fn free(ptr: *mut c_void);' = 'fn mi_free(ptr: *mut c_void);'
+    'fn(ptr: *mut c_void) = free;' = 'fn(ptr: *mut c_void) = mi_free;'
+    'new_free.unwrap_or(free);' = 'new_free.unwrap_or(mi_free);'
+}
+foreach ($site in $freeSites.GetEnumerator()) {
+    if ([regex]::Matches($rustPatched, [regex]::Escape($site.Key)).Count -ne 1) {
+        throw "Unexpected release site near '$($site.Key)'."
+    }
+    $rustPatched = $rustPatched.Replace($site.Key, $site.Value)
+}
+$originalBinding = Join-Path $work 'tree-sitter-binding-original.rs'
+Set-Content -LiteralPath $originalBinding -Value $rustSource -NoNewline
+Set-Content -LiteralPath $binding -Value $rustPatched -NoNewline
+git --no-pager diff --no-index -- $originalBinding $binding |
+    Set-Content -LiteralPath (Join-Path $out 'rust-binding-native-allocator.diff')
+if ($LASTEXITCODE -ne 1) { throw 'Expected an allocator-only Rust binding diff.' }
+
 $coreBuildFile = Join-Path $core 'binding_rust/build.rs'
 Set-NativeLibrary $coreBuildFile '    let mut config = cc::Build::new();' '    println!("cargo:include=' 'tree-sitter'
 $coreBuild = Get-Content -LiteralPath $coreBuildFile -Raw
