@@ -75,10 +75,6 @@ impl WorkerPool {
                 if executor.is_some() {
                     eprintln!("rove-syntax: reusable C# executor initialized");
                 }
-                executor;
-                if executor.is_some() {
-                    eprintln!("rove-syntax: reusable C# executor initialized");
-                }
                 executor
             })
             .as_ref()
