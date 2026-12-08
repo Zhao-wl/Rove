@@ -42,7 +42,8 @@ class BenchSymbols:
             operation = getattr(self.dll, name)
             operation.restype = restype
             operation.argtypes = argtypes
-        self.dll.SymSetOptions(0x00000002 | 0x00000004 | 0x00000200 | 0x00000400)
+        # Load the PDB eagerly because the first lookup is by sampled address.
+        self.dll.SymSetOptions(0x00000002 | 0x00000200 | 0x00000400)
         if not self.dll.SymInitializeW(self.handle, str(image.parent), False):
             raise c.WinError(c.get_last_error())
         self.base = self.dll.SymLoadModuleExW(
