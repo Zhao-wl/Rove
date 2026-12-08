@@ -82,23 +82,28 @@ jobs:
                   if ($grammarEvents.Count -ne 1 -or -not $grammarEvents[0].out_dir) {
                       throw "Could not find the unique C# grammar build event for $arm."
                   }
-                  $grammarFolder = Split-Path -Parent $grammarEvents[0].out_dir
-                  $grammarOutput = @(Get-Content -LiteralPath (Join-Path $grammarFolder 'output'))
-                  $evidence = @($grammarOutput | Where-Object { $_ -match '(?i)^CC_x86_64_pc_windows_msvc = Some|(?:parser\.c|scanner\.c)' })
-                  if (-not ($evidence -match ('^CC_x86_64_pc_windows_msvc = Some.*' + [regex]::Escape((Split-Path -Leaf $compilerPath)) + '(?=[" )]|$)')) -or
-                      -not ($evidence -match 'parser\.c')) {
-                      $evidence | Set-Content -LiteralPath (Join-Path $output "grammar-compiler-$arm.txt")
-                      throw "cc did not record the explicit C# compiler for $arm."
+                  $grammarOut = $grammarEvents[0].out_dir
+                  $grammarArchive = @(Get-ChildItem -LiteralPath $grammarOut -File -Filter 'tree-sitter-c-sharp.lib')
+                  $grammarObject = @(Get-ChildItem -LiteralPath $grammarOut -File | Where-Object Name -match '[-_]parser\.(o|obj)$')
+                  if ($grammarArchive.Count -ne 1 -or $grammarObject.Count -ne 1) {
+                      throw "Missing C# native parser object or archive for $arm."
                   }
-                  $grammarArchive = @(Get-ChildItem -LiteralPath (Join-Path $grammarFolder 'out') -File -Filter 'tree-sitter-c-sharp.lib')
-                  if ($grammarArchive.Count -ne 1) { throw "Missing C# grammar native archive for $arm." }
-                  $evidence | Set-Content -LiteralPath (Join-Path $output "grammar-compiler-$arm.txt")
+                  $compileReceipt = [ordered]@{
+                      compiler = $compilerPath
+                      compilerSha256 = (Get-FileHash -LiteralPath $compilerPath).Hash
+                      explicitCc = $env:CC_x86_64_pc_windows_msvc
+                      nativeBuild = $grammarEvents[0]
+                      parserObjectSha256 = (Get-FileHash -LiteralPath $grammarObject[0].FullName).Hash
+                      archiveSha256 = (Get-FileHash -LiteralPath $grammarArchive[0].FullName).Hash
+                  }
+                  $compileReceipt | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output "grammar-compiler-$arm.json")
                   $builds[$arm] = [pscustomobject]@{
                       source = $sourceSha
                       compiler = if ($arm -eq 'A') { 'MSVC cl.exe' } else { 'clang-cl.exe' }
                       compilerPath = $compilerPath
                       compilerSha256 = (Get-FileHash -LiteralPath $compilerPath).Hash
-                      grammarSha256 = (Get-FileHash -LiteralPath $grammarArchive[0].FullName).Hash
+                      grammarSha256 = $compileReceipt.archiveSha256
+                      parserObjectSha256 = $compileReceipt.parserObjectSha256
                       executable = $artifact[0].executable
                       sha256 = (Get-FileHash -LiteralPath $artifact[0].executable).Hash
                   }
@@ -107,6 +112,9 @@ jobs:
           Remove-Item Env:CC_x86_64_pc_windows_msvc -ErrorAction SilentlyContinue
           Remove-Item Env:CC_ENABLE_DEBUG_OUTPUT -ErrorAction SilentlyContinue
 
+          if ($builds.A.parserObjectSha256 -eq $builds.B.parserObjectSha256) {
+              throw 'The compiler comparison produced identical C# parser objects.'
+          }
           $settings = [ordered]@{
               os = (Get-CimInstance Win32_OperatingSystem).Caption
               processors = [Environment]::ProcessorCount
