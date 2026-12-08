@@ -25,17 +25,18 @@ $env:PATH = "$(Split-Path -Parent $fxc);$env:PATH"
 
 if ($TestPair) {
     $env:ROVE_PARTS_PER_WORKER_BENCH = '8'
+    $env:ROVE_CSHARP_FOLD_WALK = 'native'
     $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work 'pgo'
     Push-Location -LiteralPath $source
     try {
-        foreach ($variant in @('rust','native')) {
-            $env:ROVE_CSHARP_FOLD_WALK = $variant
+        foreach ($variant in @('standard','fused')) {
+            $env:ROVE_CSHARP_ROW_PLAN = $variant
             & cargo --config $cm test --locked --no-fail-fast -p rove-syntax -p rove-lang-cs 2>&1 |
                 Tee-Object -FilePath (Join-Path $out "syntax-tests-$variant.log") |
                 Out-Host
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
-        Remove-Item Env:ROVE_PARTS_PER_WORKER_BENCH, Env:ROVE_CSHARP_FOLD_WALK
+        Remove-Item Env:ROVE_PARTS_PER_WORKER_BENCH, Env:ROVE_CSHARP_FOLD_WALK, Env:ROVE_CSHARP_ROW_PLAN
         exit 0
     } finally { Pop-Location }
 }
@@ -153,6 +154,11 @@ try {
             Set-Content -LiteralPath (Join-Path $out 'fold-walk.diff')
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fold-walk.c') -Destination (Join-Path $out 'fold-walk.c')
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fold-walk.rs') -Destination (Join-Path $out 'fold-walk.rs')
+        $highlightDir = Split-Path -Parent $foldSource
+        & python (Join-Path $PSScriptRoot 'configure-fold-rows.py') $highlightDir
+        if ($LASTEXITCODE -ne 0) { throw 'Could not enable the fused row table experiment.' }
+        git --no-pager diff -- crates/rove-syntax/src/highlight |
+            Set-Content -LiteralPath (Join-Path $out 'fused-row-plan.diff')
         $example = Join-Path $source 'xtask/examples/partition_fingerprint.rs'
         $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $example)
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'partition-fingerprint.rs') -Destination $example
@@ -186,19 +192,21 @@ debug = 2
         $env:ROVE_TRACE_CSHARP_PLAN = '1'
         $env:ROVE_SYNTAX_TRACE = '1'
         $env:ROVE_PARTS_PER_WORKER_BENCH = '8'
+        $env:ROVE_CSHARP_FOLD_WALK = 'native'
         try {
-            foreach ($variant in @('rust','native')) {
-                $env:ROVE_CSHARP_FOLD_WALK = $variant
+            foreach ($variant in @('standard','fused')) {
+                $env:ROVE_CSHARP_ROW_PLAN = $variant
                 & cargo --config $cm run --locked -p xtask --example partition_fingerprint --profile bench -- (Join-Path $work 'sample.cs') 2> (Join-Path $out "partition-plan-$variant.log") |
                     Tee-Object -FilePath (Join-Path $out "partition-fingerprint-$variant.txt") | Out-Host
                 if ($LASTEXITCODE -ne 0) { throw "Fold correctness probe failed for $variant." }
                 $nativeUsed = Select-String -LiteralPath (Join-Path $out "partition-plan-$variant.log") -Quiet -SimpleMatch 'ROVE_NATIVE_FOLD executed'
-                if ($nativeUsed -ne ($variant -eq 'native')) { throw "Unexpected traversal for $variant." }
+                $rowsWereFused = Select-String -LiteralPath (Join-Path $out "partition-plan-$variant.log") -Quiet -SimpleMatch 'ROVE_FUSED_ROWS reused'
+                if (-not $nativeUsed -or $rowsWereFused -ne ($variant -eq 'fused')) { throw "Unexpected row plan for $variant." }
             }
-        } finally { Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE, Env:ROVE_PARTS_PER_WORKER_BENCH, Env:ROVE_CSHARP_FOLD_WALK }
-        $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-rust.txt')).Hash
-        if ((Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-native.txt')).Hash -ne $fingerprint) {
-            throw 'The native traversal changed whole-document folds or tokens.'
+        } finally { Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE, Env:ROVE_PARTS_PER_WORKER_BENCH, Env:ROVE_CSHARP_FOLD_WALK, Env:ROVE_CSHARP_ROW_PLAN }
+        $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-standard.txt')).Hash
+        if ((Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-fused.txt')).Hash -ne $fingerprint) {
+            throw 'The fused row table changed whole-document folds or tokens.'
         }
         $buildEnvironment = Get-Content -LiteralPath (Join-Path $out 'environment.json') -Raw | ConvertFrom-Json
         if ($buildEnvironment.measurementSource -ne $env:GITHUB_SHA) { throw 'Unexpected build commit.' }
