@@ -10,18 +10,35 @@ $reference = '9a4922d9f4e21bd303301dc0b500a24a64a4282c'
 if ((git rev-parse HEAD) -ne $reference) { throw 'The product reference changed.' }
 $configPath = Join-Path (Get-Location) '.cargo/config.toml'
 Add-Content -LiteralPath $configPath -Value ([Environment]::NewLine + (Get-Content -LiteralPath $Config -Raw))
-$changed = @(git diff --name-only)
-if ($changed.Count -ne 2 -or '.cargo/config.toml' -notin $changed -or 'Cargo.lock' -notin $changed) {
-    throw 'Expected only the explicit Cargo dependency override files to differ.'
+$env:ROVE_NATIVE_PROFILE_LIBS = $LibraryDirectory
+$licenseSource = Join-Path (Split-Path -Parent $LibraryDirectory) 'libmimalloc-sys-0.1.49/c_src/mimalloc/v3/LICENSE'
+$licenseHash = (Get-FileHash -LiteralPath $licenseSource).Hash.ToLowerInvariant()
+if ($licenseHash -ne '82ade5d7d9b029044b5fbbc326207fc47c2d44ee4dd71e8a559c36d728217de9') {
+    throw 'The pinned native dependency license differs.'
 }
-git --no-pager diff -- .cargo/config.toml Cargo.lock |
+$noticePath = 'THIRD_PARTY_NOTICES.md'
+if ((Get-Content -LiteralPath $noticePath -Raw) -match '(?i)\bmimalloc\b') {
+    throw 'The release recipe would duplicate an existing notice.'
+}
+Add-Content -LiteralPath $noticePath -Value @(
+    '', '## mimalloc', '',
+    'Windows 原生解析器静态链接 mimalloc（libmimalloc-sys 0.1.49 随附的 mimalloc v3）。',
+    '',
+    (Get-Content -LiteralPath $licenseSource -Raw).TrimEnd()
+)
+& cargo xtask licenses --write 2>&1 |
+    Tee-Object -FilePath (Join-Path $ArtifactDirectory 'license-regenerate.log') | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'Could not regenerate the Cargo dependency notices.' }
+$changed = @(git diff --name-only)
+$expected = @('.cargo/config.toml', 'Cargo.lock', 'THIRD_PARTY_NOTICES.md', 'packaging/licenses/rust-dependencies.md')
+if (Compare-Object $expected $changed) { throw 'Unexpected changes in the diagnostic release recipe.' }
+git --no-pager diff -- @expected |
     Set-Content -LiteralPath (Join-Path $ArtifactDirectory 'dependency-overrides.diff')
-git add -- .cargo/config.toml Cargo.lock
+git add -- @expected
 if ($LASTEXITCODE -ne 0) { throw 'Could not stage the dependency overrides.' }
 git -c user.name='Rove packaging diagnostic' -c user.email='noreply@users.noreply.github.com' commit -m 'test: pin diagnostic native dependency overrides locally' | Out-Host
 if ($LASTEXITCODE -ne 0 -or (git status --porcelain)) { throw 'The diagnostic checkout is not clean.' }
 
-$env:ROVE_NATIVE_PROFILE_LIBS = $LibraryDirectory
 $proof = [ordered]@{
     diagnosticSource=$env:GITHUB_SHA; reference=$reference; buildSource=(git rev-parse HEAD)
     onlySourceOverrides=$changed; signed=$false; published=$false; packages=@()
@@ -32,7 +49,7 @@ function Save-Proof {
 }
 Save-Proof
 
-$releaseOut = Join-Path $env:RUNNER_TEMP 'rove-native-unsigned-release'
+$releaseRoot = Join-Path $env:RUNNER_TEMP 'rove-native-unsigned-release'
 $componentOutput = @(& ./scripts/components/package-indexer.ps1)
 $componentOutput | Set-Content -LiteralPath (Join-Path $ArtifactDirectory 'component.log')
 $component = $componentOutput[-1]
@@ -48,16 +65,13 @@ $proof['cargoLicenseExit'] = $LASTEXITCODE
 $proof['cargoDependencyExit'] = $LASTEXITCODE
 Save-Proof
 
-$licenseSource = Join-Path (Split-Path -Parent $LibraryDirectory) 'libmimalloc-sys-0.1.49/c_src/mimalloc/v3/LICENSE'
-if (-not (Test-Path -LiteralPath $licenseSource)) { throw 'Could not locate the embedded mimalloc license.' }
-$notice = Get-Content -LiteralPath 'THIRD_PARTY_NOTICES.md' -Raw
-$proof['mimallocLicenseSha256'] = (Get-FileHash -LiteralPath $licenseSource).Hash.ToLowerInvariant()
-$proof['thirdPartyNoticeMentionsMimalloc'] = $notice -match '(?i)\bmimalloc\b'
+$proof['mimallocLicenseSha256'] = $licenseHash
+$proof['thirdPartyNoticeMentionsMimalloc'] = (Get-Content -LiteralPath $noticePath -Raw) -match '(?i)\bmimalloc\b'
 Save-Proof
 
 $env:CARGO_TERM_VERBOSE = 'true'
 $packageLog = Join-Path $env:RUNNER_TEMP 'rove-native-package.log'
-& cargo xtask release --unsigned --require-installer --component $component --out $releaseOut 2>&1 |
+& cargo xtask release --unsigned --require-installer --component $component --out $releaseRoot 2>&1 |
     Tee-Object -FilePath $packageLog | Out-Host
 $proof['packageExit'] = $LASTEXITCODE
 Remove-Item Env:CARGO_TERM_VERBOSE
@@ -71,6 +85,9 @@ $proof['rustcUsesPinnedNativeArchives'] = @($links | ForEach-Object {
 Save-Proof
 if ($proof.packageExit -ne 0) { exit $proof.packageExit }
 
+$versionDirs = @(Get-ChildItem -LiteralPath $releaseRoot -Directory)
+if ($versionDirs.Count -ne 1 -or $versionDirs[0].Name -ne '1.0.0') { throw 'Unexpected output version directory.' }
+$releaseOut = $versionDirs[0].FullName
 $exe = Join-Path (Get-Location) 'target/release/rove.exe'
 $manifestPath = Join-Path $releaseOut 'latest.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
@@ -87,7 +104,17 @@ try {
     try {
         $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()
     } finally { $stream.Dispose() }
+    $notices = @($zip.Entries | Where-Object Name -IEQ 'THIRD_PARTY_NOTICES.md')
+    if ($notices.Count -ne 1) { throw 'Missing third-party notices in portable release.' }
+    $noticeStream = $notices[0].Open()
+    try {
+        $noticeDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($noticeStream)).ToLowerInvariant()
+    } finally { $noticeStream.Dispose() }
 } finally { $zip.Dispose() }
+if ((Get-FileHash -LiteralPath $noticePath).Hash.ToLowerInvariant() -ne $noticeDigest) {
+    throw 'The release omitted the verified native dependency notice.'
+}
+$proof['portableNoticeSha256'] = $noticeDigest
 $exeHash = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
 if ($digest -ne $exeHash) { throw 'The packaged portable application differs from the release executable.' }
 
@@ -106,7 +133,7 @@ $env:RELEASE_DIR = $releaseOut
 $proof['sizeExit'] = $LASTEXITCODE
 $proof['checkoutCleanAfterPackage'] = @(git status --porcelain).Count -eq 0
 Save-Proof
-if ($proof.sizeExit -ne 0 -or -not $proof.checkoutCleanAfterPackage -or
+if ($proof.cargoLicenseExit -ne 0 -or $proof.cargoDependencyExit -ne 0 -or $proof.sizeExit -ne 0 -or -not $proof.checkoutCleanAfterPackage -or
     $proof.rustcUsesPinnedNativeArchives.Count -ne 2) { exit 1 }
 exit 0
 
