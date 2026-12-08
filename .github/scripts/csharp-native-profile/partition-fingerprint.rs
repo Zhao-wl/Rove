@@ -23,13 +23,9 @@ fn emit(snapshot: &dyn SyntaxSnapshot, line_count: u64, stage: &str) {
     }
     assert!(folds.len() > 1000);
     assert!(count > 100);
-    println!(
-        "{stage} folds={} fold_sha={:x} tokens={} token_sha={:x}",
-        folds.len(),
-        fold_hash.finalize(),
-        count,
-        token_hash.finalize(),
-    );
+    let fold_sha: String = fold_hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    let token_sha: String = token_hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    println!("{stage} folds={} fold_sha={fold_sha} tokens={count} token_sha={token_sha}", folds.len());
 }
 
 fn main() {
