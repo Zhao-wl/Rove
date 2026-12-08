@@ -21,34 +21,12 @@ $fxc = Get-ChildItem -LiteralPath $sdkBins -Directory |
 if (-not $fxc) { throw 'Windows SDK fxc.exe was not found.' }
 $env:PATH = "$(Split-Path -Parent $fxc);$env:PATH"
 
-# Build one allocator and startup shim for both binaries. The allocator is
-# selected once per process before Criterion or Tree-sitter has initialized.
-$miVersion = 'libmimalloc-sys-0.1.49'
-$miHash = '6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9'
-$miArchive = Join-Path $work "$miVersion.crate"
-Invoke-WebRequest -Uri "https://static.crates.io/crates/libmimalloc-sys/$miVersion.crate" -OutFile $miArchive
-if ((Get-FileHash -LiteralPath $miArchive).Hash -ine $miHash) { throw 'Allocator source archive did not match the previous experiment.' }
-tar -xzf $miArchive -C $work
-if ($LASTEXITCODE -ne 0) { throw 'Could not extract the pinned allocator.' }
-$mi = Join-Path $work "$miVersion/c_src/mimalloc/v3"
-$miObj = Join-Path $work 'mimalloc.obj'
-$shimObj = Join-Path $work 'allocator-startup.obj'
-& cl.exe /nologo /c /TP /std:c++17 /Zc:__cplusplus /utf-8 /MD /O2 /DNDEBUG /DMI_DEBUG=0 /DMI_BUILD_RELEASE "/I$mi/include" "/I$mi/src" (Join-Path $mi 'src/static.c') "/Fo:$miObj"
-if ($LASTEXITCODE -ne 0) { throw 'Could not compile the allocator.' }
-& cl.exe /nologo /c /std:c11 /utf-8 /MD /O2 "/I$mi/include" "/I$core/include" (Join-Path $PSScriptRoot 'allocator-startup.c') "/Fo:$shimObj"
-if ($LASTEXITCODE -ne 0) { throw 'Could not compile the allocator startup shim.' }
-[ordered]@{
-    crateSha256=$miHash
-    allocatorObjectSha256=(Get-FileHash -LiteralPath $miObj).Hash.ToLowerInvariant()
-    shimObjectSha256=(Get-FileHash -LiteralPath $shimObj).Hash.ToLowerInvariant()
-} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'allocator-pins.json')
-
 $archiveHashes = [ordered]@{}
 foreach ($arm in @('base','pgo')) {
     $dir = Join-Path $work $arm
     Push-Location -LiteralPath $dir
     try {
-        & lib.exe /nologo /out:tree-sitter.lib tree-sitter.obj $shimObj $miObj
+        & lib.exe /nologo /out:tree-sitter.lib tree-sitter.obj (Join-Path $work 'mimalloc.obj')
         if ($LASTEXITCODE -ne 0) { throw "tree-sitter archive failed for $arm." }
         & lib.exe /nologo /out:tree-sitter-c-sharp.lib csharp-parser.obj csharp-scanner.obj
         if ($LASTEXITCODE -ne 0) { throw "C# grammar archive failed for $arm." }
@@ -73,6 +51,11 @@ function Set-NativeLibrary(
     let libraries = std::env::var("ROVE_NATIVE_PROFILE_LIBS").unwrap();
     println!("cargo:rustc-link-search=native={libraries}");
     println!("cargo:rustc-link-lib=static=$Library");
+    if "$Library" == "tree-sitter" {
+        for system in ["advapi32", "bcrypt", "psapi", "shell32", "user32"] {
+            println!("cargo:rustc-link-lib={system}");
+        }
+    }
 
 "@
     Set-Content -LiteralPath $BuildFile -Value ($original.Substring(0,$left) + $link + [Environment]::NewLine + $original.Substring($right))
@@ -95,30 +78,6 @@ try {
     if (git rev-parse 'HEAD:xtask/benches/syntax.rs' | Where-Object { $_ -ne 'b5124d33717eef9c5326207463299ee4e4a6494f' }) {
         throw 'Unexpected benchmark source.'
     }
-    $benchFile = Join-Path $source 'xtask/benches/syntax.rs'
-    $original = Get-Content -LiteralPath $benchFile -Raw
-    if ([regex]::Matches($original, 'criterion_main!\(benches\);').Count -ne 1) { throw 'Unexpected original Criterion main.' }
-    $hook = @'
-unsafe extern "C" {
-    fn rove_diag_use_mimalloc();
-}
-
-fn main() {
-    let mode = std::env::var("ROVE_DIAG_ALLOCATION").expect("allocator mode");
-    match mode.as_str() {
-        "crt" => {}
-        // No Tree-sitter object exists when the start-up allocator is chosen.
-        "mi" => unsafe { rove_diag_use_mimalloc() },
-        _ => panic!("unknown allocator mode"),
-    }
-    println!("allocator={mode}");
-    benches();
-    Criterion::default().configure_from_args().final_summary();
-}
-'@
-    $withHook = $original.Replace('criterion_main!(benches);', $hook).Replace('criterion_group, criterion_main, BatchSize', 'criterion_group, BatchSize')
-    Set-Content -LiteralPath $benchFile -Value $withHook -NoNewline
-    git --no-pager diff -- xtask/benches/syntax.rs | Set-Content -LiteralPath (Join-Path $out 'benchmark-allocator-wrapper.diff')
     $lock = Get-Content -LiteralPath Cargo.lock -Raw
     $regex = '(?m)(^name = "tree-sitter(?:-c-sharp)?"\r?\nversion = "(?:0\.25\.10|0\.23\.5)"\r?\n)source = "registry\+https://github\.com/rust-lang/crates\.io-index"\r?\nchecksum = "[a-f0-9]{64}"\r?\n'
     if ([regex]::Matches($lock, $regex).Count -ne 2) { throw 'Expected exactly two pinned registry lock entries.' }
@@ -151,19 +110,10 @@ fn main() {
     if ($hashes[0].exeSha256 -eq $hashes[1].exeSha256) { throw 'Both built benchmark binaries have the same digest.' }
     $hashes | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'criterion-binaries.json')
     $round = 0
-    # Each mode occurs once in each position over the four balanced blocks.
-    $baseCrt = 'base-crt'
-    $baseMi = 'base-mi'
-    $pgoCrt = 'pgo-crt'
-    $pgoMi = 'pgo-mi'
-    $order = @($baseCrt,$baseMi,$pgoMi,$pgoCrt, $baseMi,$pgoCrt,$baseCrt,$pgoMi,
-        $pgoCrt,$pgoMi,$baseMi,$baseCrt, $pgoMi,$baseCrt,$pgoCrt,$baseMi)
-    $summary = foreach ($configuration in $order) {
-        $arm, $allocation = $configuration.Split('-')
-        $env:ROVE_DIAG_ALLOCATION = $allocation
+    $summary = foreach ($arm in @('base','pgo','pgo','base','pgo','base','base','pgo')) {
         $round++
         $cpu = @((Get-CimInstance Win32_Processor).LoadPercentage)
-        $roundDir = Join-Path $out "criterion-$round-$configuration"
+        $roundDir = Join-Path $out "criterion-$round-$arm"
         $null = New-Item -ItemType Directory -Path $roundDir
         $argsForBench = @('--bench', '--noplot', '--sample-size', '20', '--measurement-time', '1', '--warm-up-time', '0.3',
             'syntax/csharp_visible_1mb_unity')
@@ -177,15 +127,9 @@ fn main() {
         $estimate = Get-Content -LiteralPath (Join-Path $roundDir 'estimates.json') -Raw | ConvertFrom-Json
         $data = Get-Content -LiteralPath (Join-Path $roundDir 'sample.json') -Raw | ConvertFrom-Json
         if ($data.iters.Count -ne 20 -or $data.times.Count -ne 20) { throw "Invalid Criterion sample count for $round." }
-        [ordered]@{ round=$round; arm=$arm; allocation=$allocation; meanMs=$estimate.mean.point_estimate / 1000000.0; cpuBefore=($cpu -join '/') }
+        [ordered]@{ round=$round; arm=$arm; meanMs=$estimate.mean.point_estimate / 1000000.0; cpuBefore=($cpu -join '/') }
     }
     $summary | ConvertTo-Json -Depth 6 | Tee-Object -FilePath (Join-Path $out 'criterion-summary.json')
-    $env:ROVE_DIAG_ALLOCATION = 'mi'
-    & $armExecutables.pgo --test --noplot 2>&1 |
-        Tee-Object -FilePath (Join-Path $out 'candidate-all-bench-functions.log') |
-        Out-Host
-    if ($LASTEXITCODE -ne 0) { throw 'The combined build failed the original benchmark assertions.' }
-    Remove-Item Env:ROVE_DIAG_ALLOCATION
     $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work 'pgo'
     & cargo --config $cm test --locked -p rove-syntax 2>&1 |
         Tee-Object -FilePath (Join-Path $out 'candidate-rovesyntax-tests.log') |

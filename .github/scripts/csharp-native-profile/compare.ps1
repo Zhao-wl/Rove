@@ -50,14 +50,57 @@ foreach ($pin in $pins) {
 }
 $core = Join-Path $work 'tree-sitter-0.25.10'
 $grammar = Join-Path $work 'tree-sitter-c-sharp-0.23.5'
+$allocSource = Join-Path $core 'src/alloc.c'
+$originalAlloc = Get-Content -LiteralPath $allocSource -Raw
+$alloc = $originalAlloc
+$changes = [ordered]@{
+    '#include <stdlib.h>' = "#include <stdlib.h>$([Environment]::NewLine)#include <mimalloc.h>"
+    'result = malloc(size);' = 'result = mi_malloc(size);'
+    'result = calloc(count, size);' = 'result = mi_calloc(count, size);'
+    'result = realloc(buffer, size);' = 'result = mi_realloc(buffer, size);'
+    ')(void *) = free;' = ')(void *) = mi_free;'
+    'new_free ? new_free : free;' = 'new_free ? new_free : mi_free;'
+}
+foreach ($change in $changes.GetEnumerator()) {
+    if ([regex]::Matches($alloc, [regex]::Escape($change.Key)).Count -ne 1) {
+        throw "Unexpected allocation source around '$($change.Key)'."
+    }
+    $alloc = $alloc.Replace($change.Key, $change.Value)
+}
+$originalCopy = Join-Path $work 'tree-sitter-allocator-original.c'
+Set-Content -LiteralPath $originalCopy -Value $originalAlloc -NoNewline
+Set-Content -LiteralPath $allocSource -Value $alloc -NoNewline
+git --no-pager diff --no-index -- $originalCopy $allocSource |
+    Set-Content -LiteralPath (Join-Path $out 'tree-sitter-native-allocator.diff')
+if ($LASTEXITCODE -ne 1) { throw 'Expected a targeted allocator-only diff.' }
+
+$miPackage = 'libmimalloc-sys-0.1.49'
+$miSha = '6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9'
+$miArchive = Join-Path $work "$miPackage.crate"
+Invoke-WebRequest -Uri "https://static.crates.io/crates/libmimalloc-sys/$miPackage.crate" -OutFile $miArchive
+if ((Get-FileHash -LiteralPath $miArchive).Hash -ine $miSha) { throw 'mimalloc does not match the previously verified experiment.' }
+tar -xzf $miArchive -C $work
+if ($LASTEXITCODE -ne 0) { throw 'Could not extract the locked allocator.' }
+$mi = Join-Path $work "$miPackage/c_src/mimalloc/v3"
+$miObj = Join-Path $work 'mimalloc.obj'
+& cl.exe /nologo /c /TP /std:c++17 /Zc:__cplusplus /utf-8 /MD /O2 /DNDEBUG /DMI_DEBUG=0 /DMI_BUILD_RELEASE "/I$mi/include" "/I$mi/src" (Join-Path $mi 'src/static.c') "/Fo:$miObj"
+if ($LASTEXITCODE -ne 0) { throw 'Could not compile mimalloc.' }
+[ordered]@{
+    package = $miPackage
+    archiveSha256 = $miSha
+    objectSha256 = (Get-FileHash -LiteralPath $miObj).Hash.ToLowerInvariant()
+    originalAllocatorSha256 = (Get-FileHash -LiteralPath $originalCopy).Hash.ToLowerInvariant()
+    selectedAllocatorSha256 = (Get-FileHash -LiteralPath $allocSource).Hash.ToLowerInvariant()
+} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'native-allocator-pins.json')
+
 $native = @(
     @{ name='tree-sitter'; path=(Join-Path $core 'src/lib.c') },
     @{ name='csharp-parser'; path=(Join-Path $grammar 'src/parser.c') },
     @{ name='csharp-scanner'; path=(Join-Path $grammar 'src/scanner.c') }
 )
 $cc = @('--target=x86_64-pc-windows-msvc', '-O2', '-DNDEBUG', '-D_POSIX_C_SOURCE=200112L',
-    '-D_DEFAULT_SOURCE', '-D_DARWIN_C_SOURCE', "-I$core/include", "-I$core/src", "-I$core/wasm", "-I$grammar/src")
-$windowsLibraries = @('-ladvapi32','-lbcrypt','-lshell32','-lpsapi')
+    '-D_DEFAULT_SOURCE', '-D_DARWIN_C_SOURCE', "-I$core/include", "-I$core/src", "-I$core/wasm", "-I$grammar/src", "-I$mi/include")
+$windowsLibraries = @('-ladvapi32','-lbcrypt','-lshell32','-lpsapi','-luser32')
 $trainFiles = @(Get-ChildItem -LiteralPath (Join-Path $source 'tools/rove-indexer-cs') -File -Filter '*.cs' | Sort-Object Name)
 if ($trainFiles.Count -lt 10) { throw 'Training source set is incomplete.' }
 $environment = [ordered]@{
@@ -68,6 +111,7 @@ $environment = [ordered]@{
     compiler = @(& $clang --version)
     processors = [Environment]::ProcessorCount
     compilerArgs = $cc
+    nativeArms = @{ base='-O2 + PGO + built-in mimalloc'; pgo='-O3 + PGO + built-in mimalloc' }
     trainingSet = @($trainFiles | ForEach-Object {
         [pscustomobject]@{ file=$_.Name; bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() }
     })
@@ -85,10 +129,10 @@ function Build-Native([string] $Arm, [string[]] $Flags) {
 }
 $instrumented = @(Build-Native 'instrumented' @('-fprofile-instr-generate'))
 $trainer = Join-Path $work 'trainer.exe'
-& $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented -fprofile-instr-generate @windowsLibraries -o $trainer
+& $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented $miObj -fprofile-instr-generate @windowsLibraries -o $trainer
 if ($LASTEXITCODE -ne 0) { throw 'Profile training binary failed to link.' }
 $profileRaw = Join-Path $work 'training.profraw'
-$profile = Join-Path $work 'training.profdata'
+$mergedProfile = Join-Path $work 'training.profdata'
 $env:LLVM_PROFILE_FILE = $profileRaw
 $arguments = @($trainFiles.FullName)
 & $trainer @arguments | Tee-Object -FilePath (Join-Path $out 'training.log')
@@ -97,7 +141,7 @@ Remove-Item Env:LLVM_PROFILE_FILE
 Push-Location -LiteralPath $work
 try {
     & $profdata merge -o 'training.profdata' 'training.profraw'
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $profile -PathType Leaf)) {
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $mergedProfile -PathType Leaf)) {
         throw 'LLVM could not write the merged training profile.'
     }
     & $profdata show 'training.profdata' | Set-Content -LiteralPath (Join-Path $out 'profile-summary.txt')
@@ -105,14 +149,15 @@ try {
 } finally { Pop-Location }
 $builds = @{}
 foreach ($arm in @('base','pgo')) {
-    $flags = if ($arm -eq 'pgo') { @("-fprofile-instr-use=$profile",'-Werror=profile-instr-out-of-date') } else { @() }
+    $flags = @("-fprofile-instr-use=$mergedProfile", '-Werror=profile-instr-out-of-date')
+    if ($arm -eq 'pgo') { $flags += '-O3' }
     $objects = @(Build-Native $arm $flags)
     $exe = Join-Path (Join-Path $work $arm) 'parse.exe'
-    & $clang @cc (Join-Path $scriptRoot 'input-abba/input.c') @objects @windowsLibraries -o $exe
+    & $clang @cc (Join-Path $scriptRoot 'input-abba/input.c') @objects $miObj @windowsLibraries -o $exe
     if ($LASTEXITCODE -ne 0) { throw "Comparison binary link failed for $arm." }
     $builds[$arm] = $exe
 }
-$environment['profileSha256'] = (Get-FileHash -LiteralPath $profile).Hash.ToLowerInvariant()
+$environment['profileSha256'] = (Get-FileHash -LiteralPath $mergedProfile).Hash.ToLowerInvariant()
 $environment['exeSha256'] = @{base=(Get-FileHash -LiteralPath $builds.base).Hash.ToLowerInvariant(); pgo=(Get-FileHash -LiteralPath $builds.pgo).Hash.ToLowerInvariant()}
 $environment | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'environment.json')
 $round = 0
