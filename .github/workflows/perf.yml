@@ -4,20 +4,20 @@ on:
 permissions:
   contents: read
 jobs:
-  lexer-opt:
-    name: Compare the stock MSVC C# lexer optimization switch
+  hotpath-probe:
+    name: Compare C# lexer and Tree-sitter allocator changes
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Alternate the original Criterion first-screen case
+      - name: Cross over four builds of the original Criterion case
         shell: pwsh
-        run: .github/scripts/csharp-lexer-pragma.ps1
+        run: .github/scripts/csharp-hotpath-probe.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: csharp-lexer-pragma
-          path: csharp-lexer-results
+          name: csharp-hotpath-probe
+          path: csharp-hotpath-results
           if-no-files-found: error
