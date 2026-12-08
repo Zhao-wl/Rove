@@ -171,6 +171,22 @@ if ($PinnedProfile) {
         Get-FileHash -LiteralPath $objects |
             ForEach-Object { @{ name=(Split-Path -Leaf $_.Path); sha256=$_.Hash.ToLowerInvariant() } }
     )
+    $scheduler = Join-Path $work 'partition-schedule.exe'
+    & $clang @cc (Join-Path $scriptRoot 'partition-schedule.c') @objects $standaloneAllocator @windowsLibraries -o $scheduler
+    if ($LASTEXITCODE -ne 0) { throw 'Partition schedule probe link failed.' }
+    . (Join-Path $scriptRoot 'host-cpu.ps1')
+    $environment['scheduleExeSha256'] = (Get-FileHash -LiteralPath $scheduler).Hash.ToLowerInvariant()
+    $environment['launchCpu'] = @(Get-RoveHostCpu -Samples 3)
+    $deadline = [DateTimeOffset]::UtcNow.AddSeconds(120)
+    while (($environment.launchCpu | Measure-Object -Maximum).Maximum -gt 15) {
+        if ([DateTimeOffset]::UtcNow -ge $deadline) { throw 'Hosted machine did not meet the low-load admission condition.' }
+        $environment['launchCpu'] = @(Get-RoveHostCpu -Samples 3)
+    }
+    Push-Location -LiteralPath $work
+    try {
+        & $scheduler | Set-Content -LiteralPath (Join-Path $out 'partition-schedule.csv')
+        if ($LASTEXITCODE -ne 0) { throw 'Partition schedule probe failed.' }
+    } finally { Pop-Location }
     $environment['hostCpu'] = @(Get-CimInstance Win32_Processor |
         Select-Object Name, NumberOfCores, NumberOfLogicalProcessors)
     $environment['imageVersion'] = $env:ImageVersion
