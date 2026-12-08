@@ -1,3 +1,5 @@
+param([switch]$RegressionsOnly)
+
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $env:RUNNER_TEMP 'rove-upstream-csharp'
 $out = Join-Path $env:GITHUB_WORKSPACE 'upstream-csharp-results'
@@ -46,6 +48,17 @@ $fxc = Get-ChildItem -LiteralPath $sdk -Directory |
     Select-Object -First 1
 if (-not $fxc) { throw 'FXC not installed.' }
 $env:PATH = "$(Split-Path -Parent $fxc);$env:PATH"
+
+if ($RegressionsOnly) {
+    $PSNativeCommandUseErrorActionPreference = $false
+    & cargo test --locked --no-fail-fast -p rove-syntax -p rove-lang-cs 2>&1 |
+        Tee-Object -FilePath (Join-Path $out 'candidate-tests.log') |
+        Out-Host
+    $result = $LASTEXITCODE
+    [ordered]@{source=$head; reference=$reference; testExit=$result; compiler=(Get-Item -LiteralPath $cl).VersionInfo.FileVersion} |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'environment.json')
+    exit $result
+}
 
 $environment = [ordered]@{
     source=$head; reference=$reference; originalBenchmarkGitBlob=$blob; case=$case

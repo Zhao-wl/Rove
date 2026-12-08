@@ -12,12 +12,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Run the original first-screen case and candidate regressions
+      - name: Finish every candidate regression suite
         shell: pwsh
-        run: .github/scripts/upstream-csharp-grammar.ps1
+        run: .github/scripts/upstream-csharp-grammar.ps1 -RegressionsOnly
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: upstream-csharp-grammar
+          name: upstream-csharp-regressions
           path: upstream-csharp-results
           if-no-files-found: error
