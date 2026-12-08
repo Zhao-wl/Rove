@@ -7,55 +7,25 @@ permissions:
   actions: read
 
 jobs:
-  build:
-    name: Build the pinned C# partition timing probe
-    runs-on: windows-latest
-    timeout-minutes: 55
-    steps:
-      - uses: actions/checkout@v4
-      - name: Fetch the pinned product source
-        shell: pwsh
-        run: git fetch --depth=1 origin 9a4922d9f4e21bd303301dc0b500a24a64a4282c
-      - name: Rebuild the baseline and candidate PGO libraries
-        shell: pwsh
-        run: .github/scripts/csharp-native-profile/compare.ps1
-      - name: Compile the original benchmark for each arm
-        id: executable
-        shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -ExportBenchmark
-      - uses: actions/upload-artifact@v4
-        with:
-          name: original-csharp-benchmark
-          path: portable-benchmark/
-          if-no-files-found: error
-          retention-days: 30
-      - name: Run candidate syntax and C# navigation regressions
-        shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -TestPair
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: original-csharp-benchmark-build
-          path: profile-results/
-          if-no-files-found: error
-          retention-days: 30
   bench:
-    name: Measure C# partition phases (${{ matrix.lane }})
-    needs: build
+    name: Replay pinned C# partition phases (${{ matrix.lane }})
     runs-on: windows-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        lane: [windows-a, windows-b, windows-c]
+        lane: [windows-d, windows-e, windows-f, windows-g, windows-h]
     env:
       ROVE_BENCHMARK_LANE: ${{ matrix.lane }}
       ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - name: Download the previously verified benchmark bundle
+        uses: actions/download-artifact@v4
         with:
           name: original-csharp-benchmark
+          run-id: 48186300519
+          github-token: ${{ github.token }}
           path: portable-benchmark
       - name: Replay the original benchmark and time its partitions
         shell: pwsh

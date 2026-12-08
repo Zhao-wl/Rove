@@ -6,10 +6,11 @@ $inputDir = Join-Path $env:GITHUB_WORKSPACE 'portable-benchmark'
 $manifestPath = Join-Path $inputDir 'benchmark-manifest.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
 if ($manifest.profileSha256 -ne '844368c1af773cbcbe828b0e78bcfb0dafaa9dcdde912b6bcead73feee2c7e50' -or
-    $manifest.diagnosticSource -ne $env:GITHUB_SHA -or
+    $manifest.diagnosticSource -ne 'f22df970959cf8d5ea6626ce96cab48cf987035a' -or
+    (Get-FileHash -LiteralPath $manifestPath).Hash -ine '8f47381e8be5fff5a7c94efca1e7d2ef1979dfc26b98717ac3819e584c574daa' -or
     $manifest.source -ne '9a4922d9f4e21bd303301dc0b500a24a64a4282c' -or
     $manifest.packedProfileSha256 -ne '6ad7c9f60ca50f93b14613263a9dfb20816b85e46ad5b4d9cf2e1cf23ce7ced7') {
-    throw 'The transferred benchmark pair does not match the pinned build.'
+    throw 'The transferred benchmark pair does not match the verified probe bundle.'
 }
 $executables = [ordered]@{}
 $exeHashes = [ordered]@{}
@@ -29,7 +30,7 @@ $cpu = Get-CimInstance Win32_Processor |
     Select-Object Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed, CurrentClockSpeed
 $os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber
 $environment = [ordered]@{
-    lane=$env:ROVE_BENCHMARK_LANE; source=$env:GITHUB_SHA
+    lane=$env:ROVE_BENCHMARK_LANE; source=$env:GITHUB_SHA; bundleSource=$manifest.diagnosticSource
     executableHashes=$exeHashes; arguments=$benchmarkArguments
     processor=@($cpu); os=$os; imageVersion=$env:ImageVersion
     logicalProcessors=[Environment]::ProcessorCount
@@ -143,6 +144,6 @@ $batches = @(Select-String -LiteralPath $traceLog -Pattern '^ROVE_PART_BATCH ').
 $stages = @(Select-String -LiteralPath $traceLog -Pattern '^ROVE_PART_STAGE ').Count
 if ($batches -lt 20 -or $stages -lt 2 * $batches) { throw "Incomplete partition trace $batches/$stages." }
 [ordered]@{
-    lane=$env:ROVE_BENCHMARK_LANE; source=$env:GITHUB_SHA; executableSha256=$exeHashes.timed
+    lane=$env:ROVE_BENCHMARK_LANE; source=$env:GITHUB_SHA; bundleSource=$manifest.diagnosticSource; executableSha256=$exeHashes.timed
     traceArgs=$traceArgs; batches=$batches; stages=$stages; admissions=$admissions.ToArray()
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'trace-run.json')
