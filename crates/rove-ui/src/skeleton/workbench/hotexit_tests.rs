@@ -70,18 +70,20 @@ impl Fixture {
         &self,
         cx: &'a mut TestAppContext,
     ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+        self.launch_with_layout(cx, LayoutStore::disabled())
+    }
+
+    fn launch_with_layout<'a>(
+        &self,
+        cx: &'a mut TestAppContext,
+        layout: LayoutStore,
+    ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
         let root: PathBuf = self.folder.path().into();
         let settings: Arc<dyn Settings> = self.service.clone();
         let state: PathBuf = self.state.path().into();
         let (view, cx) = cx.add_window_view(|_, cx| {
-            let mut view = Workbench::with_settings(
-                root,
-                Instant::now(),
-                LayoutStore::disabled(),
-                settings,
-                cx,
-            )
-            .unwrap();
+            let mut view =
+                Workbench::with_settings(root, Instant::now(), layout, settings, cx).unwrap();
             view.start_hot_exit_in(&state, cx);
             view
         });
@@ -1030,5 +1032,67 @@ fn a_file_deleted_while_backed_up_restores_as_a_deleted_tab(cx: &mut TestAppCont
     assert!(
         !fx.store().backup_path(&disk).exists(),
         "恢复后保存会清理原备份"
+    );
+}
+
+#[gpui::test]
+fn rc_restart_keeps_saved_and_dirty_workspace_tabs(cx: &mut TestAppContext) {
+    let fixture = Fixture::new(HotExitMode::OnExit);
+    let saved = fixture.file("saved.txt", "saved contents\n");
+    let dirty = fixture.file("dirty.txt", "original contents\n");
+    let layout = LayoutStore::with_base(
+        Some(fixture.state.path().join("layout")),
+        fixture.folder.path(),
+    );
+    let expected = vec![
+        ("dirty.txt".to_string(), false, true),
+        ("saved.txt".to_string(), true, false),
+    ];
+
+    {
+        let (view, visual) = fixture.launch_with_layout(cx, layout.clone());
+        let dirty_view = open_file(&view, visual, "dirty.txt");
+        visual.simulate_input("X");
+        settle(visual);
+        assert_eq!(shown_text(&dirty_view, visual), "Xoriginal contents\n");
+        open_file(&view, visual, "saved.txt");
+        assert_eq!(tabs(&view, visual), expected);
+        assert!(quit(&view, visual));
+        visual.update(|window, _| window.remove_window());
+        visual.run_until_parked();
+    }
+
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), "saved contents\n");
+    assert_eq!(
+        std::fs::read_to_string(&dirty).unwrap(),
+        "original contents\n"
+    );
+    let store = fixture.store();
+    let clean_exit = store.session().clean_exit;
+    let backup_count = store.backups().len();
+    assert!(clean_exit);
+    assert_eq!(backup_count, 1);
+
+    let (view, visual) = fixture.launch_with_layout(cx, layout);
+    settle(visual);
+    let after = tabs(&view, visual);
+    let restored_text = (!after.is_empty()).then(|| {
+        let code = view.read_with(visual, |window, _| window.code_view().clone());
+        shown_text(&code, visual)
+    });
+    eprintln!(
+        "RC_SESSION {}",
+        serde_json::json!({
+            "before": expected,
+            "after": after,
+            "restoredText": restored_text,
+            "diskUnchanged": true,
+            "cleanExit": clean_exit,
+            "backups": backup_count,
+        })
+    );
+    assert_eq!(
+        after, expected,
+        "a restart should restore the workspace tabs and their active state"
     );
 }
