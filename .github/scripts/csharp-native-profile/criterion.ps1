@@ -1,4 +1,4 @@
-param([switch] $OfficialBudget)
+param([switch] $OfficialBudget, [switch] $CompareLineScan)
 
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $env:RUNNER_TEMP 'rove-native-profile'
@@ -24,7 +24,7 @@ if (-not $fxc) { throw 'Windows SDK fxc.exe was not found.' }
 $env:PATH = "$(Split-Path -Parent $fxc);$env:PATH"
 
 $archiveHashes = [ordered]@{}
-$archiveArms = if ($OfficialBudget) { @('pgo') } else { @('base','pgo') }
+$archiveArms = if ($OfficialBudget -or $CompareLineScan) { @('pgo') } else { @('base','pgo') }
 foreach ($arm in $archiveArms) {
     $dir = Join-Path $work $arm
     Push-Location -LiteralPath $dir
@@ -116,9 +116,36 @@ try {
         exit $LASTEXITCODE
     }
 
+    $baseArm = 'base'
+    $candidateArm = 'pgo'
+    $candidatePath = 'crates/rove-syntax/src/highlight/mod.rs'
+    if ($CompareLineScan) {
+        $baseArm = 'pgo-stock'
+        $candidateArm = 'pgo-line-scan'
+        . (Join-Path $PSScriptRoot 'host-cpu.ps1')
+        $changed = @(git diff --name-only HEAD $env:GITHUB_SHA -- crates/)
+        if ($LASTEXITCODE -ne 0 -or $changed.Count -ne 1 -or $changed[0] -ne $candidatePath) {
+            throw 'Only the syntax position advance implementation and its test may differ in the product.'
+        }
+        [ordered]@{
+            control=(git rev-parse HEAD); candidate=$env:GITHUB_SHA
+            file=$candidatePath
+            controlBlob=(git rev-parse "HEAD:$candidatePath")
+            candidateBlob=(git rev-parse ("{0}:{1}" -f $env:GITHUB_SHA,$candidatePath))
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'line-scan-source.json')
+        git --no-pager diff HEAD $env:GITHUB_SHA -- $candidatePath |
+            Set-Content -LiteralPath (Join-Path $out 'line-scan.diff')
+        if ($LASTEXITCODE -ne 0) { throw 'Could not archive the isolated product diff.' }
+    }
+
     $armExecutables = @{}
-    foreach ($arm in @('base','pgo')) {
-        $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work $arm
+    foreach ($arm in @($baseArm,$candidateArm)) {
+        if ($CompareLineScan -and $arm -eq $candidateArm) {
+            git restore "--source=$env:GITHUB_SHA" --worktree -- $candidatePath
+            if ($LASTEXITCODE -ne 0) { throw 'Could not apply the candidate product file to the benchmark checkout.' }
+        }
+        $nativeArm = if ($CompareLineScan) { 'pgo' } else { $arm }
+        $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work $nativeArm
         $rawLog = Join-Path $out "build-$arm.jsonl"
         $compiled = @(
             & cargo --config $cm bench --locked -p xtask --bench syntax --no-run --message-format=json |
@@ -129,24 +156,37 @@ try {
         if ($LASTEXITCODE -ne 0 -or $compiled.Count -ne 1 -or -not (Test-Path -LiteralPath $compiled[0] -PathType Leaf)) {
             throw "Exact xtask benchmark compilation failed for $arm."
         }
-        $armExecutables[$arm] = Join-Path $env:ROVE_NATIVE_PROFILE_LIBS 'rove-syntax-benchmark.exe'
+        $armExecutables[$arm] = Join-Path $work "rove-syntax-benchmark-$arm.exe"
         Copy-Item -LiteralPath $compiled[0] -Destination $armExecutables[$arm]
     }
     Remove-Item Env:ROVE_NATIVE_PROFILE_LIBS
-    $hashes = foreach ($arm in @('base','pgo')) {
+    $hashes = foreach ($arm in @($baseArm,$candidateArm)) {
         [ordered]@{
-            arm=$arm; libraries=$archiveHashes[$arm]
+            arm=$arm; libraries=$archiveHashes[$(if ($CompareLineScan) { 'pgo' } else { $arm })]
             exeSha256=(Get-FileHash -LiteralPath $armExecutables[$arm]).Hash.ToLowerInvariant()
         }
     }
     if ($hashes[0].exeSha256 -eq $hashes[1].exeSha256) { throw 'Both built benchmark binaries have the same digest.' }
     $hashes | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'criterion-binaries.json')
     $round = 0
-    $summary = foreach ($arm in @('base','pgo','pgo','base','pgo','base','base','pgo')) {
+    $summary = foreach ($arm in @($baseArm,$candidateArm,$candidateArm,$baseArm,$candidateArm,$baseArm,$baseArm,$candidateArm)) {
         $round++
-        $cpu = @((Get-CimInstance Win32_Processor).LoadPercentage)
         $roundDir = Join-Path $out "criterion-$round-$arm"
         $null = New-Item -ItemType Directory -Path $roundDir
+        if ($CompareLineScan) {
+            $attempts = [Collections.Generic.List[object]]::new()
+            $deadline = [DateTimeOffset]::UtcNow.AddSeconds(120)
+            do {
+                $cpu = @(Get-RoveHostCpu -Samples 3)
+                $attempts.Add(@{ utc=[DateTimeOffset]::UtcNow.ToString('o'); cpuPercent=$cpu })
+                $accepted = ($cpu.Count -eq 3 -and ($cpu | Measure-Object -Maximum).Maximum -le 15)
+            } while (-not $accepted -and [DateTimeOffset]::UtcNow -lt $deadline)
+            $attempts.ToArray() | ConvertTo-Json -Depth 4 -AsArray |
+                Set-Content -LiteralPath (Join-Path $roundDir 'admissions.json')
+            if (-not $accepted) { throw "Round $round did not reach the experiment's idle start condition." }
+        } else {
+            $cpu = @((Get-CimInstance Win32_Processor).LoadPercentage)
+        }
         $argsForBench = @('--bench', '--noplot', '--sample-size', '20', '--measurement-time', '1', '--warm-up-time', '0.3',
             'syntax/csharp_visible_1mb_unity')
         & $armExecutables[$arm] @argsForBench 2>&1 |
@@ -162,6 +202,17 @@ try {
         [ordered]@{ round=$round; arm=$arm; meanMs=$estimate.mean.point_estimate / 1000000.0; cpuBefore=($cpu -join '/') }
     }
     $summary | ConvertTo-Json -Depth 6 | Tee-Object -FilePath (Join-Path $out 'criterion-summary.json')
+    if ($CompareLineScan) {
+        $budgetArguments = @{
+            Config=$cm
+            ArtifactDirectory=$out
+            LibraryDirectory=(Join-Path $work 'pgo')
+            CriterionDirectory=$liveCriterion
+            ArchiveHashes=$archiveHashes
+        }
+        & (Join-Path $PSScriptRoot 'official-budget.ps1') @budgetArguments
+        exit $LASTEXITCODE
+    }
     $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work 'pgo'
     & cargo --config $cm test --locked --no-fail-fast -p rove-syntax -p rove-lang-cs 2>&1 |
         Tee-Object -FilePath (Join-Path $out 'candidate-rovesyntax-tests.log') |

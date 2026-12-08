@@ -842,13 +842,11 @@ fn point_at(tree: &Tree, source: &Source, offset: usize) -> Point {
 }
 
 fn advance(mut point: Point, bytes: &[u8]) -> Point {
-    for &byte in bytes {
-        if byte == b'\n' {
-            point.row += 1;
-            point.column = 0;
-        } else {
-            point.column += 1;
-        }
+    if let Some(last_line_break) = memchr::memrchr(b'\n', bytes) {
+        point.row += 1 + memchr::memchr_iter(b'\n', &bytes[..last_line_break]).count();
+        point.column = bytes.len() - last_line_break - 1;
+    } else {
+        point.column += bytes.len();
     }
     point
 }
@@ -856,6 +854,15 @@ fn advance(mut point: Point, bytes: &[u8]) -> Point {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn point_advance_counts_lf_and_utf8_bytes() {
+        let start = Point::new(4, 9);
+        assert_eq!(advance(start, b""), start);
+        assert_eq!(advance(start, "é\r".as_bytes()), Point::new(4, 12));
+        assert_eq!(advance(start, "é\r\n\n".as_bytes()), Point::new(6, 0));
+        assert_eq!(advance(start, "é\r\n\n界".as_bytes()), Point::new(6, 3));
+    }
 
     #[test]
     fn point_lookup_matches_a_scan_from_the_start() {
