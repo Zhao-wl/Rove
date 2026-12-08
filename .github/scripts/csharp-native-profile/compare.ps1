@@ -86,15 +86,15 @@ $mi = Join-Path $work "$miPackage/c_src/mimalloc/v3"
 $miObj = Join-Path $work 'mimalloc.obj'
 & cl.exe /nologo /c /TP /std:c++17 /Zc:__cplusplus /utf-8 /MD /O2 /DNDEBUG /DMI_DEBUG=0 /DMI_BUILD_RELEASE "/I$mi/include" "/I$mi/src" (Join-Path $mi 'src/static.c') "/Fo:$miObj"
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile mimalloc.' }
-$trainingAllocator = Join-Path $work 'mimalloc-training.obj'
-# This Clang distribution's instrumentation runtime links the static CRT.
-& cl.exe /nologo /c /TP /std:c++17 /Zc:__cplusplus /utf-8 /MT /O2 /DNDEBUG /DMI_DEBUG=0 /DMI_BUILD_RELEASE "/I$mi/include" "/I$mi/src" (Join-Path $mi 'src/static.c') "/Fo:$trainingAllocator"
+$standaloneAllocator = Join-Path $work 'mimalloc-standalone.obj'
+# The stand-alone Clang executables link the static CRT. Cargo links the other allocator build.
+& cl.exe /nologo /c /TP /std:c++17 /Zc:__cplusplus /utf-8 /MT /O2 /DNDEBUG /DMI_DEBUG=0 /DMI_BUILD_RELEASE "/I$mi/include" "/I$mi/src" (Join-Path $mi 'src/static.c') "/Fo:$standaloneAllocator"
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile mimalloc for LLVM instrumentation.' }
 [ordered]@{
     package = $miPackage
     archiveSha256 = $miSha
     objectSha256 = (Get-FileHash -LiteralPath $miObj).Hash.ToLowerInvariant()
-    trainingObjectSha256 = (Get-FileHash -LiteralPath $trainingAllocator).Hash.ToLowerInvariant()
+    trainingObjectSha256 = (Get-FileHash -LiteralPath $standaloneAllocator).Hash.ToLowerInvariant()
     originalAllocatorSha256 = (Get-FileHash -LiteralPath $originalCopy).Hash.ToLowerInvariant()
     selectedAllocatorSha256 = (Get-FileHash -LiteralPath $allocSource).Hash.ToLowerInvariant()
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'native-allocator-pins.json')
@@ -135,7 +135,7 @@ function Build-Native([string] $Arm, [string[]] $Flags) {
 }
 $instrumented = @(Build-Native 'instrumented' @('-fprofile-instr-generate'))
 $trainer = Join-Path $work 'trainer.exe'
-& $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented $trainingAllocator -fprofile-instr-generate @windowsLibraries -o $trainer
+& $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented $standaloneAllocator -fprofile-instr-generate @windowsLibraries -o $trainer
 if ($LASTEXITCODE -ne 0) { throw 'Profile training binary failed to link.' }
 $profileRaw = Join-Path $work 'training.profraw'
 $mergedProfile = Join-Path $work 'training.profdata'
@@ -155,11 +155,11 @@ try {
 } finally { Pop-Location }
 $builds = @{}
 foreach ($arm in @('base','pgo')) {
-    $flags = @('-fms-runtime-lib=dll', "-fprofile-instr-use=$mergedProfile", '-Werror=profile-instr-out-of-date')
+    $flags = @("-fprofile-instr-use=$mergedProfile", '-Werror=profile-instr-out-of-date')
     if ($arm -eq 'pgo') { $flags += '-O3' }
     $objects = @(Build-Native $arm $flags)
     $exe = Join-Path (Join-Path $work $arm) 'parse.exe'
-    & $clang @cc -fms-runtime-lib=dll (Join-Path $scriptRoot 'input-abba/input.c') @objects $miObj @windowsLibraries -o $exe
+    & $clang @cc (Join-Path $scriptRoot 'input-abba/input.c') @objects $standaloneAllocator @windowsLibraries -o $exe
     if ($LASTEXITCODE -ne 0) { throw "Comparison binary link failed for $arm." }
     $builds[$arm] = $exe
 }
