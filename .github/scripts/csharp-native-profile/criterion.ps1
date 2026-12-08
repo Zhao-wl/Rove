@@ -1,4 +1,4 @@
-param([switch] $OfficialBudget)
+param([switch] $OfficialBudget, [switch] $ExportBenchmark)
 
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $env:RUNNER_TEMP 'rove-native-profile'
@@ -24,7 +24,7 @@ if (-not $fxc) { throw 'Windows SDK fxc.exe was not found.' }
 $env:PATH = "$(Split-Path -Parent $fxc);$env:PATH"
 
 $archiveHashes = [ordered]@{}
-$archiveArms = if ($OfficialBudget) { @('pgo') } else { @('base','pgo') }
+$archiveArms = if ($OfficialBudget -or $ExportBenchmark) { @('pgo') } else { @('base','pgo') }
 foreach ($arm in $archiveArms) {
     $dir = Join-Path $work $arm
     Push-Location -LiteralPath $dir
@@ -114,6 +114,39 @@ try {
         & (Join-Path $PSScriptRoot 'official-budget.ps1') -Config $cm -ArtifactDirectory $out `
             -LibraryDirectory (Join-Path $work 'pgo') -CriterionDirectory $liveCriterion -ArchiveHashes $archiveHashes
         exit $LASTEXITCODE
+    }
+
+    if ($ExportBenchmark) {
+        $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work 'pgo'
+        $compiled = @(
+            & cargo --config $cm bench --locked -p xtask --bench syntax --no-run --message-format=json |
+                Tee-Object -FilePath (Join-Path $out 'build-pgo.jsonl') |
+                Where-Object { $_ -like '*"executable":"*' -and $_ -like '*"name":"syntax"*' } |
+                ForEach-Object { ($_ | ConvertFrom-Json).executable }
+        )
+        if ($LASTEXITCODE -ne 0 -or $compiled.Count -ne 1 -or -not (Test-Path -LiteralPath $compiled[0] -PathType Leaf)) {
+            throw 'The exact syntax benchmark failed to compile.'
+        }
+        $exportDir = Join-Path $env:GITHUB_WORKSPACE 'portable-benchmark'
+        $null = New-Item -ItemType Directory -Path $exportDir
+        $exe = Join-Path $exportDir 'syntax.exe'
+        Copy-Item -LiteralPath $compiled[0] -Destination $exe
+        $digest = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
+        $buildEnvironment = Get-Content -LiteralPath (Join-Path $out 'environment.json') -Raw | ConvertFrom-Json
+        if ($buildEnvironment.measurementSource -ne $env:GITHUB_SHA) { throw 'Unexpected build commit.' }
+        $manifest = [ordered]@{
+            source=$buildEnvironment.source; diagnosticSource=$env:GITHUB_SHA
+            benchmarkBlob=$buildEnvironment.originalBenchmarkGitBlob
+            fixtureSha256=$buildEnvironment.fixtureSha256
+            profileSha256=$buildEnvironment.profileSha256
+            executableSha256=$digest
+            libraries=$archiveHashes.pgo
+            rustc=@(rustc -vV); cargo=@(cargo -vV)
+        }
+        $manifest | ConvertTo-Json -Depth 5 |
+            Set-Content -LiteralPath (Join-Path $exportDir 'benchmark-manifest.json')
+        "sha256=$digest" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+        exit 0
     }
 
     $armExecutables = @{}

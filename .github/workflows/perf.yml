@@ -7,17 +7,12 @@ permissions:
   actions: read
 
 jobs:
-  bench:
-    name: C# first-screen budget (${{ matrix.lane }})
+  build:
+    name: Build the shared C# benchmark executable
     runs-on: windows-latest
-    timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [windows-a, windows-b]
-    env:
-      ROVE_BUDGET_LANE: ${{ matrix.lane }}
-      ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest
+    timeout-minutes: 40
+    outputs:
+      sha256: ${{ steps.executable.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,13 +26,49 @@ jobs:
       - name: Rebuild the pinned PGO libraries
         shell: pwsh
         run: .github/scripts/csharp-native-profile/compare.ps1 -PinnedProfile profile-input/training.profdata
-      - name: Check the original scoped Windows budget
+      - name: Compile the original benchmark once
+        id: executable
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -OfficialBudget
+        run: .github/scripts/csharp-native-profile/criterion.ps1 -ExportBenchmark
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-csharp-benchmark
+          path: portable-benchmark/
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: csharp-official-budget-${{ matrix.lane }}
+          name: original-csharp-benchmark-build
           path: profile-results/
+          if-no-files-found: error
+          retention-days: 30
+  bench:
+    name: Run shared C# benchmark (${{ matrix.lane }})
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [windows-a, windows-b, windows-c, windows-d]
+    env:
+      ROVE_BENCHMARK_LANE: ${{ matrix.lane }}
+      ROVE_BENCHMARK_SHA256: ${{ needs.build.outputs.sha256 }}
+      ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-csharp-benchmark
+          path: portable-benchmark
+      - name: Replay the unchanged benchmark
+        shell: pwsh
+        run: .github/scripts/csharp-native-profile/run-transferred-benchmark.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-csharp-result-${{ matrix.lane }}
+          path: portable-results/
           if-no-files-found: error
           retention-days: 30
