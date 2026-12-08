@@ -198,17 +198,15 @@ change("mod.rs", [
         Some(ranges) => ranges,
         None => RowRanges::new(text.as_ref(), &source, count.known as usize, work)?,
     };""", """    let prepared = captured.as_mut().and_then(|captures| captures.physical_rows.take());
-    let (ranges, used_prepared_rows) = if let Some(ranges) = edited_ranges {
-        (ranges, false)
-    } else if let Some(ranges) = prepared
-        && ranges.matches(text.as_ref(), count.known as usize)?
-    {
-        if std::env::var_os("ROVE_TRACE_CSHARP_PLAN").is_some() {
-            eprintln!("ROVE_FUSED_ROWS reused");
+    let (ranges, used_prepared_rows) = match (edited_ranges, prepared) {
+        (Some(ranges), _) => (ranges, false),
+        (None, Some(ranges)) if ranges.matches(text.as_ref(), count.known as usize)? => {
+            if std::env::var_os("ROVE_TRACE_CSHARP_PLAN").is_some() {
+                eprintln!("ROVE_FUSED_ROWS reused");
+            }
+            (ranges, true)
         }
-        (ranges, true)
-    } else {
-        (RowRanges::new(text.as_ref(), &source, count.known as usize, work)?, false)
+        _ => (RowRanges::new(text.as_ref(), &source, count.known as usize, work)?, false),
     };""", 1),
     ("    let mut fold_rows = folds::rows_of(nodes, &source, &ranges);", """    let mut fold_rows = if used_prepared_rows {
         let index = rows::FoldRowIndex::new(&ranges, source.len());
