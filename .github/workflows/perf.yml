@@ -7,45 +7,8 @@ permissions:
   actions: read
 
 jobs:
-  build:
-    name: Build one C# benchmark and matching symbols
-    runs-on: windows-latest
-    timeout-minutes: 40
-    outputs:
-      sha256: ${{ steps.executable.outputs.sha256 }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@v4
-        with:
-          name: csharp-combined-pgo
-          path: profile-input
-          run-id: 48066830138
-          github-token: ${{ github.token }}
-      - name: Rebuild the pinned PGO libraries
-        shell: pwsh
-        run: .github/scripts/csharp-native-profile/compare.ps1 -PinnedProfile profile-input/training.profdata -ExportSymbols
-      - name: Compile the original benchmark once
-        id: executable
-        shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -ExportBenchmark -ExportSymbols
-      - uses: actions/upload-artifact@v4
-        with:
-          name: original-csharp-benchmark
-          path: portable-benchmark/
-          if-no-files-found: error
-          retention-days: 30
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: original-csharp-benchmark-build
-          path: profile-results/
-          if-no-files-found: error
-          retention-days: 30
   bench:
-    name: Time and profile shared C# benchmark (${{ matrix.lane }})
-    needs: build
+    name: Resolve sampled C# parser source lines (${{ matrix.lane }})
     runs-on: windows-latest
     timeout-minutes: 15
     strategy:
@@ -54,7 +17,9 @@ jobs:
         lane: [windows-a, windows-b, windows-c, windows-d]
     env:
       ROVE_BENCHMARK_LANE: ${{ matrix.lane }}
-      ROVE_BENCHMARK_SHA256: ${{ needs.build.outputs.sha256 }}
+      ROVE_BENCHMARK_SHA256: 27d6b31bf174b0ac7897c54a037953790078a921338e2987e7a2be4f430ecf68
+      ROVE_BENCHMARK_PDB_SHA256: b37c0dad0b9c13e18c8780545672cd97cfa5ca44dda8e3bd66cda4851dc39169
+      ROVE_BENCHMARK_BUILD: 2c9a12768e74552ac560ee11d264ab82b0d9835c
       ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,6 +27,8 @@ jobs:
         with:
           name: original-csharp-benchmark
           path: portable-benchmark
+          run-id: 48099795242
+          github-token: ${{ github.token }}
       - name: Replay the unchanged benchmark
         shell: pwsh
         run: .github/scripts/csharp-native-profile/run-transferred-benchmark.ps1

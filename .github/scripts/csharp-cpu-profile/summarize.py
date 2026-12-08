@@ -20,6 +20,14 @@ class SymbolInfo(c.Structure):
     ]
 
 
+class SourceLine(c.Structure):
+    _fields_ = [
+        ("struct_size", win.DWORD), ("key", c.c_void_p),
+        ("number", win.DWORD), ("file_name", c.c_void_p),
+        ("address", c.c_uint64),
+    ]
+
+
 class BenchSymbols:
     def __init__(self, image):
         self.dll = c.WinDLL("dbghelp", use_last_error=True)
@@ -36,6 +44,9 @@ class BenchSymbols:
             ("SymFromAddrW", win.BOOL, (
                 win.HANDLE, c.c_uint64, c.POINTER(c.c_uint64), c.POINTER(SymbolInfo),
             )),
+            ("SymGetLineFromAddrW64", win.BOOL, (
+                win.HANDLE, c.c_uint64, c.POINTER(win.DWORD), c.POINTER(SourceLine),
+            )),
             ("SymCleanup", win.BOOL, (win.HANDLE,)),
         ]
         for name, restype, argtypes in signatures:
@@ -43,7 +54,7 @@ class BenchSymbols:
             operation.restype = restype
             operation.argtypes = argtypes
         # Load the PDB eagerly because the first lookup is by sampled address.
-        self.dll.SymSetOptions(0x00000002 | 0x00000200 | 0x00000400)
+        self.dll.SymSetOptions(0x00000002 | 0x00000010 | 0x00000200 | 0x00000400)
         if not self.dll.SymInitializeW(self.handle, str(image.parent), False):
             raise c.WinError(c.get_last_error())
         self.base = self.dll.SymLoadModuleExW(
@@ -65,6 +76,25 @@ class BenchSymbols:
             return c.wstring_at(
                 c.addressof(buffer) + SymbolInfo.name.offset, content.contents.name_length,
             )
+        return None
+
+    @cache
+    def line(self, rva):
+        line = SourceLine()
+        line.struct_size = c.sizeof(line)
+        offset = win.DWORD()
+        if not self.dll.SymGetLineFromAddrW64(
+            self.handle, self.base + rva, c.byref(offset), c.byref(line),
+        ):
+            return None
+        if not line.file_name or not line.number or line.address > self.base + rva:
+            return None
+        parts = PureWindowsPath(c.wstring_at(line.file_name)).parts
+        for index, part in enumerate(parts):
+            if part.startswith(("tree-sitter-", "libmimalloc-sys-")) or part in ("crates", "xtask"):
+                return "/".join(parts[index:]), line.number
+        if parts:
+            return parts[-1], line.number
         return None
 
     def close(self):
@@ -89,6 +119,8 @@ def summarize(profile_path, executable, expected_pid):
     inclusive = Counter()
     nearest_and_leaf_module = Counter()
     totals = Counter()
+    advance = Counter()
+    advance_leaf = Counter()
     thread_counts = []
     symbols = BenchSymbols(executable)
     try:
@@ -142,6 +174,10 @@ def summarize(profile_path, executable, expected_pid):
                     local["samplesWithResolvedNearestBenchmarkFrame"] += 1
                     nearest[names[0]] += 1
                     nearest_and_leaf_module[(leaf_module, names[0])] += 1
+                    if names[0] == "ts_parser__advance":
+                        advance[image_rvas[0]] += 1
+                        if leaf_rva is not None:
+                            advance_leaf[leaf_rva] += 1
                     if leaf_rva is not None:
                         local["samplesWithResolvedBenchmarkLeaf"] += 1
                         self_count[names[0]] += 1
@@ -149,6 +185,7 @@ def summarize(profile_path, executable, expected_pid):
             if local:
                 thread_counts.append(dict(local))
                 totals.update(local)
+        advance_locations = {rva: symbols.line(rva) for rva in advance}
     finally:
         symbols.close()
 
@@ -159,7 +196,26 @@ def summarize(profile_path, executable, expected_pid):
     def rank(counter, n=40):
         return [{"name": name, "samples": count} for name, count in counter.most_common(n)]
 
+    def source_profile(addresses):
+        by_line = Counter()
+        for rva, count in addresses.items():
+            by_line[advance_locations[rva]] += count
+        return {
+            "samples": addresses.total(),
+            "missingLine": by_line.pop(None, 0),
+            "lines": [
+                {"file": file, "line": line, "samples": count}
+                for (file, line), count in by_line.most_common()
+            ],
+            "addresses": [
+                {"rva": f"0x{rva:x}", "samples": count, "source": advance_locations[rva]}
+                for rva, count in addresses.most_common()
+            ],
+        }
+
     return {
+        "advanceNearestSource": source_profile(advance),
+        "advanceLeafSource": source_profile(advance_leaf),
         "targetPid": expected_pid,
         "targetImage": executable.name,
         "targetProfileSha256": sha256(profile_path),

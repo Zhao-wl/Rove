@@ -10,7 +10,7 @@ $pdb = Join-Path $inputDir $manifest.debugFile
 $exeHash = (Get-FileHash -LiteralPath $benchmarkExe).Hash.ToLowerInvariant()
 $pdbHash = (Get-FileHash -LiteralPath $pdb).Hash.ToLowerInvariant()
 if ($exeHash -ne $manifest.executableSha256 -or $exeHash -ne $env:ROVE_BENCHMARK_SHA256 -or
-    $pdbHash -ne $manifest.debugSha256 -or $manifest.diagnosticSource -ne $env:GITHUB_SHA) {
+    $pdbHash -ne $manifest.debugSha256 -or $pdbHash -ne $env:ROVE_BENCHMARK_PDB_SHA256 -or $manifest.diagnosticSource -ne $env:ROVE_BENCHMARK_BUILD) {
     throw 'The transferred executable or matching PDB has a different digest.'
 }
 
@@ -89,7 +89,7 @@ $data = Join-Path $work 'pid-samples.json'
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $data)) { throw 'CPU trace import failed.' }
 
 [ordered]@{
-    lane=$env:ROVE_BENCHMARK_LANE; source=$env:GITHUB_SHA
+    lane=$env:ROVE_BENCHMARK_LANE; source=$env:GITHUB_SHA; binarySource=$manifest.diagnosticSource
     case=$case; profileTimeSeconds=$profileTimeSeconds; cpuBefore=$cpu
     benchmarkExeSha256=$exeHash; benchmarkPdbSha256=$pdbHash
     benchmarkPid=$pidToAnalyze; converterZipSha256=$toolHash; converterVersion=$version

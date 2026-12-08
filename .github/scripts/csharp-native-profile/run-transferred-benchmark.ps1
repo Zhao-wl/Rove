@@ -8,7 +8,7 @@ $manifestPath = Join-Path $inputDir 'benchmark-manifest.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 $exeSha = (Get-FileHash -LiteralPath $executable).Hash.ToLowerInvariant()
 if ($exeSha -ne $manifest.executableSha256 -or $exeSha -ne $env:ROVE_BENCHMARK_SHA256 -or
-    $manifest.diagnosticSource -ne $env:GITHUB_SHA -or
+    $manifest.diagnosticSource -ne $env:ROVE_BENCHMARK_BUILD -or
     $manifest.source -ne '9a4922d9f4e21bd303301dc0b500a24a64a4282c') {
     throw 'The transferred benchmark does not match the single build.'
 }
@@ -21,7 +21,7 @@ $cpu = Get-CimInstance Win32_Processor |
     Select-Object Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed, CurrentClockSpeed
 $os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber
 $environment = [ordered]@{
-    lane=$env:ROVE_BENCHMARK_LANE; source=$env:GITHUB_SHA
+    lane=$env:ROVE_BENCHMARK_LANE; source=$env:GITHUB_SHA; binarySource=$manifest.diagnosticSource
     executableSha256=$exeSha; arguments=$benchmarkArguments
     processor=@($cpu); os=$os; imageVersion=$env:ImageVersion
     logicalProcessors=[Environment]::ProcessorCount
