@@ -11,14 +11,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: signed-396-probe
-            commit: 3a305ec3dcfd65feabcba7239217fa601a2c43a6
-            feature: ""
+          - name: control-348-probe
+            commit: d1e2979b23d96a9161d464c12b4c5cd795b6e7ea
+            feature: native-five-decoration-probe
     env:
-      SIGNED_PARENT: 4d43e9e91dd6881ec4404f9b3fcfdff2c9f7df40
+      SIGNED_PARENT: 0a5bac4b80444f1ca01f59b3dc2d9a5fc8341aa4
       PROBE_HEAD: ${{ matrix.commit }}
       PROBE_FEATURE: ${{ matrix.feature }}
       CARGO_INCREMENTAL: "0"
+      ROVE_BUILD_COMMIT: ${{ matrix.commit }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,28 +45,24 @@ jobs:
       - name: Compile the probe
         shell: pwsh
         run: |
-          $messages = cargo test --locked --release -p rove-ui --lib --no-run --message-format=json
+          $buildArgs = @('build', '--locked', '--release', '-p', 'rove-app')
+          if ($env:PROBE_FEATURE) { $buildArgs += @('--features', $env:PROBE_FEATURE) }
+          cargo @buildArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $executables = @($messages | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
-            $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'rove_ui' -and $_.profile.test -and $_.executable
-          } | ForEach-Object executable)
-          if ($executables.Count -ne 1) { throw 'Expected one rove-ui library test executable.' }
-          $exe = Get-Item -LiteralPath $executables[0]
-          $tests = @(& $exe.FullName --list)
-          if ($LASTEXITCODE -ne 0 -or
-              $tests -notcontains 'skeleton::workbench::tail_native_probe::r66_native_tail_replay: test' -or
-              $tests -notcontains 'skeleton::workbench::tail_native_probe::r381_native_encoded_tail_replay: test') {
-            throw 'The required native tail replay entries are missing.'
+          $exe = Get-Item -LiteralPath 'target/release/rove.exe'
+          $embedded = $exe.VersionInfo.ProductVersion
+          if ($embedded -notmatch [regex]::Escape($env:PROBE_HEAD.Substring(0,12))) {
+            throw "The executable version resource did not embed the exact control source."
           }
           $out = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'rove-probe')
-          Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $out.FullName 'rove-ui-tail-probe.exe')
-          $tests | Set-Content -LiteralPath (Join-Path $out.FullName 'tests.txt') -Encoding utf8
+          Copy-Item -LiteralPath $exe.FullName -Destination $out.FullName
           [ordered]@{
             commit = $env:PROBE_HEAD
             signed_source = $env:SIGNED_PARENT
             feature = $env:PROBE_FEATURE
             exe_sha256 = (Get-FileHash -LiteralPath $exe.FullName).Hash.ToLowerInvariant()
             exe_bytes = $exe.Length
+            embedded_product_version = $embedded
             compiler = @(rustc -vV)
           } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out.FullName 'build.json') -Encoding utf8
       - uses: actions/upload-artifact@v4
