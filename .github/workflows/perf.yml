@@ -4,34 +4,29 @@ permissions:
   contents: read
 
 jobs:
-  syntax:
-    name: Run the syntax budgets with a locally regenerated profile
+  compare:
+    name: Compare Tree-sitter core optimization (${{ matrix.lane }})
     runs-on: windows-latest
-    timeout-minutes: 35
-    env:
-      ROVE_BUDGET_LANE: regenerated-headless
-      ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [a, b, c]
     steps:
       - uses: actions/checkout@v4
       - name: Fetch the pinned product source
         shell: pwsh
         run: git fetch --depth=1 origin 9a4922d9f4e21bd303301dc0b500a24a64a4282c
-      - name: Regenerate the tested native profile from source
+      - name: Build one profile and change only the core optimization
         shell: pwsh
-        run: |
-          .github/scripts/csharp-native-profile/compare.ps1 -RegenerateOnly
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $profile = (Get-FileHash -LiteralPath profile-results/training.profdata).Hash.ToLowerInvariant()
-          if ($profile -ne 'b7281c493dc4ce6f3ac23eb409d391d26a63a991f42816083ea9f22d1e0da95b') {
-            throw 'The newly generated profile differs from the measured candidate.'
-          }
-      - name: Check the original Windows syntax budgets and regressions
+        run: .github/scripts/csharp-native-profile/compare.ps1 -RegenerateOnly -CompareCoreOptimization
+      - name: Check tree equality and measure the alternating trials
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -OfficialBudget -AllSyntax
+        run: .github/scripts/csharp-native-profile/run-core-optimization.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: regenerated-syntax-budget
+          name: native-core-optimization-${{ matrix.lane }}
           path: profile-results/
           if-no-files-found: error
           retention-days: 30

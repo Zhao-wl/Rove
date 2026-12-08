@@ -2,6 +2,7 @@ param(
     [string] $PinnedProfile,
     [switch] $ExportSymbols,
     [switch] $RegenerateOnly,
+    [switch] $CompareCoreOptimization,
     [ValidateSet('rove-native-profile','rove-native-rebuild-longer-path')] [string] $WorkName = 'rove-native-profile'
 )
 
@@ -226,6 +227,37 @@ if ($RegenerateOnly) {
     $environment['hostCpu'] = @(Get-CimInstance Win32_Processor |
         Select-Object Name, NumberOfCores, NumberOfLogicalProcessors)
     $environment['imageVersion'] = $env:ImageVersion
+    if ($CompareCoreOptimization) {
+        $variantPath = Join-Path $work 'tree-sitter-o3.obj'
+        & $clang @cc "-fprofile-instr-use=$mergedProfile" '-Werror=profile-instr-out-of-date' -O3 -c ($native[0].path) -o $variantPath
+        if ($LASTEXITCODE -ne 0) { throw 'Could not compile the PGO core at O3.' }
+        $shared = @($objects[1], $objects[2], $standaloneAllocator)
+        $environment['sharedObjects'] = @(
+            Get-FileHash -LiteralPath $shared | ForEach-Object {
+                @{name=(Split-Path -Leaf $_.Path); sha256=$_.Hash.ToLowerInvariant()}
+            }
+        )
+        $arms = @{ o2=$objects[0]; o3=$variantPath }
+        $proofs = [ordered]@{}
+        foreach ($arm in @('o2','o3')) {
+            $bench = Join-Path $work "core-$arm.exe"
+            $regression = Join-Path $work "core-$arm-regression.exe"
+            $linkObjects = @($arms[$arm]) + $shared
+            & $clang @cc (Join-Path $scriptRoot 'input-abba/input.c') @linkObjects @windowsLibraries -o $bench
+            if ($LASTEXITCODE -ne 0) { throw "Could not link the $arm benchmark." }
+            & $clang @cc (Join-Path $scriptRoot 'linear-reduction-regression.c') @linkObjects @windowsLibraries -o $regression
+            if ($LASTEXITCODE -ne 0) { throw "Could not link the $arm correctness test." }
+            & $regression | Set-Content -LiteralPath (Join-Path $out "regression-$arm.csv")
+            if ($LASTEXITCODE -ne 0) { throw "The $arm correctness test failed." }
+            $proofs[$arm] = @{
+                coreSha256=(Get-FileHash -LiteralPath $arms[$arm]).Hash.ToLowerInvariant()
+                coreObjectBytes=(Get-Item -LiteralPath $arms[$arm]).Length
+                exeSha256=(Get-FileHash -LiteralPath $bench).Hash.ToLowerInvariant()
+                exeBytes=(Get-Item -LiteralPath $bench).Length
+            }
+        }
+        $environment['optimizationArms'] = $proofs
+    }
     $environment | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'environment.json')
     return
 }
