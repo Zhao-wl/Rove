@@ -230,27 +230,27 @@ $packed = @(Build-Native 'pgo-packed' @("-fprofile-instr-use=$packedTraining", '
 $objectsByArm['pgo-packed'] = $packed
 
 $advance = Join-Path $core 'src/parser.c'
-$advanceStock = Join-Path $work 'parser-before-inplace.c'
-$stackStock = Join-Path $work 'stack-before-inplace.c'
+$advanceStock = Join-Path $work 'parser-before-transfer.c'
+$stackStock = Join-Path $work 'stack-before-transfer.c'
 Copy-Item -LiteralPath $advance -Destination $advanceStock
 Copy-Item -LiteralPath $stack -Destination $stackStock
-& python (Join-Path $scriptRoot 'inplace-reduction.py') (Join-Path $core 'src')
+& python (Join-Path $scriptRoot 'stack-transfer.py') (Join-Path $core 'src')
 if ($LASTEXITCODE -ne 0) { throw 'Could not enable the guarded reduction.' }
 git --no-pager diff --no-index -- $advanceStock $advance |
-    Set-Content -LiteralPath (Join-Path $out 'inplace-parser.diff')
+    Set-Content -LiteralPath (Join-Path $out 'transfer-parser.diff')
 if ($LASTEXITCODE -ne 1) { throw 'Expected the guarded parser branch.' }
 git --no-pager diff --no-index -- $stackStock $stack |
-    Set-Content -LiteralPath (Join-Path $out 'inplace-stack.diff')
+    Set-Content -LiteralPath (Join-Path $out 'transfer-stack.diff')
 if ($LASTEXITCODE -ne 1) { throw 'Expected the guarded stack path.' }
 
-$inplaceTraining = New-TrainingProfile 'inplace'
-$inplace = @(Build-Native 'pgo-inplace' @("-fprofile-instr-use=$inplaceTraining", '-Werror=profile-instr-out-of-date'))
-$objectsByArm['pgo-inplace'] = $inplace
-$counts = @(& $profdata show --counts '--function=ts_stack__replace_reduction_head' $inplaceTraining)
+$transferTraining = New-TrainingProfile 'transfer'
+$transfer = @(Build-Native 'pgo-transfer' @("-fprofile-instr-use=$transferTraining", '-Werror=profile-instr-out-of-date'))
+$objectsByArm['pgo-transfer'] = $transfer
+$counts = @(& $profdata show --counts '--function=ts_stack__transfer_reduction_children' $transferTraining)
 if ($LASTEXITCODE -ne 0 -or (-not ($counts -match 'Function count: [1-9][0-9]*'))) {
-    throw 'The training profile did not exercise in-place reductions.'
+    throw 'The training profile did not exercise ownership transfers.'
 }
-$counts | Set-Content -LiteralPath (Join-Path $out 'inplace-training-counts.txt')
+$counts | Set-Content -LiteralPath (Join-Path $out 'transfer-training-counts.txt')
 
 $check = Join-Path $work 'check-packed-lookups.exe'
 & $clang @cc (Join-Path $scriptRoot 'check-packed-lookups.c') @packed $standaloneAllocator @windowsLibraries -o $check
@@ -262,7 +262,7 @@ $fingerprints = [ordered]@{}
 $editProofs = [ordered]@{}
 Push-Location -LiteralPath $work
 try {
-    foreach ($arm in @('base','pgo-packed','pgo-inplace')) {
+    foreach ($arm in @('base','pgo-packed','pgo-transfer')) {
         $parse = Join-Path $work "$arm/fingerprint.exe"
         $regression = Join-Path $work "$arm/edit-fingerprint.exe"
         $armObjects = $objectsByArm[$arm]
@@ -284,17 +284,17 @@ try {
         $editProofs[$arm] = (Get-FileHash -LiteralPath $edits).Hash.ToLowerInvariant()
     }
 } finally { Pop-Location }
-if ($editProofs.base -ne $editProofs['pgo-packed'] -or $editProofs['pgo-packed'] -ne $editProofs['pgo-inplace']) {
+if ($editProofs.base -ne $editProofs['pgo-packed'] -or $editProofs['pgo-packed'] -ne $editProofs['pgo-transfer']) {
     throw 'The parse or edit fingerprints differ.'
 }
 
 $environment['profileSha256'] = $expectedProfile
 $environment['candidateProfileSha256'] = (Get-FileHash -LiteralPath $variantProfile).Hash.ToLowerInvariant()
 $environment['packedProfileSha256'] = (Get-FileHash -LiteralPath $packedTraining).Hash.ToLowerInvariant()
-$environment['inplaceProfileSha256'] = (Get-FileHash -LiteralPath $inplaceTraining).Hash.ToLowerInvariant()
+$environment['transferProfileSha256'] = (Get-FileHash -LiteralPath $transferTraining).Hash.ToLowerInvariant()
 $environment['nativeArms'] = @{
     base='original stack'; pgo='grouped action lookup'; 'pgo-packed'='packed C# action lookup'
-    'pgo-inplace'='packed C# action lookup and guarded in-place reduction'
+    'pgo-transfer'='packed C# action lookup and unique stack ownership transfer'
 }
 $environment['packedActions'] = $packing
 $environment['grammarSources'] = @{ grouped=$grammarBefore; packed=(Get-FileHash -LiteralPath $parserPath).Hash.ToLowerInvariant() }

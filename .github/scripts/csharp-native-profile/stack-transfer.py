@@ -13,30 +13,78 @@ def rewrite(name, edits):
 
 stack_entry = "StackSliceArray ts_stack_pop_count(Stack *self, StackVersion version, uint32_t count) {"
 rewrite("stack.c", [
-    (stack_entry, """// Preserve the existing head metadata just as a successful reduction followed
-// by renumbering would. Retain the predecessor before releasing its old owner.
-static void ts_stack__replace_reduction_head(Stack *self, StackHead *head, StackNode *node) {
-  StackNode *previous = head->node;
-  stack_node_retain(node);
-  head->node = node;
-  stack_node_release(previous, &self->node_pool, self->subtree_pool);
+    (stack_entry, """// All popped nodes have one incoming reference, from the head or from the
+// preceding popped node. Move each link's subtree reference to the child
+// array and transfer the final predecessor reference to the head.
+static void ts_stack__transfer_reduction_children(
+  Stack *self, StackHead *head, StackNode *predecessor, StackNode **popped, uint32_t count
+) {
+  head->node = predecessor;
+  uint32_t i = 0;
+  uint32_t available = MAX_NODE_POOL_SIZE - self->node_pool.size;
+  for (; i < count && i < available; i++) {
+    // The node pool reserves MAX_NODE_POOL_SIZE on construction.
+    self->node_pool.contents[self->node_pool.size++] = popped[i];
+  }
+  for (; i < count; i++) ts_free(popped[i]);
 }
 
 static StackSliceArray ts_stack__pop_count(
   Stack *self, StackVersion version, uint32_t count, bool *used_in_place
 ) {"""),
-    ("""    ts_stack__add_slice(self, version, node, &subtrees);
+    ("""    StackNode *node = array_get(&self->heads, version)->node;
+    for (uint32_t i = count; i > 0; i--) {
+      if (node->link_count != 1) goto general;
+      StackLink link = node->links[0];
+      if (!link.subtree.ptr || ts_subtree_extra(link.subtree)) goto general;
+      children[i - 1] = link.subtree;
+      node = link.node;
+    }
+
+    SubtreeArray subtrees = array_new();
+    array_reserve(&subtrees, (uint32_t)ts_subtree_alloc_size(count) / sizeof(Subtree));
+    for (uint32_t i = 0; i < count; i++) {
+      ts_subtree_retain(children[i]);
+      subtrees.contents[i] = children[i];
+    }
+    subtrees.size = count;
+    array_clear(&self->slices);
+    array_clear(&self->iterators);
+    ts_stack__add_slice(self, version, node, &subtrees);
     return self->slices;
   }
 
 general:
   return stack__iter(self, version, pop_count_callback, &count, (int)count);
 }""", """    StackHead *head = array_get(&self->heads, version);
-    if (used_in_place && self->heads.size == 1 && head->status == StackStatusActive &&
-        !head->lookahead_when_paused.ptr && !head->summary &&
-        head->node->state != ERROR_STATE && node->state != ERROR_STATE &&
-        head->node->error_cost == 0 && node->error_cost == 0) {
-      ts_stack__replace_reduction_head(self, head, node);
+    StackNode *node = head->node;
+    bool exclusive = used_in_place && self->heads.size == 1 &&
+      head->status == StackStatusActive && !head->lookahead_when_paused.ptr &&
+      !head->summary && node->state != ERROR_STATE && node->error_cost == 0;
+    StackNode *popped[4];
+    for (uint32_t i = count; i > 0; i--) {
+      if (node->link_count != 1) goto general;
+      StackLink link = node->links[0];
+      if (!link.subtree.ptr || ts_subtree_extra(link.subtree)) goto general;
+      children[i - 1] = link.subtree;
+      popped[count - i] = node;
+      exclusive = exclusive && node->ref_count == 1 && !link.is_pending;
+      node = link.node;
+    }
+
+    bool transfer = exclusive && node->state != ERROR_STATE && node->error_cost == 0;
+    SubtreeArray subtrees = array_new();
+    array_reserve(&subtrees, (uint32_t)ts_subtree_alloc_size(count) / sizeof(Subtree));
+    for (uint32_t i = 0; i < count; i++) {
+      if (!transfer) ts_subtree_retain(children[i]);
+      subtrees.contents[i] = children[i];
+    }
+    subtrees.size = count;
+    array_clear(&self->slices);
+    array_clear(&self->iterators);
+
+    if (transfer) {
+      ts_stack__transfer_reduction_children(self, head, node, popped, count);
       StackSlice slice = {subtrees, version};
       array_push(&self->slices, slice);
       *used_in_place = true;

@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    name: Build both C# stack reduction configurations
+    name: Build the C# stack ownership transfer comparison
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
@@ -40,7 +40,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   bench:
-    name: Compare guarded C# stack reduction (${{ matrix.lane }})
+    name: Compare C# stack ownership transfer (${{ matrix.lane }})
     needs: build
     runs-on: windows-latest
     timeout-minutes: 15

@@ -8,7 +8,7 @@ $cm = Join-Path $work 'native-profile.toml'
 $core = Join-Path $work 'tree-sitter-0.25.10'
 $grammar = Join-Path $work 'tree-sitter-c-sharp-0.23.5'
 $liveCriterion = Join-Path $source 'target/criterion/syntax/csharp_visible_1mb_unity/new'
-$experimentLibraries = [ordered]@{ packed='pgo-packed'; inplace='pgo-inplace' }
+$experimentLibraries = [ordered]@{ packed='pgo-packed'; transfer='pgo-transfer' }
 
 $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio/Installer/vswhere.exe'
 $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -193,10 +193,10 @@ try {
             }
         } finally { Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE, Env:ROVE_PARTS_PER_WORKER_BENCH, Env:ROVE_CSHARP_FOLD_WALK }
         $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-packed.txt')).Hash
-        if ((Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-inplace.txt')).Hash -ne $fingerprint) {
+        if ((Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-transfer.txt')).Hash -ne $fingerprint) {
             throw 'In-place reduction changed whole-document folds or tokens.'
         }
-        if ($executables.packed.sha256 -eq $executables.inplace.sha256) { throw 'The in-place executable did not change.' }
+        if ($executables.packed.sha256 -eq $executables.transfer.sha256) { throw 'The ownership-transfer executable did not change.' }
         $buildEnvironment = Get-Content -LiteralPath (Join-Path $out 'environment.json') -Raw | ConvertFrom-Json
         if ($buildEnvironment.measurementSource -ne $env:GITHUB_SHA) { throw 'Unexpected build commit.' }
         $manifest = [ordered]@{
@@ -205,7 +205,7 @@ try {
             fixtureSha256=$buildEnvironment.fixtureSha256
             profileSha256=$buildEnvironment.candidateProfileSha256
             packedProfileSha256=$buildEnvironment.packedProfileSha256
-            inplaceProfileSha256=$buildEnvironment.inplaceProfileSha256
+            transferProfileSha256=$buildEnvironment.transferProfileSha256
             semanticOutputSha256=$fingerprint.ToLowerInvariant()
             executables=$executables
             rustc=@(rustc -vV); cargo=@(cargo -vV)
