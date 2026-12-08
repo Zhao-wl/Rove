@@ -1,3 +1,5 @@
+param([string] $PinnedProfile)
+
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $product = '9a4922d9f4e21bd303301dc0b500a24a64a4282c'
@@ -148,6 +150,31 @@ function Build-Native([string] $Arm, [string[]] $Flags) {
         $obj
     }
 }
+if ($PinnedProfile) {
+    $expectedProfile = 'b7281c493dc4ce6f3ac23eb409d391d26a63a991f42816083ea9f22d1e0da95b'
+    if ((Get-FileHash -LiteralPath $PinnedProfile).Hash -ine $expectedProfile) {
+        throw 'Archived Clang profile differs from the previously measured candidate.'
+    }
+    if ($environment.compiler[0] -notmatch '^clang version 20\.1\.8\b') {
+        throw 'Clang compiler version differs from the prior PGO build.'
+    }
+    $mergedProfile = Join-Path $work 'training.profdata'
+    Copy-Item -LiteralPath $PinnedProfile -Destination $mergedProfile
+    $objects = @(Build-Native 'pgo' @("-fprofile-instr-use=$mergedProfile", '-Werror=profile-instr-out-of-date'))
+    $environment['profileSha256'] = $expectedProfile
+    $environment['profileOriginRun'] = 48066830138
+    $environment['nativeArms'] = @{ pgo='-O2 -fprofile-instr-use' }
+    $environment['nativeObjects'] = @(
+        Get-FileHash -LiteralPath $objects |
+            ForEach-Object { @{ name=(Split-Path -Leaf $_.Path); sha256=$_.Hash.ToLowerInvariant() } }
+    )
+    $environment['hostCpu'] = @(Get-CimInstance Win32_Processor |
+        Select-Object Name, NumberOfCores, NumberOfLogicalProcessors)
+    $environment['imageVersion'] = $env:ImageVersion
+    $environment | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'environment.json')
+    return
+}
+
 $instrumented = @(Build-Native 'instrumented' @('-fprofile-instr-generate'))
 $trainer = Join-Path $work 'trainer.exe'
 & $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented $standaloneAllocator -fprofile-instr-generate @windowsLibraries -o $trainer

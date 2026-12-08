@@ -1,26 +1,43 @@
 name: Perf
-on:
-  workflow_dispatch:
+
+on: workflow_dispatch
+
 permissions:
   contents: read
+  actions: read
+
 jobs:
-  combined-profile:
-    name: Measure the additional LLVM PGO effect on the combined C# path
+  bench:
+    name: C# first-screen budget (${{ matrix.lane }})
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [windows-a, windows-b]
+    env:
+      ROVE_BUDGET_LANE: ${{ matrix.lane }}
+      ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Train profiles on indexer sources and verify native output
+      - uses: actions/download-artifact@v4
+        with:
+          name: csharp-combined-pgo
+          path: profile-input
+          run-id: 48066830138
+          github-token: ${{ github.token }}
+      - name: Rebuild the pinned PGO libraries
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/compare.ps1
-      - name: Compare the original Rust Criterion benchmark and run regressions
+        run: .github/scripts/csharp-native-profile/compare.ps1 -PinnedProfile profile-input/training.profdata
+      - name: Check the original scoped Windows budget
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1
+        run: .github/scripts/csharp-native-profile/criterion.ps1 -OfficialBudget
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: csharp-combined-pgo
-          path: profile-results
+          name: csharp-official-budget-${{ matrix.lane }}
+          path: profile-results/
           if-no-files-found: error
+          retention-days: 30

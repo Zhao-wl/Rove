@@ -1,3 +1,5 @@
+param([switch] $OfficialBudget)
+
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $env:RUNNER_TEMP 'rove-native-profile'
 $source = Join-Path $work 'reference'
@@ -22,7 +24,8 @@ if (-not $fxc) { throw 'Windows SDK fxc.exe was not found.' }
 $env:PATH = "$(Split-Path -Parent $fxc);$env:PATH"
 
 $archiveHashes = [ordered]@{}
-foreach ($arm in @('base','pgo')) {
+$archiveArms = if ($OfficialBudget) { @('pgo') } else { @('base','pgo') }
+foreach ($arm in $archiveArms) {
     $dir = Join-Path $work $arm
     Push-Location -LiteralPath $dir
     try {
@@ -106,6 +109,12 @@ try {
     if ([regex]::Matches($lock, $regex).Count -ne 2) { throw 'Expected exactly two pinned registry lock entries.' }
     Set-Content -LiteralPath Cargo.lock -NoNewline -Value ([regex]::Replace($lock, $regex, '$1'))
     git --no-pager diff -- Cargo.lock | Set-Content -LiteralPath (Join-Path $out 'lock-native-libraries.diff')
+
+    if ($OfficialBudget) {
+        & (Join-Path $PSScriptRoot 'official-budget.ps1') -Config $cm -ArtifactDirectory $out `
+            -LibraryDirectory (Join-Path $work 'pgo') -CriterionDirectory $liveCriterion -ArchiveHashes $archiveHashes
+        exit $LASTEXITCODE
+    }
 
     $armExecutables = @{}
     foreach ($arm in @('base','pgo')) {
