@@ -53,8 +53,9 @@ $grammar = Join-Path $work 'tree-sitter-c-sharp-0.23.5'
 $allocSource = Join-Path $core 'src/alloc.c'
 $originalAlloc = Get-Content -LiteralPath $allocSource -Raw
 $alloc = $originalAlloc
+$allocatorNewline = if ($originalAlloc.Contains([Environment]::NewLine)) { [Environment]::NewLine } else { [string][char]10 }
 $changes = [ordered]@{
-    '#include <stdlib.h>' = "#include <stdlib.h>$([Environment]::NewLine)#include <mimalloc.h>"
+    '#include <stdlib.h>' = "#include <stdlib.h>$allocatorNewline#include <mimalloc.h>"
     'result = malloc(size);' = 'result = mi_malloc(size);'
     'result = calloc(count, size);' = 'result = mi_calloc(count, size);'
     'result = realloc(buffer, size);' = 'result = mi_realloc(buffer, size);'
@@ -98,7 +99,7 @@ $native = @(
     @{ name='csharp-parser'; path=(Join-Path $grammar 'src/parser.c') },
     @{ name='csharp-scanner'; path=(Join-Path $grammar 'src/scanner.c') }
 )
-$cc = @('--target=x86_64-pc-windows-msvc', '-O2', '-DNDEBUG', '-D_POSIX_C_SOURCE=200112L',
+$cc = @('--target=x86_64-pc-windows-msvc', '-fms-runtime-lib=dll', '-O2', '-DNDEBUG', '-D_POSIX_C_SOURCE=200112L',
     '-D_DEFAULT_SOURCE', '-D_DARWIN_C_SOURCE', "-I$core/include", "-I$core/src", "-I$core/wasm", "-I$grammar/src", "-I$mi/include")
 $windowsLibraries = @('-ladvapi32','-lbcrypt','-lshell32','-lpsapi','-luser32')
 $trainFiles = @(Get-ChildItem -LiteralPath (Join-Path $source 'tools/rove-indexer-cs') -File -Filter '*.cs' | Sort-Object Name)
