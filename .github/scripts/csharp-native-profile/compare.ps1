@@ -98,7 +98,7 @@ tar -xzf $miArchive -C $work
 if ($LASTEXITCODE -ne 0) { throw 'Could not extract the locked allocator.' }
 $mi = Join-Path $work "$miPackage/c_src/mimalloc/v3"
 $miObj = Join-Path $work 'mimalloc.obj'
-$allocatorDebug = if ($ExportSymbols) { @('/Z7') } else { @() }
+$allocatorDebug = @(if ($ExportSymbols) { '/Z7' })
 & cl.exe @allocatorDebug /nologo /c /TP /std:c++17 /Zc:__cplusplus /utf-8 /MD /O2 /DNDEBUG /DMI_DEBUG=0 /DMI_BUILD_RELEASE "/I$mi/include" "/I$mi/src" (Join-Path $mi 'src/static.c') "/Fo:$miObj"
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile mimalloc.' }
 $standaloneAllocator = Join-Path $work 'mimalloc-standalone.obj'

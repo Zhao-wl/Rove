@@ -42,6 +42,11 @@ $samply = $tools[0].FullName
 $version = & $samply --version
 if ($LASTEXITCODE -ne 0 -or $version -notmatch '0\.13\.1') { throw 'Unexpected converter version.' }
 
+# Retain the original Cargo image name during symbol loading.
+$profileExe = Join-Path $inputDir ([IO.Path]::ChangeExtension($manifest.debugFile, '.exe'))
+Copy-Item -LiteralPath $benchmarkExe -Destination $profileExe
+if ((Get-FileHash -LiteralPath $profileExe).Hash -ine $exeHash) { throw 'The profile executable bytes changed.' }
+
 $etl = Join-Path $work 'cpu.etl'
 $instance = "RoveSyntax-$env:ROVE_BENCHMARK_LANE"
 $cpu = @(Get-RoveHostCpu -Samples 3)
@@ -53,7 +58,7 @@ if ($LASTEXITCODE -ne 0) { throw 'WPR could not start the isolated CPU sampling 
 $stopped = $false
 try {
     $start = @{
-        FilePath=$benchmarkExe; PassThru=$true; WindowStyle='Hidden'
+        FilePath=$profileExe; PassThru=$true; WindowStyle='Hidden'
         WorkingDirectory=$work
         ArgumentList=@('--bench','--noplot','--profile-time',"$profileTimeSeconds",$case)
         RedirectStandardOutput=(Join-Path $profileOut 'benchmark.stdout.log')
@@ -92,5 +97,5 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $data)) { throw 'CPU tr
     scope='CPU stack attribution outside the unprofiled timing rounds'
 } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $profileOut 'environment.json')
 
-& python (Join-Path $PSScriptRoot 'summarize.py') $data $benchmarkExe $pidToAnalyze (Join-Path $profileOut 'hotspots.json')
+& python (Join-Path $PSScriptRoot 'summarize.py') $data $profileExe $pidToAnalyze (Join-Path $profileOut 'hotspots.json')
 if ($LASTEXITCODE -ne 0) { throw 'Target CPU stacks could not be attributed.' }
