@@ -2,6 +2,7 @@ param(
     [string] $PinnedProfile,
     [switch] $ExportSymbols,
     [switch] $RegenerateOnly,
+    [ValidateSet('reference','linear')] [string] $ReductionProbe,
     [ValidateSet('rove-native-profile','rove-native-rebuild-longer-path')] [string] $WorkName = 'rove-native-profile'
 )
 
@@ -11,6 +12,10 @@ $product = '9a4922d9f4e21bd303301dc0b500a24a64a4282c'
 $scriptRoot = $PSScriptRoot
 $work = Join-Path $env:RUNNER_TEMP $WorkName
 $out = Join-Path $env:GITHUB_WORKSPACE 'profile-results'
+if ($ReductionProbe) {
+    $work = Join-Path $env:RUNNER_TEMP "rove-reduction-$ReductionProbe"
+    $out = Join-Path $env:GITHUB_WORKSPACE "reduction-$ReductionProbe"
+}
 $null = New-Item -ItemType Directory -Path $work,$out
 $source = Join-Path $work 'reference'
 git -C $env:GITHUB_WORKSPACE worktree add --detach $source $product
@@ -60,6 +65,17 @@ foreach ($pin in $pins) {
 }
 $core = Join-Path $work 'tree-sitter-0.25.10'
 $grammar = Join-Path $work 'tree-sitter-c-sharp-0.23.5'
+$stackSource = Join-Path $core 'src/stack.c'
+$originalStackHash = (Get-FileHash -LiteralPath $stackSource).Hash.ToLowerInvariant()
+if ($ReductionProbe -eq 'linear') {
+    $originalStack = Join-Path $work 'original-stack.c'
+    Copy-Item -LiteralPath $stackSource -Destination $originalStack
+    & python (Join-Path $scriptRoot 'linear-reduction.py') $stackSource
+    if ($LASTEXITCODE -ne 0) { throw 'Could not apply the local stack candidate.' }
+    git --no-pager diff --no-index -- $originalStack $stackSource |
+        Set-Content -LiteralPath (Join-Path $out 'stack-reduction.diff')
+    if ($LASTEXITCODE -ne 1) { throw 'Expected a single targeted stack diff.' }
+}
 $parserPath = Join-Path $grammar 'src/parser.c'
 $parser = [IO.File]::ReadAllText($parserPath)
 $pragma = '#pragma optimize("", off)'
@@ -148,6 +164,9 @@ $environment = [ordered]@{
     exportedSymbols = [bool]$ExportSymbols
     nativeArms = @{ base='-O2'; pgo='-O2 -fprofile-instr-use' }
     trainingTree = $trainingTree
+    reductionProbe = $ReductionProbe
+    originalStackSha256 = $originalStackHash
+    compiledStackSha256 = (Get-FileHash -LiteralPath $stackSource).Hash.ToLowerInvariant()
     trainingSet = @($trainFiles | ForEach-Object {
         [pscustomobject]@{ file=$_.Name; bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() }
     })
@@ -218,6 +237,17 @@ if ($RegenerateOnly) {
     $environment['profileSha256'] = (Get-FileHash -LiteralPath $emitted).Hash.ToLowerInvariant()
     $environment['rawProfileSha256'] = (Get-FileHash -LiteralPath $profileRaw).Hash.ToLowerInvariant()
     $environment['workName'] = $WorkName
+    if ($ReductionProbe) {
+        $probe = Join-Path $work 'reduction-bench.exe'
+        $regression = Join-Path $work 'reduction-regression.exe'
+        & $clang @cc (Join-Path $scriptRoot 'input-abba/input.c') @objects $standaloneAllocator @windowsLibraries -o $probe
+        if ($LASTEXITCODE -ne 0) { throw 'Could not link the fixture benchmark.' }
+        & $clang @cc (Join-Path $scriptRoot 'linear-reduction-regression.c') @objects $standaloneAllocator @windowsLibraries -o $regression
+        if ($LASTEXITCODE -ne 0) { throw 'Could not link the stack regression probe.' }
+        & $regression | Set-Content -LiteralPath (Join-Path $out 'reduction-regression.csv')
+        if ($LASTEXITCODE -ne 0) { throw 'The stack regression probe failed.' }
+        $environment['reductionBenchSha256'] = (Get-FileHash -LiteralPath $probe).Hash.ToLowerInvariant()
+    }
     $environment['trainerSha256'] = (Get-FileHash -LiteralPath $trainer).Hash.ToLowerInvariant()
     $environment['nativeObjects'] = @(
         Get-FileHash -LiteralPath $objects |
