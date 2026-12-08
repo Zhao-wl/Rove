@@ -1035,6 +1035,7 @@ fn a_file_deleted_while_backed_up_restores_as_a_deleted_tab(cx: &mut TestAppCont
 
 mod rc_v050_transition {
     use super::*;
+    use std::path::Path;
 
     fn launch<'a>(
         cx: &'a mut TestAppContext,
