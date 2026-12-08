@@ -27,7 +27,7 @@ if ($TestPair) {
     $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work 'pgo'
     Push-Location -LiteralPath $source
     try {
-        foreach ($count in @('2','1','4')) {
+        foreach ($count in @('2','4','8','12')) {
             $env:ROVE_PARTS_PER_WORKER_BENCH = $count
             & cargo --config $cm test --locked --no-fail-fast -p rove-syntax -p rove-lang-cs 2>&1 |
                 Tee-Object -FilePath (Join-Path $out "syntax-tests-$count.log") |
@@ -171,7 +171,7 @@ debug = 2
         $env:ROVE_TRACE_CSHARP_PLAN = '1'
         $env:ROVE_SYNTAX_TRACE = '1'
         try {
-            foreach ($count in @('2','1','4')) {
+            foreach ($count in @('2','4','8','12')) {
                 $env:ROVE_PARTS_PER_WORKER_BENCH = $count
                 & cargo --config $cm run --locked -p xtask --example partition_fingerprint --profile bench -- (Join-Path $work 'sample.cs') 2> (Join-Path $out "partition-plan-$count.log") |
                     Tee-Object -FilePath (Join-Path $out "partition-fingerprint-$count.txt") | Out-Host
@@ -179,7 +179,7 @@ debug = 2
             }
         } finally { Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE, Env:ROVE_PARTS_PER_WORKER_BENCH }
         $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-2.txt')).Hash
-        foreach ($count in @('1','4')) {
+        foreach ($count in @('4','8','12')) {
             if ((Get-FileHash -LiteralPath (Join-Path $out "partition-fingerprint-$count.txt")).Hash -ne $fingerprint) {
                 throw "Whole-document folds or tokens changed at $count partitions per worker."
             }

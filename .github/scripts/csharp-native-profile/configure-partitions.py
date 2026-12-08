@@ -11,7 +11,7 @@ new = """    static DIAGNOSTIC: std::sync::OnceLock<(usize, bool)> = std::sync::
         let parts = std::env::var("ROVE_PARTS_PER_WORKER_BENCH")
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
-            .filter(|&value| matches!(value, 1 | 2 | 4))
+            .filter(|&value| matches!(value, 2 | 4 | 8 | 12))
             .unwrap_or(PARTS_PER_WORKER);
         (parts, std::env::var_os("ROVE_TRACE_CSHARP_PLAN").is_some())
     });
