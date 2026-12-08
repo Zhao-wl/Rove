@@ -169,6 +169,7 @@ debug = 2
         Copy-Item -LiteralPath $compiled[0] -Destination $exe
         $digest = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
         $env:ROVE_TRACE_CSHARP_PLAN = '1'
+        $env:ROVE_SYNTAX_TRACE = '1'
         try {
             foreach ($count in @('2','1','4')) {
                 $env:ROVE_PARTS_PER_WORKER_BENCH = $count
@@ -176,7 +177,7 @@ debug = 2
                     Tee-Object -FilePath (Join-Path $out "partition-fingerprint-$count.txt") | Out-Host
                 if ($LASTEXITCODE -ne 0) { throw "Partition correctness probe failed for $count." }
             }
-        } finally { Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_PARTS_PER_WORKER_BENCH }
+        } finally { Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE, Env:ROVE_PARTS_PER_WORKER_BENCH }
         $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-2.txt')).Hash
         foreach ($count in @('1','4')) {
             if ((Get-FileHash -LiteralPath (Join-Path $out "partition-fingerprint-$count.txt")).Hash -ne $fingerprint) {

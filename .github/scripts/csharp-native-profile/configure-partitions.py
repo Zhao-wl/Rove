@@ -2,7 +2,7 @@ from pathlib import Path
 import sys
 
 file = Path(sys.argv[1])
-source = file.read_text()
+source = file.read_text(encoding='utf-8')
 old = """    let Some(plan) = plan(text.as_bytes(), &layout, workers * PARTS_PER_WORKER) else {
         return Ok(None);
     };"""
@@ -26,5 +26,5 @@ new = """    static DIAGNOSTIC: std::sync::OnceLock<(usize, bool)> = std::sync::
         );
     }"""
 assert source.count(old) == 1
-file.write_text(source.replace(old, new), newline="\n")
+file.write_text(source.replace(old, new), encoding="utf-8", newline="\n")
 
