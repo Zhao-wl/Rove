@@ -298,7 +298,12 @@ jobs:
             if ($jump.previewBackground[0] -gt 1000 -or $jump.editorType[0] -lt 6 -or $jump.editorMember[0] -lt 6) {
               throw '双击引用未正常跳转或主编辑器颜色缺失'
             }
-            Open-Peek $app $jump
+            Control-Key 0x21
+            Start-Sleep -Milliseconds 450
+            $declarationWithBothTabs = Capture-Peek $app 'main-declaration-with-both-tabs'
+            Open-Peek $app $declarationWithBothTabs
+            Key-Press 0x73
+            Start-Sleep -Milliseconds 650
             $openedBeforeSwitch = Capture-Peek $app 'peek-with-open-editors-before-switches'
             Assert-Peek $openedBeforeSwitch
             Key-Press 0x73
