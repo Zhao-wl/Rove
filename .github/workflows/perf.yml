@@ -4,20 +4,20 @@ on:
 permissions:
   contents: read
 jobs:
-  lexer-opt:
-    name: Compare the stock MSVC C# lexer optimization switch
+  upstream-csharp:
+    name: Compare the bundled and upstream C# grammar
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Alternate the original Criterion first-screen case
+      - name: Run the original first-screen case and candidate regressions
         shell: pwsh
-        run: .github/scripts/csharp-lexer-pragma.ps1
+        run: .github/scripts/upstream-csharp-grammar.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: csharp-lexer-pragma
-          path: csharp-lexer-results
+          name: upstream-csharp-grammar
+          path: upstream-csharp-results
           if-no-files-found: error

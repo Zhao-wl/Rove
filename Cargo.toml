@@ -35,7 +35,7 @@ chardetng = "0.1"
 encoding_rs = "0.8"
 memchr = "2"
 tree-sitter = "0.25"
-tree-sitter-c-sharp = "0.23"
+tree-sitter-c-sharp = "0.24.0"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 fancy-regex = "0.20"
 jsonc-parser = { version = "0.34", features = ["serde"] }
