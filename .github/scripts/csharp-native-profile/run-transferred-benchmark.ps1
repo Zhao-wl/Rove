@@ -12,7 +12,7 @@ if ($manifest.profileSha256 -ne '844368c1af773cbcbe828b0e78bcfb0dafaa9dcdde912b6
 }
 $executables = [ordered]@{}
 $exeHashes = [ordered]@{}
-foreach ($variant in @('generic','znver3')) {
+foreach ($variant in @('grouped','packed')) {
     $exe = Join-Path $inputDir "syntax-$variant.exe"
     $digest = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
     if ($digest -ne $manifest.executables[$variant].sha256) { throw "The transferred $variant executable differs." }
@@ -58,7 +58,7 @@ try {
 }
 
 $completed = [Collections.Generic.List[object]]::new()
-$schedule = @('generic','znver3','znver3','generic','znver3','generic','generic','znver3')
+$schedule = @('grouped','packed','packed','grouped','packed','grouped','grouped','packed')
 foreach ($round in 1..$schedule.Count) {
     $variant = $schedule[$round - 1]
     $executable = $executables[$variant]
@@ -75,7 +75,7 @@ foreach ($round in 1..$schedule.Count) {
     $admissions.ToArray() | ConvertTo-Json -Depth 4 -AsArray |
         Set-Content -LiteralPath (Join-Path $roundDir 'admissions.json')
     if (-not $admitted) {
-        $completed.Add(@{ round=$round; tune=$variant; executableSha256=$exeSha; partsPerWorker=$env:ROVE_PARTS_PER_WORKER_BENCH; status='not-started'; cpuBefore=$before })
+        $completed.Add(@{ round=$round; lookup=$variant; executableSha256=$exeSha; partsPerWorker=$env:ROVE_PARTS_PER_WORKER_BENCH; status='not-started'; cpuBefore=$before })
         continue
     }
 
@@ -110,7 +110,7 @@ foreach ($round in 1..$schedule.Count) {
         throw "Samples or benchmark identity changed for round $round."
     }
     $completed.Add(@{
-        round=$round; tune=$variant; executableSha256=$exeSha; partsPerWorker=$env:ROVE_PARTS_PER_WORKER_BENCH; status='measured'; startedUtc=$start
+        round=$round; lookup=$variant; executableSha256=$exeSha; partsPerWorker=$env:ROVE_PARTS_PER_WORKER_BENCH; status='measured'; startedUtc=$start
         cpuBefore=$before; cpuAfter=$after; processWallMs=$wall.Elapsed.TotalMilliseconds
         meanMs=$estimate.mean.point_estimate / 1000000.0
     })

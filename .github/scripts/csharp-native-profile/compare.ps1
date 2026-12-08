@@ -199,44 +199,46 @@ $variantProfile = New-TrainingProfile 'candidate'
 if ((Get-FileHash -LiteralPath $variantProfile).Hash -ine '844368c1af773cbcbe828b0e78bcfb0dafaa9dcdde912b6bcead73feee2c7e50') {
     throw 'Unexpected canonical profile for the tuned comparison.'
 }
-$profileFlags = @("-fprofile-instr-use=$variantProfile", '-Werror=profile-instr-out-of-date', '-march=x86-64')
-$coreOptions = [ordered]@{ pgo='generic'; 'pgo-tuned'='znver3' }
-$coreUnit = $native[0].path
-$driverFeatures = [ordered]@{}
+$profileFlags = @("-fprofile-instr-use=$variantProfile", '-Werror=profile-instr-out-of-date')
 $objectsByArm = @{ base=$baseObjects }
+$generic = @(Build-Native 'pgo' $profileFlags @($native[0]))
 $shared = @($baseObjects[1], $baseObjects[2])
-foreach ($arm in $coreOptions.Keys) {
-    $tune = $coreOptions[$arm]
-    $flags = $profileFlags + "-mtune=$tune"
-    $driver = (& $clang @cc @flags '-###' -c $coreUnit 2>&1 | ForEach-Object { $_.ToString() }) -join "`n"
-    if ($LASTEXITCODE -ne 0 -or $driver -notmatch '"-target-cpu"\s+"x86-64"' -or $driver -notmatch ('"-tune-cpu"\s+"' + $tune + '"')) {
-        throw "Clang driver did not preserve x86-64 and select tuning $tune."
-    }
-    $driver | Set-Content -LiteralPath (Join-Path $out "clang-driver-$arm.txt")
-    $driverFeatures[$arm] = @([regex]::Matches($driver, '"-target-feature"\s+"([^"]+)"') |
-        ForEach-Object { $_.Groups[1].Value })
-    $objects = @(Build-Native $arm $flags @($native[0]))
-    foreach ($object in $shared) {
-        $destination = Join-Path (Join-Path $work $arm) (Split-Path -Leaf $object)
-        Copy-Item -LiteralPath $object -Destination $destination
-        $objects += $destination
-    }
-    $objectsByArm[$arm] = $objects
+foreach ($object in $shared) {
+    $destination = Join-Path (Join-Path $work 'pgo') (Split-Path -Leaf $object)
+    Copy-Item -LiteralPath $object -Destination $destination
+    $generic += $destination
 }
-if (($driverFeatures.pgo -join ',') -ne ($driverFeatures['pgo-tuned'] -join ',')) {
-    throw 'The two CPU tuning configurations enable different ISA features.'
+$objectsByArm['pgo'] = $generic
+
+$languageHeader = Join-Path $core 'src/language.h'
+$originalLanguage = Join-Path $work 'language-original.h'
+Copy-Item -LiteralPath $languageHeader -Destination $originalLanguage
+$grammarBefore = (Get-FileHash -LiteralPath $parserPath).Hash.ToLowerInvariant()
+$packingReport = Join-Path $out 'packed-actions.json'
+& python (Join-Path $scriptRoot 'pack-csharp-actions.py') $parserPath $languageHeader $packingReport
+if ($LASTEXITCODE -ne 0) { throw 'Could not pack the locked C# parse actions.' }
+git --no-pager diff --no-index -- $originalLanguage $languageHeader |
+    Set-Content -LiteralPath (Join-Path $out 'packed-language.diff')
+if ($LASTEXITCODE -ne 1) { throw 'Expected the native table lookup change.' }
+$packing = Get-Content -LiteralPath $packingReport -Raw | ConvertFrom-Json
+if ($packing.checkedLookups -ne 2097210 -or $packing.packedDataSha256 -ne '3e970655888ee4af2ce204e6aa2ad327b66bab1648567e13fa4bc6eada77d1cf') {
+    throw 'The regenerated lookup differs from the independently verified table.'
 }
-$coreHashes = [ordered]@{}
-foreach ($arm in $coreOptions.Keys) {
-    $coreHashes[$arm] = (Get-FileHash -LiteralPath $objectsByArm[$arm][0]).Hash.ToLowerInvariant()
-}
-if ($coreHashes.pgo -eq $coreHashes['pgo-tuned']) { throw 'Tuning left the core object identical.' }
+
+$packedTraining = New-TrainingProfile 'packed'
+$packed = @(Build-Native 'pgo-packed' @("-fprofile-instr-use=$packedTraining", '-Werror=profile-instr-out-of-date'))
+$objectsByArm['pgo-packed'] = $packed
+$check = Join-Path $work 'check-packed-lookups.exe'
+& $clang @cc (Join-Path $scriptRoot 'check-packed-lookups.c') @packed $standaloneAllocator @windowsLibraries -o $check
+if ($LASTEXITCODE -ne 0) { throw 'Could not link the independent lookup comparison.' }
+& $check | Tee-Object -FilePath (Join-Path $out 'packed-lookup-comparison.log') | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'The compiled C# lookup differs from the original.' }
 
 $fingerprints = [ordered]@{}
 $editProofs = [ordered]@{}
 Push-Location -LiteralPath $work
 try {
-    foreach ($arm in @('base','pgo','pgo-tuned')) {
+    foreach ($arm in @('base','pgo','pgo-packed')) {
         $parse = Join-Path $work "$arm/fingerprint.exe"
         $regression = Join-Path $work "$arm/edit-fingerprint.exe"
         $armObjects = $objectsByArm[$arm]
@@ -258,20 +260,20 @@ try {
         $editProofs[$arm] = (Get-FileHash -LiteralPath $edits).Hash.ToLowerInvariant()
     }
 } finally { Pop-Location }
-if ($editProofs.base -ne $editProofs.pgo -or $editProofs.pgo -ne $editProofs['pgo-tuned']) {
+if ($editProofs.base -ne $editProofs.pgo -or $editProofs.pgo -ne $editProofs['pgo-packed']) {
     throw 'The parse or edit fingerprints differ.'
 }
 
 $environment['profileSha256'] = $expectedProfile
 $environment['candidateProfileSha256'] = (Get-FileHash -LiteralPath $variantProfile).Hash.ToLowerInvariant()
-$environment['nativeArms'] = @{
-    base='-O2 -fprofile-instr-use'
-    pgo='-O2 -fprofile-instr-use -march=x86-64 -mtune=generic'
-    'pgo-tuned'='-O2 -fprofile-instr-use -march=x86-64 -mtune=znver3'
-}
-$environment['coreTuneCpu'] = $coreOptions
-$environment['coreObjects'] = $coreHashes
-$environment['targetFeatures'] = $driverFeatures
+$environment['packedProfileSha256'] = (Get-FileHash -LiteralPath $packedTraining).Hash.ToLowerInvariant()
+$environment['nativeArms'] = @{ base='original stack'; pgo='grouped action lookup'; 'pgo-packed'='packed C# action lookup' }
+$environment['packedActions'] = $packing
+$environment['grammarSources'] = @{ grouped=$grammarBefore; packed=(Get-FileHash -LiteralPath $parserPath).Hash.ToLowerInvariant() }
+$environment['packedNativeObjects'] = @(
+    Get-FileHash -LiteralPath $packed |
+        ForEach-Object { @{name=(Split-Path -Leaf $_.Path); sha256=$_.Hash.ToLowerInvariant()} }
+)
 $environment['nativeChange'] = @{
     baseline=(Get-FileHash -LiteralPath $before).Hash.ToLowerInvariant()
     candidate=(Get-FileHash -LiteralPath $stack).Hash.ToLowerInvariant()
