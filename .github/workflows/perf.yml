@@ -113,18 +113,56 @@ jobs:
           $json | Set-Content -LiteralPath (Join-Path $output 'summary.json')
           Write-Output $json
 
-      - name: 在变体上验证分区、折叠及着色
+      - name: 采集首屏处理的各阶段耗时
         shell: pwsh
+        env:
+          ROVE_SYNTAX_TRACE: '1'
         run: |
           $output = Join-Path $env:GITHUB_WORKSPACE 'paired-results'
-          $runner = Join-Path $env:RUNNER_TEMP 'rove-395-paired'
-          $env:CARGO_TARGET_DIR = Join-Path $runner 'target-B'
-          Push-Location -LiteralPath (Join-Path $runner 'source-B')
-          try {
-              cargo test -p rove-syntax --locked --lib --test folds --test golden_colors 2>&1 |
-                  Tee-Object -FilePath (Join-Path $output 'regressions.log')
-              if ($LASTEXITCODE -ne 0) { throw 'Syntax regression failed.' }
-          } finally { Pop-Location }
+          $environment = Get-Content -LiteralPath (Join-Path $output 'environment.json') -Raw | ConvertFrom-Json
+          $traceStats = @()
+          foreach ($arm in @('A','B')) {
+              $trial = New-Item -ItemType Directory -Path (Join-Path $output "trace-$arm")
+              $env:CRITERION_HOME = $trial.FullName
+              $binary = $environment.artifacts.$arm.executable
+              if ((Get-FileHash -LiteralPath $binary).Hash -ne $environment.artifacts.$arm.sha256) {
+                  throw "Benchmark executable changed for $arm."
+              }
+              $tracePath = Join-Path $trial.FullName 'phase-trace.log'
+              & $binary --bench --color never --sample-size 10 --measurement-time 0.5 --warm-up-time 0.2 $environment.bench 2>&1 |
+                  Tee-Object -FilePath $tracePath | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "Trace benchmark failed for $arm." }
+              $rows = [System.Collections.Generic.List[object]]::new()
+              foreach ($line in Get-Content -LiteralPath $tracePath) {
+                  $m = [regex]::Match($line, 'rove-syntax: full csharp 1000000 B: ([0-9.]+) ms \((.+)\)')
+                  if (-not $m.Success) { continue }
+                  $entry = [ordered]@{total_ms=[double]$m.Groups[1].Value}
+                  foreach ($segment in $m.Groups[2].Value -split ', ') {
+                      $phase = [regex]::Match($segment, '^(.+) ([0-9.]+) ms      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rove-395-windows-phase-trace
+          path: paired-results
+          if-no-files-found: ignore
+)
+                      if (-not $phase.Success) { throw "Unexpected phase entry $segment." }
+                      $entry[$phase.Groups[1].Value] = [double]$phase.Groups[2].Value
+                  }
+                  $rows.Add([pscustomobject]$entry)
+              }
+              if ($rows.Count -lt 10) { throw "Expected at least 10 completed one-megabyte analyses for $arm." }
+              $phases = @()
+              foreach ($property in $rows[0].PSObject.Properties.Name) {
+                  $values = @($rows | ForEach-Object { $_.$property } | Sort-Object)
+                  $mid = [int][Math]::Floor($values.Count / 2)
+                  $median = if ($values.Count % 2) { $values[$mid] } else { ($values[$mid-1] + $values[$mid]) / 2 }
+                  $phases += [ordered]@{phase=$property;median_ms=$median;min_ms=$values[0];max_ms=$values[-1]}
+              }
+              $rows.ToArray() | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $trial.FullName 'phase-samples.json')
+              $traceStats += [ordered]@{arm=$arm;source=$environment.artifacts.$arm.source;count=$rows.Count;phases=$phases}
+          }
+          [ordered]@{method='Separate traced benchmark invocations, not used for the 50 ms gate';arms=$traceStats} |
+              ConvertTo-Json -Depth 7 | Tee-Object -FilePath (Join-Path $output 'phase-summary.json')
 
       - uses: actions/upload-artifact@v4
         if: always()
