@@ -201,8 +201,10 @@ jobs:
               $gutter = [PeekPixels]::Measure($image,0x1F3846,0,0,$image.Width,$image.Height)
               $match = [PeekPixels]::Measure($image,0x703156,0,0,$image.Width,$image.Height)
               $selected = [PeekPixels]::Measure($image,0x65432A,0,0,$image.Width,$image.Height)
-              $member = [PeekPixels]::Measure($image,0xFF42AB,0,0,$image.Width,$image.Height)
-              $type = [PeekPixels]::Measure($image,0x14D8FE,0,0,$image.Width,$image.Height)
+              $editorLeft = [int]($image.Width * 0.35)
+              $editorRight = [int]($image.Width * 0.82)
+              $member = [PeekPixels]::Measure($image,0xFF42AB,$editorLeft,0,$editorRight,$image.Height)
+              $type = [PeekPixels]::Measure($image,0x14D8FE,$editorLeft,0,$editorRight,$image.Height)
               $previewMember = 0
               $previewType = 0
               if ($background[0] -gt 1000) {
