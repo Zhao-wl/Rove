@@ -38,8 +38,7 @@ if ($LASTEXITCODE -ne 0 -or $compiled.Count -ne 1 -or -not (Test-Path -LiteralPa
 $benchmarkExe = $compiled[0]
 $benchmarkHash = (Get-FileHash -LiteralPath $benchmarkExe).Hash.ToLowerInvariant()
 
-$filter = 'syntax/csharp_visible_1mb_unity'
-$arguments = @('bench', '--quick', '--only', 'syntax', '--filter', $filter, '--no-startup')
+$arguments = @('bench', '--quick', '--only', 'syntax', '--no-startup')
 $admissionLimit = 15
 $admissionSeconds = 120
 $rows = [Collections.Generic.List[object]]::new()
@@ -96,6 +95,8 @@ $summary = [ordered]@{
     command=@('cargo','xtask') + $arguments + @('--save','bench.json','--check-budgets')
     admissionCpuMaxPercent=$admissionLimit; admissionTimeoutSeconds=$admissionSeconds
     libraries=$ArchiveHashes; benchmarkSha256=$benchmarkHash; rounds=$rows.ToArray()
+    nativeProfile=(Get-FileHash -LiteralPath (Join-Path $ArtifactDirectory 'packed.profdata')).Hash.ToLowerInvariant()
+    hostCpu=@(Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors)
 }
 $summary | ConvertTo-Json -Depth 7 |
     Tee-Object -FilePath (Join-Path $ArtifactDirectory 'official-rounds.json') |

@@ -7,8 +7,37 @@ permissions:
   actions: read
 
 jobs:
-  build:
-    name: Build grouped and packed C# action lookups
+  syntax-budget:
+    name: Verify official syntax budgets (${{ matrix.lane }})
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [windows-a, windows-b, windows-c]
+    env:
+      ROVE_BUDGET_LANE: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the pinned product source
+        shell: pwsh
+        run: git fetch --depth=1 origin 9a4922d9f4e21bd303301dc0b500a24a64a4282c
+      - name: Rebuild and verify the packed parser
+        shell: pwsh
+        run: .github/scripts/csharp-native-profile/compare.ps1
+      - name: Run the original headless syntax budgets
+        shell: pwsh
+        run: .github/scripts/csharp-native-profile/criterion.ps1 -OfficialBudget
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: packed-syntax-budget-${{ matrix.lane }}
+          path: profile-results/
+          if-no-files-found: error
+          retention-days: 30
+
+  package:
+    name: Build and measure the unsigned packed parser packages
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
@@ -16,54 +45,22 @@ jobs:
       - name: Fetch the pinned product source
         shell: pwsh
         run: git fetch --depth=1 origin 9a4922d9f4e21bd303301dc0b500a24a64a4282c
-      - name: Rebuild the baseline and candidate PGO libraries
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+      - name: Rebuild and verify the packed parser
         shell: pwsh
         run: .github/scripts/csharp-native-profile/compare.ps1
-      - name: Compile the original benchmark for each arm
-        id: executable
+      - name: Build and verify packages with cargo xtask
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -ExportBenchmark
-      - uses: actions/upload-artifact@v4
-        with:
-          name: original-csharp-benchmark
-          path: portable-benchmark/
-          if-no-files-found: error
-          retention-days: 30
-      - name: Run candidate syntax and C# navigation regressions
-        shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -TestPair
+        run: .github/scripts/csharp-native-profile/criterion.ps1 -ReleaseDryRun
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: original-csharp-benchmark-build
+          name: packed-unsigned-package-diagnostic
           path: profile-results/
-          if-no-files-found: error
-          retention-days: 30
-  bench:
-    name: Compare C# parse action lookup (${{ matrix.lane }})
-    needs: build
-    runs-on: windows-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [windows-a, windows-b, windows-c]
-    env:
-      ROVE_BENCHMARK_LANE: ${{ matrix.lane }}
-      ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: original-csharp-benchmark
-          path: portable-benchmark
-      - name: Replay the unchanged benchmark
-        shell: pwsh
-        run: .github/scripts/csharp-native-profile/run-transferred-benchmark.ps1
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: original-csharp-result-${{ matrix.lane }}
-          path: portable-results/
           if-no-files-found: error
           retention-days: 30
