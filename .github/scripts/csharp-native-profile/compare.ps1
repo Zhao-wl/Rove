@@ -1,4 +1,4 @@
-param([string] $PinnedProfile)
+param([string] $PinnedProfile, [switch] $ExportSymbols)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -98,7 +98,8 @@ tar -xzf $miArchive -C $work
 if ($LASTEXITCODE -ne 0) { throw 'Could not extract the locked allocator.' }
 $mi = Join-Path $work "$miPackage/c_src/mimalloc/v3"
 $miObj = Join-Path $work 'mimalloc.obj'
-& cl.exe /nologo /c /TP /std:c++17 /Zc:__cplusplus /utf-8 /MD /O2 /DNDEBUG /DMI_DEBUG=0 /DMI_BUILD_RELEASE "/I$mi/include" "/I$mi/src" (Join-Path $mi 'src/static.c') "/Fo:$miObj"
+$allocatorDebug = if ($ExportSymbols) { @('/Z7') } else { @() }
+& cl.exe @allocatorDebug /nologo /c /TP /std:c++17 /Zc:__cplusplus /utf-8 /MD /O2 /DNDEBUG /DMI_DEBUG=0 /DMI_BUILD_RELEASE "/I$mi/include" "/I$mi/src" (Join-Path $mi 'src/static.c') "/Fo:$miObj"
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile mimalloc.' }
 $standaloneAllocator = Join-Path $work 'mimalloc-standalone.obj'
 # The stand-alone Clang executables link the static CRT. Cargo links the other allocator build.
@@ -120,6 +121,7 @@ $native = @(
 )
 $cc = @('--target=x86_64-pc-windows-msvc', '-O2', '-DNDEBUG', '-D_POSIX_C_SOURCE=200112L',
     '-D_DEFAULT_SOURCE', '-D_DARWIN_C_SOURCE', "-I$core/include", "-I$core/src", "-I$core/wasm", "-I$grammar/src", "-I$mi/include")
+if ($ExportSymbols) { $cc += @('-g','-gcodeview') }
 $windowsLibraries = @('-ladvapi32','-lbcrypt','-lshell32','-lpsapi','-luser32')
 $trainFiles = @(Get-ChildItem -LiteralPath (Join-Path $source 'tools/rove-indexer-cs') -File -Filter '*.cs' | Sort-Object Name)
 if ($trainFiles.Count -lt 10) { throw 'Training source set is incomplete.' }
@@ -134,6 +136,7 @@ $environment = [ordered]@{
     compiler = @(& $clang --version)
     processors = [Environment]::ProcessorCount
     compilerArgs = $cc
+    exportedSymbols = [bool]$ExportSymbols
     nativeArms = @{ base='-O2'; pgo='-O2 -fprofile-instr-use' }
     trainingSet = @($trainFiles | ForEach-Object {
         [pscustomobject]@{ file=$_.Name; bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() }

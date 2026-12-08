@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    name: Build the shared C# benchmark executable
+    name: Build one C# benchmark and matching symbols
     runs-on: windows-latest
     timeout-minutes: 40
     outputs:
@@ -25,11 +25,11 @@ jobs:
           github-token: ${{ github.token }}
       - name: Rebuild the pinned PGO libraries
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/compare.ps1 -PinnedProfile profile-input/training.profdata
+        run: .github/scripts/csharp-native-profile/compare.ps1 -PinnedProfile profile-input/training.profdata -ExportSymbols
       - name: Compile the original benchmark once
         id: executable
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -ExportBenchmark
+        run: .github/scripts/csharp-native-profile/criterion.ps1 -ExportBenchmark -ExportSymbols
       - uses: actions/upload-artifact@v4
         with:
           name: original-csharp-benchmark
@@ -44,7 +44,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   bench:
-    name: Run shared C# benchmark (${{ matrix.lane }})
+    name: Time and profile shared C# benchmark (${{ matrix.lane }})
     needs: build
     runs-on: windows-latest
     timeout-minutes: 15
@@ -65,6 +65,9 @@ jobs:
       - name: Replay the unchanged benchmark
         shell: pwsh
         run: .github/scripts/csharp-native-profile/run-transferred-benchmark.ps1
+      - name: Collect CPU samples separately from budget timing
+        shell: pwsh
+        run: .github/scripts/csharp-cpu-profile/profile-transferred.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

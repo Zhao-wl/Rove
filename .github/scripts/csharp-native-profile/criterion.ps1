@@ -1,4 +1,4 @@
-param([switch] $OfficialBudget, [switch] $ExportBenchmark)
+param([switch] $OfficialBudget, [switch] $ExportBenchmark, [switch] $ExportSymbols)
 
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $env:RUNNER_TEMP 'rove-native-profile'
@@ -117,6 +117,18 @@ try {
     }
 
     if ($ExportBenchmark) {
+        if ($ExportSymbols) {
+            @"
+[profile.bench.package.xtask]
+debug = 2
+[profile.bench.package.rove-syntax]
+debug = 2
+[profile.bench.package.tree-sitter]
+debug = 2
+[profile.bench.package.tree-sitter-c-sharp]
+debug = 2
+"@ | Add-Content -LiteralPath $cm
+        }
         $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work 'pgo'
         $compiled = @(
             & cargo --config $cm bench --locked -p xtask --bench syntax --no-run --message-format=json |
@@ -142,6 +154,15 @@ try {
             executableSha256=$digest
             libraries=$archiveHashes.pgo
             rustc=@(rustc -vV); cargo=@(cargo -vV)
+        }
+        if ($ExportSymbols) {
+            $debugSymbols = [IO.Path]::ChangeExtension($compiled[0], '.pdb')
+            if (-not (Test-Path -LiteralPath $debugSymbols -PathType Leaf) -or -not $buildEnvironment.exportedSymbols) {
+                throw 'Native and Rust benchmark symbols are required for the transferred profile.'
+            }
+            $manifest['debugFile'] = Split-Path -Leaf $debugSymbols
+            $manifest['debugSha256'] = (Get-FileHash -LiteralPath $debugSymbols).Hash.ToLowerInvariant()
+            Copy-Item -LiteralPath $debugSymbols -Destination $exportDir
         }
         $manifest | ConvertTo-Json -Depth 5 |
             Set-Content -LiteralPath (Join-Path $exportDir 'benchmark-manifest.json')
