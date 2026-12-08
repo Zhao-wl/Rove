@@ -196,22 +196,50 @@ git --no-pager diff --no-index -- $before $stack |
 if ($LASTEXITCODE -ne 1) { throw 'Expected a single changed native source file.' }
 
 $variantProfile = New-TrainingProfile 'candidate'
-$candidate = @(Build-Native 'pgo' @("-fprofile-instr-use=$variantProfile", '-Werror=profile-instr-out-of-date') @($native[0]))
-$shared = @($baseObjects[1], $baseObjects[2])
-foreach ($object in $shared) {
-    $destination = Join-Path (Join-Path $work 'pgo') (Split-Path -Leaf $object)
-    Copy-Item -LiteralPath $object -Destination $destination
-    $candidate += $destination
+if ((Get-FileHash -LiteralPath $variantProfile).Hash -ine '844368c1af773cbcbe828b0e78bcfb0dafaa9dcdde912b6bcead73feee2c7e50') {
+    throw 'Unexpected canonical profile for the tuned comparison.'
 }
+$profileFlags = @("-fprofile-instr-use=$variantProfile", '-Werror=profile-instr-out-of-date', '-march=x86-64')
+$coreOptions = [ordered]@{ pgo='generic'; 'pgo-tuned'='znver3' }
+$coreUnit = $native[0].path
+$driverFeatures = [ordered]@{}
+$objectsByArm = @{ base=$baseObjects }
+$shared = @($baseObjects[1], $baseObjects[2])
+foreach ($arm in $coreOptions.Keys) {
+    $tune = $coreOptions[$arm]
+    $flags = $profileFlags + "-mtune=$tune"
+    $driver = (& $clang @cc @flags '-###' -c $coreUnit 2>&1 | ForEach-Object { $_.ToString() }) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $driver -notmatch '"-target-cpu"\s+"x86-64"' -or $driver -notmatch ('"-tune-cpu"\s+"' + $tune + '"')) {
+        throw "Clang driver did not preserve x86-64 and select tuning $tune."
+    }
+    $driver | Set-Content -LiteralPath (Join-Path $out "clang-driver-$arm.txt")
+    $driverFeatures[$arm] = @([regex]::Matches($driver, '"-target-feature"\s+"([^"]+)"') |
+        ForEach-Object { $_.Groups[1].Value })
+    $objects = @(Build-Native $arm $flags @($native[0]))
+    foreach ($object in $shared) {
+        $destination = Join-Path (Join-Path $work $arm) (Split-Path -Leaf $object)
+        Copy-Item -LiteralPath $object -Destination $destination
+        $objects += $destination
+    }
+    $objectsByArm[$arm] = $objects
+}
+if (($driverFeatures.pgo -join ',') -ne ($driverFeatures['pgo-tuned'] -join ',')) {
+    throw 'The two CPU tuning configurations enable different ISA features.'
+}
+$coreHashes = [ordered]@{}
+foreach ($arm in $coreOptions.Keys) {
+    $coreHashes[$arm] = (Get-FileHash -LiteralPath $objectsByArm[$arm][0]).Hash.ToLowerInvariant()
+}
+if ($coreHashes.pgo -eq $coreHashes['pgo-tuned']) { throw 'Tuning left the core object identical.' }
 
 $fingerprints = [ordered]@{}
 $editProofs = [ordered]@{}
 Push-Location -LiteralPath $work
 try {
-    foreach ($arm in @('base','pgo')) {
+    foreach ($arm in @('base','pgo','pgo-tuned')) {
         $parse = Join-Path $work "$arm/fingerprint.exe"
         $regression = Join-Path $work "$arm/edit-fingerprint.exe"
-        $armObjects = if ($arm -eq 'base') { $baseObjects } else { $candidate }
+        $armObjects = $objectsByArm[$arm]
         & $clang @cc (Join-Path $scriptRoot 'parse.c') @armObjects $standaloneAllocator @windowsLibraries -o $parse
         if ($LASTEXITCODE -ne 0) { throw "Could not link the $arm parser." }
         & $clang @cc (Join-Path $scriptRoot 'linear-reduction-regression.c') @armObjects $standaloneAllocator @windowsLibraries -o $regression
@@ -230,11 +258,20 @@ try {
         $editProofs[$arm] = (Get-FileHash -LiteralPath $edits).Hash.ToLowerInvariant()
     }
 } finally { Pop-Location }
-if ($editProofs.base -ne $editProofs.pgo) { throw 'The parse or edit fingerprints differ.' }
+if ($editProofs.base -ne $editProofs.pgo -or $editProofs.pgo -ne $editProofs['pgo-tuned']) {
+    throw 'The parse or edit fingerprints differ.'
+}
 
 $environment['profileSha256'] = $expectedProfile
 $environment['candidateProfileSha256'] = (Get-FileHash -LiteralPath $variantProfile).Hash.ToLowerInvariant()
-$environment['nativeArms'] = @{ base='-O2 -fprofile-instr-use'; pgo='-O2 -fprofile-instr-use' }
+$environment['nativeArms'] = @{
+    base='-O2 -fprofile-instr-use'
+    pgo='-O2 -fprofile-instr-use -march=x86-64 -mtune=generic'
+    'pgo-tuned'='-O2 -fprofile-instr-use -march=x86-64 -mtune=znver3'
+}
+$environment['coreTuneCpu'] = $coreOptions
+$environment['coreObjects'] = $coreHashes
+$environment['targetFeatures'] = $driverFeatures
 $environment['nativeChange'] = @{
     baseline=(Get-FileHash -LiteralPath $before).Hash.ToLowerInvariant()
     candidate=(Get-FileHash -LiteralPath $stack).Hash.ToLowerInvariant()
@@ -243,7 +280,7 @@ $environment['nativeChange'] = @{
 $environment['fixtureTreeFingerprint'] = $fingerprints
 $environment['editFingerprint'] = $editProofs
 $environment['nativeObjects'] = @(
-    Get-FileHash -LiteralPath $candidate |
+    Get-FileHash -LiteralPath $objectsByArm.pgo |
         ForEach-Object { @{name=(Split-Path -Leaf $_.Path); sha256=$_.Hash.ToLowerInvariant()} }
 )
 $environment['sharedGrammarObjects'] = @(

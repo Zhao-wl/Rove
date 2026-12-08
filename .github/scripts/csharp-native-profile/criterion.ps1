@@ -8,6 +8,7 @@ $cm = Join-Path $work 'native-profile.toml'
 $core = Join-Path $work 'tree-sitter-0.25.10'
 $grammar = Join-Path $work 'tree-sitter-c-sharp-0.23.5'
 $liveCriterion = Join-Path $source 'target/criterion/syntax/csharp_visible_1mb_unity/new'
+$experimentLibraries = [ordered]@{ generic='pgo'; znver3='pgo-tuned' }
 
 $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio/Installer/vswhere.exe'
 $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -25,11 +26,11 @@ $env:PATH = "$(Split-Path -Parent $fxc);$env:PATH"
 
 if ($TestPair) {
     $env:ROVE_PARTS_PER_WORKER_BENCH = '8'
-    $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work 'pgo'
+    $env:ROVE_CSHARP_FOLD_WALK = 'native'
     Push-Location -LiteralPath $source
     try {
-        foreach ($variant in @('rust','native')) {
-            $env:ROVE_CSHARP_FOLD_WALK = $variant
+        foreach ($variant in $experimentLibraries.Keys) {
+            $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work $experimentLibraries[$variant]
             & cargo --config $cm test --locked --no-fail-fast -p rove-syntax -p rove-lang-cs 2>&1 |
                 Tee-Object -FilePath (Join-Path $out "syntax-tests-$variant.log") |
                 Out-Host
@@ -48,7 +49,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not compile the native fold traversal.' 
     Set-Content -LiteralPath (Join-Path $out 'native-fold-object.sha256')
 
 $archiveHashes = [ordered]@{}
-$archiveArms = if ($OfficialBudget -or $ExportBenchmark) { @('pgo') } else { @('base','pgo') }
+$archiveArms = if ($ExportBenchmark) { @($experimentLibraries.Values) } elseif ($OfficialBudget) { @('pgo') } else { @('base','pgo') }
 foreach ($arm in $archiveArms) {
     $dir = Join-Path $work $arm
     Push-Location -LiteralPath $dir
@@ -156,50 +157,46 @@ try {
         $example = Join-Path $source 'xtask/examples/partition_fingerprint.rs'
         $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $example)
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'partition-fingerprint.rs') -Destination $example
-        if ($ExportSymbols) {
-            @"
-[profile.bench.package.xtask]
-debug = 2
-[profile.bench.package.rove-syntax]
-debug = 2
-[profile.bench.package.tree-sitter]
-debug = 2
-[profile.bench.package.tree-sitter-c-sharp]
-debug = 2
-"@ | Add-Content -LiteralPath $cm
-        }
-        $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work 'pgo'
-        $compiled = @(
-            & cargo --config $cm bench --locked -p xtask --bench syntax --no-run --message-format=json |
-                Tee-Object -FilePath (Join-Path $out 'build-pgo.jsonl') |
-                Where-Object { $_ -like '*"executable":"*' -and $_ -like '*"name":"syntax"*' } |
-                ForEach-Object { ($_ | ConvertFrom-Json).executable }
-        )
-        if ($LASTEXITCODE -ne 0 -or $compiled.Count -ne 1 -or -not (Test-Path -LiteralPath $compiled[0] -PathType Leaf)) {
-            throw 'The exact syntax benchmark failed to compile.'
-        }
         $exportDir = Join-Path $env:GITHUB_WORKSPACE 'portable-benchmark'
         $null = New-Item -ItemType Directory -Path $exportDir
-        $exe = Join-Path $exportDir 'syntax.exe'
-        Copy-Item -LiteralPath $compiled[0] -Destination $exe
-        $digest = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
+        $executables = [ordered]@{}
         $env:ROVE_TRACE_CSHARP_PLAN = '1'
         $env:ROVE_SYNTAX_TRACE = '1'
         $env:ROVE_PARTS_PER_WORKER_BENCH = '8'
+        $env:ROVE_CSHARP_FOLD_WALK = 'native'
         try {
-            foreach ($variant in @('rust','native')) {
-                $env:ROVE_CSHARP_FOLD_WALK = $variant
+            foreach ($variant in $experimentLibraries.Keys) {
+                $library = $experimentLibraries[$variant]
+                $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work $library
+                $compiled = @(
+                    & cargo --config $cm bench --locked -p xtask --bench syntax --no-run --message-format=json |
+                        Tee-Object -FilePath (Join-Path $out "build-$variant.jsonl") |
+                        Where-Object { $_ -like '*"executable":"*' -and $_ -like '*"name":"syntax"*' } |
+                        ForEach-Object { ($_ | ConvertFrom-Json).executable }
+                )
+                if ($LASTEXITCODE -ne 0 -or $compiled.Count -ne 1 -or -not (Test-Path -LiteralPath $compiled[0] -PathType Leaf)) {
+                    throw "The exact syntax benchmark failed to compile for $variant."
+                }
+                $name = "syntax-$variant.exe"
+                $exe = Join-Path $exportDir $name
+                Copy-Item -LiteralPath $compiled[0] -Destination $exe
+                $executables[$variant] = [ordered]@{
+                    file=$name; sha256=(Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
+                    libraries=$archiveHashes[$library]; library=$library
+                }
                 & cargo --config $cm run --locked -p xtask --example partition_fingerprint --profile bench -- (Join-Path $work 'sample.cs') 2> (Join-Path $out "partition-plan-$variant.log") |
                     Tee-Object -FilePath (Join-Path $out "partition-fingerprint-$variant.txt") | Out-Host
                 if ($LASTEXITCODE -ne 0) { throw "Fold correctness probe failed for $variant." }
-                $nativeUsed = Select-String -LiteralPath (Join-Path $out "partition-plan-$variant.log") -Quiet -SimpleMatch 'ROVE_NATIVE_FOLD executed'
-                if ($nativeUsed -ne ($variant -eq 'native')) { throw "Unexpected traversal for $variant." }
+                if (-not (Select-String -LiteralPath (Join-Path $out "partition-plan-$variant.log") -Quiet -SimpleMatch 'ROVE_NATIVE_FOLD executed')) {
+                    throw "Expected the native fold traversal for $variant."
+                }
             }
         } finally { Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE, Env:ROVE_PARTS_PER_WORKER_BENCH, Env:ROVE_CSHARP_FOLD_WALK }
-        $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-rust.txt')).Hash
-        if ((Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-native.txt')).Hash -ne $fingerprint) {
-            throw 'The native traversal changed whole-document folds or tokens.'
+        $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-generic.txt')).Hash
+        if ((Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-znver3.txt')).Hash -ne $fingerprint) {
+            throw 'Native CPU tuning changed whole-document folds or tokens.'
         }
+        if ($executables.generic.sha256 -eq $executables.znver3.sha256) { throw 'The tuned executable did not change.' }
         $buildEnvironment = Get-Content -LiteralPath (Join-Path $out 'environment.json') -Raw | ConvertFrom-Json
         if ($buildEnvironment.measurementSource -ne $env:GITHUB_SHA) { throw 'Unexpected build commit.' }
         $manifest = [ordered]@{
@@ -208,22 +205,11 @@ debug = 2
             fixtureSha256=$buildEnvironment.fixtureSha256
             profileSha256=$buildEnvironment.candidateProfileSha256
             semanticOutputSha256=$fingerprint.ToLowerInvariant()
-            executableSha256=$digest
-            libraries=$archiveHashes.pgo
+            executables=$executables
             rustc=@(rustc -vV); cargo=@(cargo -vV)
-        }
-        if ($ExportSymbols) {
-            $debugSymbols = [IO.Path]::ChangeExtension($compiled[0], '.pdb')
-            if (-not (Test-Path -LiteralPath $debugSymbols -PathType Leaf) -or -not $buildEnvironment.exportedSymbols) {
-                throw 'Native and Rust benchmark symbols are required for the transferred profile.'
-            }
-            $manifest['debugFile'] = Split-Path -Leaf $debugSymbols
-            $manifest['debugSha256'] = (Get-FileHash -LiteralPath $debugSymbols).Hash.ToLowerInvariant()
-            Copy-Item -LiteralPath $debugSymbols -Destination $exportDir
         }
         $manifest | ConvertTo-Json -Depth 5 |
             Set-Content -LiteralPath (Join-Path $exportDir 'benchmark-manifest.json')
-        "sha256=$digest" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
         exit 0
     }
 

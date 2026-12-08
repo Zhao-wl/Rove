@@ -3,14 +3,21 @@ $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot 'host-cpu.ps1')
 
 $inputDir = Join-Path $env:GITHUB_WORKSPACE 'portable-benchmark'
-$executable = Join-Path $inputDir 'syntax.exe'
 $manifestPath = Join-Path $inputDir 'benchmark-manifest.json'
-$manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-$exeSha = (Get-FileHash -LiteralPath $executable).Hash.ToLowerInvariant()
-if ($exeSha -ne $manifest.executableSha256 -or $manifest.profileSha256 -ne '844368c1af773cbcbe828b0e78bcfb0dafaa9dcdde912b6bcead73feee2c7e50' -or
+$manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
+if ($manifest.profileSha256 -ne '844368c1af773cbcbe828b0e78bcfb0dafaa9dcdde912b6bcead73feee2c7e50' -or
     $manifest.diagnosticSource -ne $env:GITHUB_SHA -or
     $manifest.source -ne '9a4922d9f4e21bd303301dc0b500a24a64a4282c') {
-    throw 'The transferred benchmark does not match the single build.'
+    throw 'The transferred benchmark pair does not match the pinned build.'
+}
+$executables = [ordered]@{}
+$exeHashes = [ordered]@{}
+foreach ($variant in @('generic','znver3')) {
+    $exe = Join-Path $inputDir "syntax-$variant.exe"
+    $digest = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
+    if ($digest -ne $manifest.executables[$variant].sha256) { throw "The transferred $variant executable differs." }
+    $executables[$variant] = $exe
+    $exeHashes[$variant] = $digest
 }
 
 $out = Join-Path $env:GITHUB_WORKSPACE 'portable-results'
@@ -22,7 +29,7 @@ $cpu = Get-CimInstance Win32_Processor |
 $os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber
 $environment = [ordered]@{
     lane=$env:ROVE_BENCHMARK_LANE; source=$env:GITHUB_SHA
-    executableSha256=$exeSha; arguments=$benchmarkArguments
+    executableHashes=$exeHashes; arguments=$benchmarkArguments
     processor=@($cpu); os=$os; imageVersion=$env:ImageVersion
     logicalProcessors=[Environment]::ProcessorCount
     admissionCpuMaxPercent=15; admissionTimeoutSeconds=120
@@ -30,11 +37,12 @@ $environment = [ordered]@{
 $environment | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'environment.json')
 
 $env:ROVE_PARTS_PER_WORKER_BENCH = '8'
+$env:ROVE_CSHARP_FOLD_WALK = 'native'
 $env:ROVE_TRACE_CSHARP_PLAN = '1'
 $env:ROVE_SYNTAX_TRACE = '1'
 try {
-    foreach ($variant in @('rust','native')) {
-        $env:ROVE_CSHARP_FOLD_WALK = $variant
+    foreach ($variant in $executables.Keys) {
+        $executable = $executables[$variant]
         $traceLog = Join-Path $out "partition-plan-$variant.log"
         & $executable --test 'syntax/csharp_visible_1mb_unity' 1> (Join-Path $out "partition-check-$variant.log") 2> $traceLog
         if ($LASTEXITCODE -ne 0 -or
@@ -43,16 +51,18 @@ try {
             throw "Expected parallel parsing for $variant."
         }
         $nativeUsed = Select-String -LiteralPath $traceLog -Quiet -SimpleMatch 'ROVE_NATIVE_FOLD executed'
-        if ($nativeUsed -ne ($variant -eq 'native')) { throw "Unexpected traversal for $variant." }
+        if (-not $nativeUsed) { throw "Expected the native fold traversal for $variant." }
     }
 } finally {
-    Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE, Env:ROVE_CSHARP_FOLD_WALK
+    Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE
 }
 
 $completed = [Collections.Generic.List[object]]::new()
-$schedule = @('rust','native','native','rust','native','rust','rust','native')
+$schedule = @('generic','znver3','znver3','generic','znver3','generic','generic','znver3')
 foreach ($round in 1..$schedule.Count) {
-    $env:ROVE_CSHARP_FOLD_WALK = $schedule[$round - 1]
+    $variant = $schedule[$round - 1]
+    $executable = $executables[$variant]
+    $exeSha = $exeHashes[$variant]
     $roundDir = Join-Path $out "round-$round"
     $null = New-Item -ItemType Directory -Path $roundDir
     $admissions = [Collections.Generic.List[object]]::new()
@@ -65,7 +75,7 @@ foreach ($round in 1..$schedule.Count) {
     $admissions.ToArray() | ConvertTo-Json -Depth 4 -AsArray |
         Set-Content -LiteralPath (Join-Path $roundDir 'admissions.json')
     if (-not $admitted) {
-        $completed.Add(@{ round=$round; foldWalk=$env:ROVE_CSHARP_FOLD_WALK; partsPerWorker=$env:ROVE_PARTS_PER_WORKER_BENCH; status='not-started'; cpuBefore=$before })
+        $completed.Add(@{ round=$round; tune=$variant; executableSha256=$exeSha; partsPerWorker=$env:ROVE_PARTS_PER_WORKER_BENCH; status='not-started'; cpuBefore=$before })
         continue
     }
 
@@ -100,7 +110,7 @@ foreach ($round in 1..$schedule.Count) {
         throw "Samples or benchmark identity changed for round $round."
     }
     $completed.Add(@{
-        round=$round; foldWalk=$env:ROVE_CSHARP_FOLD_WALK; partsPerWorker=$env:ROVE_PARTS_PER_WORKER_BENCH; status='measured'; startedUtc=$start
+        round=$round; tune=$variant; executableSha256=$exeSha; partsPerWorker=$env:ROVE_PARTS_PER_WORKER_BENCH; status='measured'; startedUtc=$start
         cpuBefore=$before; cpuAfter=$after; processWallMs=$wall.Elapsed.TotalMilliseconds
         meanMs=$estimate.mean.point_estimate / 1000000.0
     })
