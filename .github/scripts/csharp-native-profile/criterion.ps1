@@ -27,10 +27,15 @@ if ($TestPair) {
     $env:ROVE_NATIVE_PROFILE_LIBS = Join-Path $work 'pgo'
     Push-Location -LiteralPath $source
     try {
-        & cargo --config $cm test --locked --no-fail-fast -p rove-syntax -p rove-lang-cs 2>&1 |
-            Tee-Object -FilePath (Join-Path $out 'candidate-rovesyntax-tests.log') |
-            Out-Host
-        exit $LASTEXITCODE
+        foreach ($count in @('2','1','4')) {
+            $env:ROVE_PARTS_PER_WORKER_BENCH = $count
+            & cargo --config $cm test --locked --no-fail-fast -p rove-syntax -p rove-lang-cs 2>&1 |
+                Tee-Object -FilePath (Join-Path $out "syntax-tests-$count.log") |
+                Out-Host
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+        Remove-Item Env:ROVE_PARTS_PER_WORKER_BENCH
+        exit 0
     } finally { Pop-Location }
 }
 
@@ -128,6 +133,14 @@ try {
     }
 
     if ($ExportBenchmark) {
+        $syntaxSource = Join-Path $source 'crates/rove-syntax/src/highlight/csharp_parts.rs'
+        & python (Join-Path $PSScriptRoot 'configure-partitions.py') $syntaxSource
+        if ($LASTEXITCODE -ne 0) { throw 'Could not configure the diagnostic partition count.' }
+        git --no-pager diff -- crates/rove-syntax/src/highlight/csharp_parts.rs |
+            Set-Content -LiteralPath (Join-Path $out 'partition-planner.diff')
+        $example = Join-Path $source 'xtask/examples/partition_fingerprint.rs'
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $example)
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'partition-fingerprint.rs') -Destination $example
         if ($ExportSymbols) {
             @"
 [profile.bench.package.xtask]
@@ -155,13 +168,29 @@ debug = 2
         $exe = Join-Path $exportDir 'syntax.exe'
         Copy-Item -LiteralPath $compiled[0] -Destination $exe
         $digest = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
+        $env:ROVE_TRACE_CSHARP_PLAN = '1'
+        try {
+            foreach ($count in @('2','1','4')) {
+                $env:ROVE_PARTS_PER_WORKER_BENCH = $count
+                & cargo --config $cm run --locked -p xtask --example partition_fingerprint --profile bench -- (Join-Path $work 'sample.cs') 2> (Join-Path $out "partition-plan-$count.log") |
+                    Tee-Object -FilePath (Join-Path $out "partition-fingerprint-$count.txt") | Out-Host
+                if ($LASTEXITCODE -ne 0) { throw "Partition correctness probe failed for $count." }
+            }
+        } finally { Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_PARTS_PER_WORKER_BENCH }
+        $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-2.txt')).Hash
+        foreach ($count in @('1','4')) {
+            if ((Get-FileHash -LiteralPath (Join-Path $out "partition-fingerprint-$count.txt")).Hash -ne $fingerprint) {
+                throw "Whole-document folds or tokens changed at $count partitions per worker."
+            }
+        }
         $buildEnvironment = Get-Content -LiteralPath (Join-Path $out 'environment.json') -Raw | ConvertFrom-Json
         if ($buildEnvironment.measurementSource -ne $env:GITHUB_SHA) { throw 'Unexpected build commit.' }
         $manifest = [ordered]@{
             source=$buildEnvironment.source; diagnosticSource=$env:GITHUB_SHA
             benchmarkBlob=$buildEnvironment.originalBenchmarkGitBlob
             fixtureSha256=$buildEnvironment.fixtureSha256
-            profileSha256=$buildEnvironment.profileSha256
+            profileSha256=$buildEnvironment.candidateProfileSha256
+            semanticOutputSha256=$fingerprint.ToLowerInvariant()
             executableSha256=$digest
             libraries=$archiveHashes.pgo
             rustc=@(rustc -vV); cargo=@(cargo -vV)

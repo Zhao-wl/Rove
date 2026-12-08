@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    name: Build and check the C# parser stack pair
+    name: Build the shared C# partition benchmark
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
@@ -22,7 +22,7 @@ jobs:
       - name: Compile the original benchmark for each arm
         id: executable
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -ExportPair
+        run: .github/scripts/csharp-native-profile/criterion.ps1 -ExportBenchmark
       - uses: actions/upload-artifact@v4
         with:
           name: original-csharp-benchmark
@@ -40,7 +40,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   bench:
-    name: Compare the C# parser stack pair (${{ matrix.lane }})
+    name: Compare C# requested partition counts (${{ matrix.lane }})
     needs: build
     runs-on: windows-latest
     timeout-minutes: 15

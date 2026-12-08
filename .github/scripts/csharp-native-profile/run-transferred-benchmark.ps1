@@ -3,24 +3,14 @@ $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot 'host-cpu.ps1')
 
 $inputDir = Join-Path $env:GITHUB_WORKSPACE 'portable-benchmark'
+$executable = Join-Path $inputDir 'syntax.exe'
 $manifestPath = Join-Path $inputDir 'benchmark-manifest.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-if ($manifest.measurementSource -ne $env:GITHUB_SHA -or
-    $manifest.source -ne '9a4922d9f4e21bd303301dc0b500a24a64a4282c' -or
-    $manifest.originalBenchmarkGitBlob -ne 'b5124d33717eef9c5326207463299ee4e4a6494f' -or
-    $manifest.fixtureSha256 -ne '948cdd4a5d70199d6e5347d1be35e4f80601ded37d35fb9594216f364ee759cb' -or
-    $manifest.builds.Count -ne 2 -or
-    $manifest.builds[0].exeSha256 -eq $manifest.builds[1].exeSha256) {
-    throw 'The transferred pair does not match the original benchmark and fixture.'
-}
-$builds = @{}
-foreach ($entry in $manifest.builds) {
-    if ($entry.arm -notin @('base', 'pgo') -or $builds.ContainsKey($entry.arm)) {
-        throw 'Unexpected build arm in the transferred pair.'
-    }
-    $image = Join-Path $inputDir "$($entry.arm).exe"
-    if ((Get-FileHash -LiteralPath $image).Hash -ine $entry.exeSha256) { throw "Invalid digest for $image." }
-    $builds[$entry.arm] = $entry.exeSha256
+$exeSha = (Get-FileHash -LiteralPath $executable).Hash.ToLowerInvariant()
+if ($exeSha -ne $manifest.executableSha256 -or $manifest.profileSha256 -ne '844368c1af773cbcbe828b0e78bcfb0dafaa9dcdde912b6bcead73feee2c7e50' -or
+    $manifest.diagnosticSource -ne $env:GITHUB_SHA -or
+    $manifest.source -ne '9a4922d9f4e21bd303301dc0b500a24a64a4282c') {
+    throw 'The transferred benchmark does not match the single build.'
 }
 
 $out = Join-Path $env:GITHUB_WORKSPACE 'portable-results'
@@ -32,7 +22,7 @@ $cpu = Get-CimInstance Win32_Processor |
 $os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber
 $environment = [ordered]@{
     lane=$env:ROVE_BENCHMARK_LANE; source=$env:GITHUB_SHA
-    executableSha256=$builds; arguments=$benchmarkArguments
+    executableSha256=$exeSha; arguments=$benchmarkArguments
     processor=@($cpu); os=$os; imageVersion=$env:ImageVersion
     logicalProcessors=[Environment]::ProcessorCount
     admissionCpuMaxPercent=15; admissionTimeoutSeconds=120
@@ -40,11 +30,9 @@ $environment = [ordered]@{
 $environment | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'environment.json')
 
 $completed = [Collections.Generic.List[object]]::new()
-$schedule = @('base', 'pgo', 'pgo', 'base', 'pgo', 'base', 'base', 'pgo')
+$schedule = @('2','1','4','4','1','2','1','2','4','4','2','1')
 foreach ($round in 1..$schedule.Count) {
-    $arm = $schedule[$round - 1]
-    $executable = Join-Path $inputDir "$arm.exe"
-    $exeSha = $builds[$arm]
+    $env:ROVE_PARTS_PER_WORKER_BENCH = $schedule[$round - 1]
     $roundDir = Join-Path $out "round-$round"
     $null = New-Item -ItemType Directory -Path $roundDir
     $admissions = [Collections.Generic.List[object]]::new()
@@ -57,7 +45,7 @@ foreach ($round in 1..$schedule.Count) {
     $admissions.ToArray() | ConvertTo-Json -Depth 4 -AsArray |
         Set-Content -LiteralPath (Join-Path $roundDir 'admissions.json')
     if (-not $admitted) {
-        $completed.Add(@{ round=$round; arm=$arm; status='not-started'; cpuBefore=$before })
+        $completed.Add(@{ round=$round; partsPerWorker=$env:ROVE_PARTS_PER_WORKER_BENCH; status='not-started'; cpuBefore=$before })
         continue
     }
 
@@ -92,7 +80,7 @@ foreach ($round in 1..$schedule.Count) {
         throw "Samples or benchmark identity changed for round $round."
     }
     $completed.Add(@{
-        round=$round; arm=$arm; status='measured'; startedUtc=$start
+        round=$round; partsPerWorker=$env:ROVE_PARTS_PER_WORKER_BENCH; status='measured'; startedUtc=$start
         cpuBefore=$before; cpuAfter=$after; processWallMs=$wall.Elapsed.TotalMilliseconds
         meanMs=$estimate.mean.point_estimate / 1000000.0
     })
