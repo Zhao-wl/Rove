@@ -2,7 +2,7 @@ param(
     [string] $PinnedProfile,
     [switch] $ExportSymbols,
     [switch] $RegenerateOnly,
-    [ValidateSet('reference','linear')] [string] $ReductionProbe,
+    [ValidateSet('reference','usedLinks')] [string] $ReductionProbe,
     [ValidateSet('rove-native-profile','rove-native-rebuild-longer-path')] [string] $WorkName = 'rove-native-profile'
 )
 
@@ -67,10 +67,10 @@ $core = Join-Path $work 'tree-sitter-0.25.10'
 $grammar = Join-Path $work 'tree-sitter-c-sharp-0.23.5'
 $stackSource = Join-Path $core 'src/stack.c'
 $originalStackHash = (Get-FileHash -LiteralPath $stackSource).Hash.ToLowerInvariant()
-if ($ReductionProbe -eq 'linear') {
+if ($ReductionProbe -eq 'usedLinks') {
     $originalStack = Join-Path $work 'original-stack.c'
     Copy-Item -LiteralPath $stackSource -Destination $originalStack
-    & python (Join-Path $scriptRoot 'linear-reduction.py') $stackSource
+    & python (Join-Path $scriptRoot 'stack-initialization.py') $stackSource
     if ($LASTEXITCODE -ne 0) { throw 'Could not apply the local stack candidate.' }
     git --no-pager diff --no-index -- $originalStack $stackSource |
         Set-Content -LiteralPath (Join-Path $out 'stack-reduction.diff')

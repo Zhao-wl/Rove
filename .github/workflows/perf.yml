@@ -5,13 +5,13 @@ permissions:
 
 jobs:
   stack:
-    name: Compare native reduction paths (${{ matrix.lane }})
+    name: Compare parser stack node initialization (${{ matrix.lane }})
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        lane: [a, b]
+        lane: [a, b, c]
     steps:
       - uses: actions/checkout@v4
       - name: Fetch the pinned product source
@@ -22,18 +22,18 @@ jobs:
         run: |
           .github/scripts/csharp-native-profile/compare.ps1 -RegenerateOnly -ReductionProbe reference
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .github/scripts/csharp-native-profile/compare.ps1 -RegenerateOnly -ReductionProbe linear
+          .github/scripts/csharp-native-profile/compare.ps1 -RegenerateOnly -ReductionProbe usedLinks
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check parse and edit identities and compare alternating trials
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/run-linear-reduction.ps1
+        run: .github/scripts/csharp-native-profile/run-stack-initialization.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-linear-reduction-${{ matrix.lane }}
+          name: native-stack-initialization-${{ matrix.lane }}
           path: |
             reduction-reference/
-            reduction-linear/
+            reduction-usedLinks/
             reduction-results/
           if-no-files-found: error
           retention-days: 30

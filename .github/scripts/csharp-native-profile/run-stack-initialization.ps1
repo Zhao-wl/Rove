@@ -4,7 +4,7 @@ $root = $env:GITHUB_WORKSPACE
 $out = Join-Path $root 'reduction-results'
 $null = New-Item -ItemType Directory -Path $out
 $arms = @{}
-foreach ($arm in @('reference','linear')) {
+foreach ($arm in @('reference','usedLinks')) {
     $dir = Join-Path $root "reduction-$arm"
     $work = Join-Path $env:RUNNER_TEMP "rove-reduction-$arm"
     $metadata = Get-Content -LiteralPath (Join-Path $dir 'environment.json') -Raw | ConvertFrom-Json
@@ -17,15 +17,15 @@ foreach ($arm in @('reference','linear')) {
         events=(Get-FileHash -LiteralPath (Join-Path $dir 'reduction-regression.csv')).Hash.ToLowerInvariant()
     }
 }
-if ($arms.reference.events -ne $arms.linear.events) { throw 'AST or incremental parse fingerprint changed.' }
+if ($arms.reference.events -ne $arms.usedLinks.events) { throw 'AST or incremental parse fingerprint changed.' }
 if ($arms.reference.env.profileSha256 -ne 'b7281c493dc4ce6f3ac23eb409d391d26a63a991f42816083ea9f22d1e0da95b' -or
-    $arms.reference.env.originalStackSha256 -ne $arms.linear.env.originalStackSha256 -or
-    $arms.linear.env.compiledStackSha256 -eq $arms.reference.env.compiledStackSha256) {
+    $arms.reference.env.originalStackSha256 -ne $arms.usedLinks.env.originalStackSha256 -or
+    $arms.usedLinks.env.compiledStackSha256 -eq $arms.reference.env.compiledStackSha256) {
     throw 'The native control or isolated source change differs.'
 }
 
 $round = 0
-$trials = foreach ($arm in @('reference','linear','linear','reference','linear','reference','reference','linear')) {
+$trials = foreach ($arm in @('reference','usedLinks','usedLinks','reference','usedLinks','reference','reference','usedLinks')) {
     $round++
     $deadline = [DateTimeOffset]::UtcNow.AddSeconds(60)
     do {
