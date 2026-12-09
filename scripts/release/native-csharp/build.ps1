@@ -38,7 +38,16 @@ foreach ($key in @('PATH','CARGO_TARGET_DIR','ROVE_NATIVE_PROFILE_LIBS','ROVE_BU
     $previousEnvironment[$key] = [Environment]::GetEnvironmentVariable($key)
 }
 # 隔离 Cargo 路径依赖，不修改仓库里的 Cargo.lock 和配置。
-$work = [IO.Directory]::CreateTempSubdirectory('rove-native-release-').FullName
+$compareReference = $env:GITHUB_ACTIONS -eq 'true'
+if ($compareReference) {
+    # Clang 的 COFF 对象可能包含源文件路径。托管发布沿用性能验收的编译目录。
+    $parent = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path
+    $work = Join-Path $parent 'rove-native-profile'
+    $null = New-Item -ItemType Directory -Path $work
+} else {
+    $parent = [IO.Path]::GetTempPath().TrimEnd('\')
+    $work = [IO.Directory]::CreateTempSubdirectory('rove-native-release-').FullName
+}
 try {
     $source = Join-Path $work 'source'
     $null = New-Item -ItemType Directory -Path $source
@@ -173,10 +182,14 @@ try {
         }
         [Array]::Clear($coff, $offset, 4)
         $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($coff)).ToLowerInvariant()
-        if ($digest -ne $expected[$unit.name]) {
+        if ($compareReference -and $digest -ne $expected[$unit.name]) {
             throw "原生解析器对象偏离已验收的构建：$($unit.name) $digest"
         }
-        [ordered]@{ name = "$($unit.name).obj"; sha256WithoutCoffTimestamp = $digest }
+        [ordered]@{
+            name = "$($unit.name).obj"
+            sha256WithoutCoffTimestamp = $digest
+            matchesBenchmarkObject = $digest -eq $expected[$unit.name]
+        }
     }
     $fold = Join-Path $libraries 'fold-walk.obj'
     & $clang --target=x86_64-pc-windows-msvc -O2 -DNDEBUG "-I$core/include" "-I$core/src" -c (Join-Path $scriptRoot 'fold-walk.c') -o $fold
@@ -283,9 +296,9 @@ tree-sitter-c-sharp = { path = "$($grammar.Replace('\','/'))" }
     foreach ($entry in $previousEnvironment.GetEnumerator()) {
         [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
     }
-    $parent = [IO.Path]::GetTempPath().TrimEnd('\')
+    $leaf = [IO.Path]::GetFileName($work)
     if ([IO.Path]::GetDirectoryName($work) -ine $parent -or
-        [IO.Path]::GetFileName($work) -notlike 'rove-native-release-*' -or
+        ($leaf -ne 'rove-native-profile' -and $leaf -notlike 'rove-native-release-*') -or
         (Get-Item -LiteralPath $work).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
         throw "临时构建路径需要人工核对：$work"
     }
