@@ -38,6 +38,9 @@ if ($LASTEXITCODE -ne 0 -or -not ($irLevel -match '^Instrumentation level:\s+IR\
 }
 
 function Invoke-SyntaxBudget([string] $Report, [string] $Log) {
+    # cargo xtask 使用 dev profile。先编好调度工具和 bench，再采集 CPU 占用率。
+    & cargo build --locked -p xtask | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw '无法编译性能测量工具。' }
     & cargo bench --locked -p xtask --bench syntax --no-run | Out-Host
     if ($LASTEXITCODE -ne 0) { throw '无法编译 C# 语法基准。' }
     $idleDeadline = [DateTime]::UtcNow.AddSeconds(60)
