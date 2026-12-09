@@ -18,6 +18,12 @@ jobs:
           ref: fc8aa0268958c9ba857fe61486a807e3b038b1ab
           persist-credentials: false
 
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: perf-diagnostics
+          persist-credentials: false
+
       - name: 构建原测量工具
         shell: pwsh
         run: |
@@ -131,6 +137,14 @@ jobs:
           }
           $rounds | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'rounds.json') -Encoding utf8
           $rounds | ConvertTo-Json -Depth 5
+          $probe = Join-Path (Get-Location) 'perf-diagnostics/scripts/perf/empty_window_pages.py'
+          foreach ($label in $protocol.order) {
+            $arm = $label.Substring(0,1)
+            $pages = Join-Path $out "resident-$label.json"
+            python $probe $apps[$arm] $pages
+            $summary = Get-Content -LiteralPath $pages -Raw | ConvertFrom-Json
+            Write-Host "Resident-page snapshot ${label}: $($summary.pages) pages"
+          }
         timeout-minutes: 18
 
       - name: 上传工作集对照证据
