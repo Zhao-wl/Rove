@@ -7,45 +7,43 @@ permissions:
   actions: read
 
 jobs:
-  syntax-budget:
-    name: Verify IR PGO default Windows syntax budgets (${{ matrix.lane }})
+  package:
+    name: Build and verify the unsigned IR PGO release
     runs-on: windows-latest
-    timeout-minutes: 85
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - lane: windows-a
-            broader: '1'
-          - lane: windows-b
-            broader: '0'
-          - lane: windows-c
-            broader: '0'
-    env:
-      ROVE_BUDGET_LANE: ${{ matrix.lane }}
-      ROVE_BROADER_HEADLESS_PERF: ${{ matrix.broader }}
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
       - name: Fetch the pinned product source
         shell: pwsh
         run: git fetch --depth=1 origin 9a4922d9f4e21bd303301dc0b500a24a64a4282c
-      - name: Download the verified IR profile and native object manifest
+      - name: Download the verified IR profile
         uses: actions/download-artifact@v4
         with:
           name: original-csharp-benchmark-build
           run-id: 48194801950
           github-token: ${{ github.token }}
           path: verified-profile
-      - name: Rebuild the measured native libraries
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+      - name: Locate the Inno Setup compiler
+        shell: pwsh
+        run: |
+          $inno = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Inno Setup 6/ISCC.exe'
+          if (-not (Test-Path -LiteralPath $inno -PathType Leaf)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Rebuild the pinned IR-profiled libraries
         shell: pwsh
         run: .github/scripts/csharp-native-profile/compare.ps1
-      - name: Verify the original budgets without opening a window
+      - name: Build unsigned packages and verify contents with cargo xtask
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -OfficialBudget
+        run: .github/scripts/csharp-native-profile/criterion.ps1 -ReleaseDryRun
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ir-default-budget-${{ matrix.lane }}
+          name: ir-unsigned-package-diagnostic
           path: profile-results/
           if-no-files-found: error
           retention-days: 30

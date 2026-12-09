@@ -1,4 +1,4 @@
-param([switch] $OfficialBudget, [switch] $ExportBenchmark, [switch] $ExportSymbols, [switch] $ExportPair, [switch] $TestPair)
+param([switch] $ReleaseDryRun, [switch] $ExportBenchmark, [switch] $ExportSymbols, [switch] $ExportPair, [switch] $TestPair)
 
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $env:RUNNER_TEMP 'rove-native-profile'
@@ -49,7 +49,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not compile the native fold traversal.' 
     Set-Content -LiteralPath (Join-Path $out 'native-fold-object.sha256')
 
 $archiveHashes = [ordered]@{}
-$archiveArms = if ($ExportBenchmark) { @($experimentLibraries.Values) } elseif ($OfficialBudget) { @('pgo-ir') } else { @('base','pgo') }
+$archiveArms = if ($ExportBenchmark) { @($experimentLibraries.Values) } elseif ($ReleaseDryRun) { @('pgo-ir') } else { @('base','pgo') }
 foreach ($arm in $archiveArms) {
     $dir = Join-Path $work $arm
     Push-Location -LiteralPath $dir
@@ -135,13 +135,13 @@ try {
     Set-Content -LiteralPath Cargo.lock -NoNewline -Value ([regex]::Replace($lock, $regex, '$1'))
     git --no-pager diff -- Cargo.lock | Set-Content -LiteralPath (Join-Path $out 'lock-native-libraries.diff')
 
-    if ($OfficialBudget) {
+    if ($ReleaseDryRun) {
         & python (Join-Path $PSScriptRoot 'configure-packed-defaults.py') $source
         if ($LASTEXITCODE -ne 0) { throw 'Could not apply the measured settings as candidate defaults.' }
         git --no-pager diff -- crates/rove-syntax/src/highlight |
             Set-Content -LiteralPath (Join-Path $out 'packed-defaults.diff')
         $library = Join-Path $work 'pgo-ir'
-        & (Join-Path $PSScriptRoot 'official-budget.ps1') -Config $cm -ArtifactDirectory $out -LibraryDirectory $library -CriterionDirectory $liveCriterion -ArchiveHashes $archiveHashes
+        & (Join-Path $PSScriptRoot 'release-dry-run.ps1') -Config $cm -ArtifactDirectory $out -LibraryDirectory $library
         exit $LASTEXITCODE
     }
 
