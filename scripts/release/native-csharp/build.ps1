@@ -5,6 +5,7 @@ param(
     [switch] $KeepUnsignedPackageOnBudgetFailure,
     [switch] $PerfOnly,
     [switch] $SyntaxOnly,
+    [switch] $BuildFiveDecorationProbe,
     [string] $BaselinePath
 )
 
@@ -335,8 +336,16 @@ tree-sitter-c-sharp = { path = "$($grammar.Replace('\','/'))" }
                 throw 'C# 语法预算检查失败。'
             }
         }
-        & cargo build --locked --release -p rove-app | Out-Host
+        $releaseArguments = @('build', '--locked', '--release', '-p', 'rove-app')
+        if ($BuildFiveDecorationProbe) { $releaseArguments += @('--features', 'native-five-decoration-probe') }
+        & cargo @releaseArguments | Out-Host
         if ($LASTEXITCODE -ne 0) { throw '原生发布构建失败。' }
+        if ($BuildFiveDecorationProbe) {
+            $listProof = Join-Path $output 'list-row-allocations.log'
+            & cargo test --locked --release -p rove-ui --features native-five-decoration-probe --test list_row_allocations -- --nocapture 2>&1 |
+                Tee-Object -FilePath $listProof | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw '列表文本复用回归失败。' }
+        }
         $exe = Join-Path $env:CARGO_TARGET_DIR 'release/rove.exe'
         $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion
         if (-not $version.Contains($commit.Substring(0, 12))) { throw '可执行文件的版本资源没有包含候选提交。' }
@@ -349,6 +358,7 @@ tree-sitter-c-sharp = { path = "$($grammar.Replace('\','/'))" }
             nativeObjects = @($objects)
             mimallocLicenseSha256 = $licenseHash
             executableSha256 = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
+            fiveDecorationProbe = [bool]$BuildFiveDecorationProbe
             syntaxChecks = [bool]$RunChecks
             syntaxBudgetExit = $syntaxBudgetExit
             benchmarkCpuPercent = @($benchmarkCpuPercent)
