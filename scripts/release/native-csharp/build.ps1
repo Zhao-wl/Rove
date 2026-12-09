@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [string] $Channel = 'stable',
-    [switch] $RunChecks
+    [switch] $RunChecks,
+    [switch] $KeepUnsignedPackageOnBudgetFailure
 )
 
 $ErrorActionPreference = 'Stop'
@@ -269,11 +270,28 @@ tree-sitter-c-sharp = { path = "$($grammar.Replace('\','/'))" }
         $env:ROVE_BUILD_DATE = $date
         $env:ROVE_BUILD_CHANNEL = $Channel
         $env:CARGO_TARGET_DIR = Join-Path $work 'target'
+        $syntaxBudgetExit = $null
+        $benchmarkCpuPercent = @()
         if ($RunChecks) {
             & cargo test --locked --release --no-fail-fast -p rove-syntax -p rove-lang-cs | Out-Host
             if ($LASTEXITCODE -ne 0) { throw '原生语法或 C# 导航回归失败。' }
-            & cargo xtask bench --quick --only syntax --no-startup --check-budgets | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw 'C# 语法性能超过预算。' }
+            & cargo bench --locked -p xtask --bench syntax --no-run | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw '无法编译 C# 语法基准。' }
+            $idleDeadline = [DateTime]::UtcNow.AddSeconds(60)
+            do {
+                $benchmarkCpuPercent = @(for ($i = 0; $i -lt 3; $i++) {
+                    Start-Sleep -Seconds 1
+                    (Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'").PercentProcessorTime
+                })
+            } until (($benchmarkCpuPercent.Count -eq 3 -and ($benchmarkCpuPercent | Measure-Object -Maximum).Maximum -le 15) -or
+                     [DateTime]::UtcNow -ge $idleDeadline)
+            Write-Host "语法预算测量前 CPU 占用率：$($benchmarkCpuPercent -join ', ')"
+            $budgetReport = Join-Path $output 'syntax-budget.json'
+            & cargo xtask bench --quick --only syntax --no-startup --check-budgets --save $budgetReport | Out-Host
+            $syntaxBudgetExit = $LASTEXITCODE
+            if ($syntaxBudgetExit -ne 0 -and -not $KeepUnsignedPackageOnBudgetFailure) {
+                throw 'C# 语法预算检查失败。'
+            }
         }
         & cargo build --locked --release -p rove-app | Out-Host
         if ($LASTEXITCODE -ne 0) { throw '原生发布构建失败。' }
@@ -290,6 +308,9 @@ tree-sitter-c-sharp = { path = "$($grammar.Replace('\','/'))" }
             mimallocLicenseSha256 = $licenseHash
             executableSha256 = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
             syntaxChecks = [bool]$RunChecks
+            syntaxBudgetExit = $syntaxBudgetExit
+            benchmarkCpuPercent = @($benchmarkCpuPercent)
+            hostCpu = @(Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors)
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'native-build.json')
     } finally { Pop-Location }
 } finally {

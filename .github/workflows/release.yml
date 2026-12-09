@@ -106,12 +106,14 @@ jobs:
         shell: pwsh
         env:
           RUN_NATIVE_CHECKS: ${{ github.event_name == 'workflow_dispatch' }}
+          KEEP_UNSIGNED_PACKAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.unsigned }}
         run: |
           cargo xtask licenses --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $native = Join-Path $env:RUNNER_TEMP 'rove-native-candidate'
           $check = $env:RUN_NATIVE_CHECKS -eq 'true'
-          & ./scripts/release/native-csharp/build.ps1 -OutputDirectory $native -RunChecks:$check
+          $keepUnsigned = $env:KEEP_UNSIGNED_PACKAGE -eq 'true'
+          & ./scripts/release/native-csharp/build.ps1 -OutputDirectory $native -RunChecks:$check -KeepUnsignedPackageOnBudgetFailure:$keepUnsigned
           "dir=$native" >> $env:GITHUB_OUTPUT
 
       # 私钥只存在 Actions secret 里：写到 runner 的临时文件，用完立刻删。
@@ -214,6 +216,18 @@ jobs:
             ${{ steps.package.outputs.dir }}/release-notes.md
             ${{ runner.temp }}/toolchain.txt
             ${{ steps.native.outputs.dir }}/native-build.json
+            ${{ steps.native.outputs.dir }}/syntax-budget.json
+
+      - name: 判定未签名候选的语法预算
+        if: github.event_name == 'workflow_dispatch' && inputs.unsigned
+        shell: pwsh
+        env:
+          NATIVE_DIR: ${{ steps.native.outputs.dir }}
+        run: |
+          $proof = Get-Content -LiteralPath (Join-Path $env:NATIVE_DIR 'native-build.json') -Raw | ConvertFrom-Json
+          if (-not $proof.syntaxChecks -or $null -eq $proof.syntaxBudgetExit -or $proof.syntaxBudgetExit -ne 0) {
+            throw '语法预算检查未通过，已上传的未签名产物仅用于排查。'
+          }
 
       # 草稿 Release：等人工确认后再在网页上发布（不自动公开）。
       # 附件就是产物目录里的全部文件（除了 upload.ps1），组件包已由 `cargo xtask release`

@@ -17,7 +17,8 @@ cargo xtask release --skip-build --binary (Join-Path $native 'rove.exe') --unsig
 ```
 
 `-RunChecks` 执行语法、C# 导航回归和无窗口语法预算。Release 的手动触发默认以未签名产物
-验收这条构建路径。构建记录 `native-build.json` 提供源码提交、IR 配置、原生对象和可执行文件摘要。
+验收这条构建路径。语法预算失败时，工作流仍保存未签名产物和预算报告，并将运行标记为失败。
+构建记录 `native-build.json` 提供源码提交、IR 配置、原生对象和可执行文件摘要。
 固定的 `ir.profdata` 源自 [#395 的 IR PGO 训练](https://github.com/Zhao-wl/Rove/actions/runs/48194801950)。
 构建会核对 IR 配置的 SHA-256。GitHub Actions 沿用性能验收时的原生编译目录，并核对三份解析器
 COFF 对象去时间戳后的 SHA-256。本地临时目录可能导致对象摘要不同，构建记录保留各自的摘要。
