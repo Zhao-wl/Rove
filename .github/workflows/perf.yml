@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   empty-window-abba:
-    name: 空窗口尺寸与映射对照
+    name: 软件渲染两种交换链的窗口尺寸复验
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -29,17 +29,28 @@ jobs:
           $work = Join-Path $env:RUNNER_TEMP 'rove-empty-window-dimensions'
           $null = New-Item -ItemType Directory -Path $out, $work
           $portableName = 'Rove-1.0.0-win-x64.zip'
+          $candidateCommit = 'be38a020a58892e30c85714e7231d71a8b595ece'
+          $candidateRun = 48279336698
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$candidateRun" | ConvertFrom-Json
+          if ($run.head_sha -ne $candidateCommit -or $run.event -ne 'workflow_dispatch' -or $run.head_branch -ne 'codex/v1.0-warp-window-memory') {
+            throw 'Unexpected candidate build provenance.'
+          }
+          $listed = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$candidateRun/artifacts" | ConvertFrom-Json
+          $candidate = @($listed.artifacts | Where-Object { $_.name -eq 'rove-release' -and -not $_.expired })
+          if ($candidate.Count -ne 1 -or $candidate[0].digest -notmatch '^sha256:[a-f0-9]{64}$') {
+            throw 'Expected one release artifact with an archive digest.'
+          }
           $packages = @(
-            [ordered]@{
-              arm = 'A'; run = 47908227157; artifact = 16100476592
-              commit = '4d43e9e91dd6881ec4404f9b3fcfdff2c9f7df40'
-              bundleSha256 = 'aa30d2c8fe2d7712667007ec9f20bb47e9dda79641717b576552910845430b7a'
-            },
             [ordered]@{
               arm = 'B'; run = 48216293128; artifact = 16245286677
               commit = 'fc8aa0268958c9ba857fe61486a807e3b038b1ab'
               bundleSha256 = '34d9974cce1d17b80c604975052e36ae4974e3377178c7ac0210c00794a5b484'
               appSha256 = '70ca10dc1b0a4709b5a40934b320df795487c2c2d1e3e49ce27247d1e87e21de'
+            },
+            [ordered]@{
+              arm = 'C'; run = $candidateRun; artifact = $candidate[0].id
+              commit = $candidateCommit
+              bundleSha256 = $candidate[0].digest.Substring(7)
             }
           )
           function Expand-Member([string]$Archive, [string]$Name, [string]$Destination) {
@@ -71,6 +82,12 @@ jobs:
             if ($package.Contains('appSha256') -and $exeHash -ne $package.appSha256) {
               throw "Executable digest mismatch for $($package.arm)."
             }
+            $proofFile = Join-Path $armDir 'native-build.json'
+            Expand-Member $bundle 'native-build.json' $proofFile
+            $proof = Get-Content -LiteralPath $proofFile -Raw | ConvertFrom-Json
+            if ($proof.source -ne $package.commit -or $proof.executableSha256 -ine $exeHash) {
+              throw "Native build receipt mismatch for $($package.arm)."
+            }
             $apps[$package.arm] = $exe
             $package['portableSha256'] = (Get-FileHash -LiteralPath $portable).Hash.ToLowerInvariant()
             $package['verifiedAppSha256'] = $exeHash
@@ -78,28 +95,42 @@ jobs:
           }
           $protocol = [ordered]@{
             packages = $packages
-            order = @('A1', 'B1', 'B2', 'A2')
+            order = @('composition-B', 'composition-C', 'hwnd-C', 'hwnd-B')
             budgets = @{ emptyWindowWorkingSetMiB = 60 }
             host = @(Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors)
             image = $env:ImageVersion
             osBuild = (Get-CimInstance Win32_OperatingSystem).Version
             rust = @(rustc -Vv)
-            measure = 'Diagnostic resize and restore after first frame; 2 seconds settle per state. The RC budget still uses the original default window.'
+            measure = 'Default DirectComposition and GPUI_DISABLE_DIRECT_COMPOSITION=1; 2 seconds settle per size; same host and verified published artifacts from the Actions build.'
           }
           $protocol | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath (Join-Path $out 'provenance.json') -Encoding utf8
           $probe = Join-Path (Get-Location) 'scripts/perf/empty_window_pages.py'
           foreach ($label in $protocol.order) {
-            $arm = $label.Substring(0,1)
+            $mode, $arm = $label -split '-'
+            if ($mode -eq 'hwnd') {
+              $env:GPUI_DISABLE_DIRECT_COMPOSITION = '1'
+            } else {
+              Remove-Item Env:GPUI_DISABLE_DIRECT_COMPOSITION -ErrorAction SilentlyContinue
+            }
             $dest = Join-Path $out "dimensions-$label.json"
             python $probe $apps[$arm] $dest --sizes
             $result = Get-Content -LiteralPath $dest -Raw | ConvertFrom-Json
-            Write-Host "Measured $($result.sizes.Count) dimensions for $label"
+            $actual = @($result.sizes)
+            if (($actual.state -join ',') -ne 'default,70-percent,55-percent,restored') {
+              throw "Unexpected observed sequence for $label."
+            }
+            if (($actual[0].clientSize -join 'x') -ne ($actual[3].clientSize -join 'x') -or
+                $actual[0].clientPixels -le $actual[1].clientPixels -or
+                $actual[1].clientPixels -le $actual[2].clientPixels) {
+              throw "Window did not shrink and restore correctly for $label."
+            }
+            Write-Host "Measured $label with observed client pixels $($actual.clientPixels -join ', ')."
           }
 
       - name: 上传尺寸对照证据
         if: "!cancelled()"
         uses: actions/upload-artifact@v4
         with:
-          name: empty-window-dimensions
+          name: warp-window-resize
           path: target/empty-window-dimensions/
           if-no-files-found: error
