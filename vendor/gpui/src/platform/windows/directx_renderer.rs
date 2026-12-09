@@ -661,10 +661,12 @@ impl DirectXResources {
         disable_direct_composition: bool,
     ) -> Result<ManuallyDrop<Self>> {
         // Software swap-chain surfaces occupy system memory. Flip chains support two buffers.
-        let buffer_count = match unsafe { devices.adapter.GetDesc1() } {
-            Ok(desc) if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 => 2,
-            _ => 3,
-        };
+        let software_adapter = unsafe { devices.adapter.GetDesc1() }.is_ok_and(|desc| {
+            // The primary Microsoft Basic Render Driver can omit the software flag.
+            (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0
+                || (desc.VendorId == 0x1414 && desc.DeviceId == 0x008c)
+        });
+        let buffer_count = if software_adapter { 2 } else { 3 };
         let swap_chain = if disable_direct_composition {
             create_swap_chain(
                 &devices.dxgi_factory,

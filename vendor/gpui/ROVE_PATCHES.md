@@ -279,6 +279,6 @@ platform reports mouse leave, so a tooltip can dismiss without a GPUI mouse move
 
 ## Windows 软件渲染的交换链工作集
 
-`src/platform/windows/directx_renderer.rs` 按 DXGI 软件适配器标记选择双缓冲，硬件适配器沿用三缓冲。
+`src/platform/windows/directx_renderer.rs` 根据 DXGI 软件标志或 Microsoft Basic Render Driver 的设备 ID 选择双缓冲。硬件适配器使用三缓冲。
 窗口改变尺寸时保留创建时的缓冲数，窗口交换链和 DirectComposition 交换链都使用同一规则。
 升级 GPUI 后复核两条创建路径及窗口缩放，并用默认尺寸重跑空窗口工作集预算。
