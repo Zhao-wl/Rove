@@ -232,7 +232,16 @@ $expectedPackedProfile = '6ad7c9f60ca50f93b14613263a9dfb20816b85e46ad5b4d9cf2e1c
 if ((Get-FileHash -LiteralPath $packedTraining).Hash -ine $expectedPackedProfile) {
     throw 'The front-end-instrumented packed profile differs from the prior baseline.'
 }
-$irTraining = New-TrainingProfile 'ir' '-fprofile-generate'
+$verifiedFolder = Join-Path $env:GITHUB_WORKSPACE 'verified-profile'
+$profileEvidence = Get-Content -LiteralPath (Join-Path $verifiedFolder 'environment.json') -Raw | ConvertFrom-Json
+$irTraining = Join-Path $out 'ir.profdata'
+Copy-Item -LiteralPath (Join-Path $verifiedFolder 'ir.profdata') -Destination $irTraining
+Copy-Item -LiteralPath (Join-Path $verifiedFolder 'ir-training.log') -Destination (Join-Path $out 'ir-training.log')
+if ($profileEvidence.measurementSource -ne '160cd5344f2daad18bbb03e229ec4a82025685a1' -or
+    (Get-FileHash -LiteralPath $irTraining).Hash -ine '5b53e1d740dcb263044373f18b4cfe3feb8f657095f4e0eb99332d4b2b90440a') {
+    throw 'The unpacked IR PGO input differs from the verified benchmark.'
+}
+$environment['reusedIrProfileSource'] = $profileEvidence.measurementSource
 $irLevel = @(& $profdata show $irTraining)
 if ($LASTEXITCODE -ne 0 -or -not ($irLevel -match '^Instrumentation level:\s+IR\b')) {
     throw 'The compiler did not produce an IR instrumentation profile.'
@@ -240,6 +249,14 @@ if ($LASTEXITCODE -ne 0 -or -not ($irLevel -match '^Instrumentation level:\s+IR\
 $irLevel | Set-Content -LiteralPath (Join-Path $out 'ir-profile-level.txt')
 $ir = @(Build-Native 'pgo-ir' @("-fprofile-use=$irTraining", '-Werror=profile-instr-out-of-date'))
 $objectsByArm['pgo-ir'] = $ir
+foreach ($object in $ir) {
+    $hash = (Get-FileHash -LiteralPath $object).Hash.ToLowerInvariant()
+    $name = Split-Path -Leaf $object
+    $proof = @($profileEvidence.irNativeObjects | Where-Object Name -eq $name)
+    if ($proof.Count -ne 1 -or $proof[0].sha256 -ne $hash) {
+        throw "The default $name differs from the native object measured alongside the baseline."
+    }
+}
 if ((Get-FileHash -LiteralPath $ir[0]).Hash -eq (Get-FileHash -LiteralPath $packed[0]).Hash) {
     throw 'The IR profile did not change the core object.'
 }

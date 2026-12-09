@@ -49,7 +49,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not compile the native fold traversal.' 
     Set-Content -LiteralPath (Join-Path $out 'native-fold-object.sha256')
 
 $archiveHashes = [ordered]@{}
-$archiveArms = if ($ExportBenchmark) { @($experimentLibraries.Values) } elseif ($OfficialBudget) { @('pgo') } else { @('base','pgo') }
+$archiveArms = if ($ExportBenchmark) { @($experimentLibraries.Values) } elseif ($OfficialBudget) { @('pgo-ir') } else { @('base','pgo') }
 foreach ($arm in $archiveArms) {
     $dir = Join-Path $work $arm
     Push-Location -LiteralPath $dir
@@ -136,8 +136,12 @@ try {
     git --no-pager diff -- Cargo.lock | Set-Content -LiteralPath (Join-Path $out 'lock-native-libraries.diff')
 
     if ($OfficialBudget) {
-        & (Join-Path $PSScriptRoot 'official-budget.ps1') -Config $cm -ArtifactDirectory $out `
-            -LibraryDirectory (Join-Path $work 'pgo') -CriterionDirectory $liveCriterion -ArchiveHashes $archiveHashes
+        & python (Join-Path $PSScriptRoot 'configure-packed-defaults.py') $source
+        if ($LASTEXITCODE -ne 0) { throw 'Could not apply the measured settings as candidate defaults.' }
+        git --no-pager diff -- crates/rove-syntax/src/highlight |
+            Set-Content -LiteralPath (Join-Path $out 'packed-defaults.diff')
+        $library = Join-Path $work 'pgo-ir'
+        & (Join-Path $PSScriptRoot 'official-budget.ps1') -Config $cm -ArtifactDirectory $out -LibraryDirectory $library -CriterionDirectory $liveCriterion -ArchiveHashes $archiveHashes
         exit $LASTEXITCODE
     }
 
@@ -160,10 +164,6 @@ try {
         $exportDir = Join-Path $env:GITHUB_WORKSPACE 'portable-benchmark'
         $null = New-Item -ItemType Directory -Path $exportDir
         $executables = [ordered]@{}
-        $nativeExecutables = [ordered]@{}
-        foreach ($file in @('sample.cs','ranges.txt')) {
-            Copy-Item -LiteralPath (Join-Path $work $file) -Destination $exportDir
-        }
         $env:ROVE_TRACE_CSHARP_PLAN = '1'
         $env:ROVE_SYNTAX_TRACE = '1'
         $env:ROVE_PARTS_PER_WORKER_BENCH = '8'
@@ -188,13 +188,6 @@ try {
                     file=$name; bytes=(Get-Item -LiteralPath $exe).Length; sha256=(Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
                     libraries=$archiveHashes[$library]; library=$library
                 }
-                $nativeName = "native-$variant.exe"
-                $nativeExe = Join-Path $exportDir $nativeName
-                Copy-Item -LiteralPath (Join-Path $work "$library/fingerprint.exe") -Destination $nativeExe
-                $nativeExecutables[$variant] = [ordered]@{
-                    file=$nativeName; bytes=(Get-Item -LiteralPath $nativeExe).Length
-                    sha256=(Get-FileHash -LiteralPath $nativeExe).Hash.ToLowerInvariant()
-                }
                 & cargo --config $cm run --locked -p xtask --example partition_fingerprint --profile bench -- (Join-Path $work 'sample.cs') 2> (Join-Path $out "partition-plan-$variant.log") |
                     Tee-Object -FilePath (Join-Path $out "partition-fingerprint-$variant.txt") | Out-Host
                 if ($LASTEXITCODE -ne 0) { throw "Fold correctness probe failed for $variant." }
@@ -203,11 +196,11 @@ try {
                 }
             }
         } finally { Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE, Env:ROVE_PARTS_PER_WORKER_BENCH, Env:ROVE_CSHARP_FOLD_WALK }
-        $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-ir.txt')).Hash
+        $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-grouped.txt')).Hash
         if ((Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-packed.txt')).Hash -ne $fingerprint) {
-            throw 'IR PGO changed whole-document folds or tokens.'
+            throw 'Packed lookup changed whole-document folds or tokens.'
         }
-        if ($executables.ir.sha256 -eq $executables.packed.sha256) { throw 'The IR-profiled executable did not change.' }
+        if ($executables.grouped.sha256 -eq $executables.packed.sha256) { throw 'The packed executable did not change.' }
         $buildEnvironment = Get-Content -LiteralPath (Join-Path $out 'environment.json') -Raw | ConvertFrom-Json
         if ($buildEnvironment.measurementSource -ne $env:GITHUB_SHA) { throw 'Unexpected build commit.' }
         $manifest = [ordered]@{
@@ -215,8 +208,7 @@ try {
             benchmarkBlob=$buildEnvironment.originalBenchmarkGitBlob
             fixtureSha256=$buildEnvironment.fixtureSha256
             profileSha256=$buildEnvironment.candidateProfileSha256
-            packedProfileSha256=$buildEnvironment.packedProfileSha256; irProfileSha256=$buildEnvironment.irProfileSha256
-            rangesSha256=$buildEnvironment.rangesSha256; nativeExecutables=$nativeExecutables
+            packedProfileSha256=$buildEnvironment.packedProfileSha256
             semanticOutputSha256=$fingerprint.ToLowerInvariant()
             executables=$executables
             rustc=@(rustc -vV); cargo=@(cargo -vV)

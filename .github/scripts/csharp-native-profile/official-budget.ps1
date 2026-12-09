@@ -38,8 +38,7 @@ if ($LASTEXITCODE -ne 0 -or $compiled.Count -ne 1 -or -not (Test-Path -LiteralPa
 $benchmarkExe = $compiled[0]
 $benchmarkHash = (Get-FileHash -LiteralPath $benchmarkExe).Hash.ToLowerInvariant()
 
-$filter = 'syntax/csharp_visible_1mb_unity'
-$arguments = @('bench', '--quick', '--only', 'syntax', '--filter', $filter, '--no-startup')
+$arguments = @('bench', '--quick', '--only', 'syntax', '--no-startup')
 $admissionLimit = 15
 $admissionSeconds = 120
 $rows = [Collections.Generic.List[object]]::new()
@@ -96,6 +95,8 @@ $summary = [ordered]@{
     command=@('cargo','xtask') + $arguments + @('--save','bench.json','--check-budgets')
     admissionCpuMaxPercent=$admissionLimit; admissionTimeoutSeconds=$admissionSeconds
     libraries=$ArchiveHashes; benchmarkSha256=$benchmarkHash; rounds=$rows.ToArray()
+    nativeProfile=(Get-FileHash -LiteralPath (Join-Path $ArtifactDirectory 'ir.profdata')).Hash.ToLowerInvariant()
+    hostCpu=@(Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors)
 }
 $summary | ConvertTo-Json -Depth 7 |
     Tee-Object -FilePath (Join-Path $ArtifactDirectory 'official-rounds.json') |
@@ -105,7 +106,27 @@ $summary | ConvertTo-Json -Depth 7 |
     Out-Host
 $testExit = $LASTEXITCODE
 @{ exitCode=$testExit } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ArtifactDirectory 'test-exit.json')
-if ($testExit -ne 0 -or @($rows | Where-Object { $_.status -ne 'passed' -or -not $_.sameBenchmarkExe }).Count) {
-    exit 1
+$syntaxFailed = $testExit -ne 0 -or @($rows | Where-Object { $_.status -ne 'passed' -or -not $_.sameBenchmarkExe }).Count
+$broaderExit = 0
+if ($env:ROVE_BROADER_HEADLESS_PERF -eq '1') {
+    # The original runner also includes scroll_unique, nav, peek, typing and
+    # smart_select, which open native windows. The index fixture is unavailable.
+    $groups = @(
+        'text_source','workspace','cancellation','syntax','theme','lists','huge_file','outline','structure','l1',
+        'edit','cs_router','find','quickopen','cs_overlay','search','sticky','wrap','workspace_symbols','brackets',
+        'semantic','language_detect','minimap'
+    )
+    & cargo xtask gen-testdata --only small 2>&1 |
+        Tee-Object -FilePath (Join-Path $ArtifactDirectory 'broader-fixture.log') | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Could not generate the repository small test fixture.' }
+    $report = Join-Path $ArtifactDirectory 'broader-bench.json'
+    $headless = @('bench','--quick','--only',($groups -join ','),'--no-startup','--save',$report,'--check-budgets')
+    & cargo xtask @headless 2>&1 |
+        Tee-Object -FilePath (Join-Path $ArtifactDirectory 'broader-bench.log') | Out-Host
+    $broaderExit = $LASTEXITCODE
+    [ordered]@{
+        exitCode=$broaderExit; groups=$groups; noStartup=$true; reportExists=(Test-Path -LiteralPath $report)
+    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $ArtifactDirectory 'broader-exit.json')
 }
+if ($syntaxFailed -or $broaderExit -ne 0) { exit 1 }
 exit 0

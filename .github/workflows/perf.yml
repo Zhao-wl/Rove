@@ -7,63 +7,45 @@ permissions:
   actions: read
 
 jobs:
-  build:
-    name: Build front-end and IR PGO for the same C# parser
+  syntax-budget:
+    name: Verify IR PGO default Windows syntax budgets (${{ matrix.lane }})
     runs-on: windows-latest
-    timeout-minutes: 55
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: windows-a
+            broader: '1'
+          - lane: windows-b
+            broader: '0'
+          - lane: windows-c
+            broader: '0'
+    env:
+      ROVE_BUDGET_LANE: ${{ matrix.lane }}
+      ROVE_BROADER_HEADLESS_PERF: ${{ matrix.broader }}
     steps:
       - uses: actions/checkout@v4
       - name: Fetch the pinned product source
         shell: pwsh
         run: git fetch --depth=1 origin 9a4922d9f4e21bd303301dc0b500a24a64a4282c
-      - name: Rebuild the baseline and candidate PGO libraries
-        shell: pwsh
-        run: .github/scripts/csharp-native-profile/compare.ps1
-      - name: Compile the original benchmark for each arm
-        id: executable
-        shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -ExportBenchmark
-      - uses: actions/upload-artifact@v4
-        with:
-          name: original-csharp-benchmark
-          path: portable-benchmark/
-          if-no-files-found: error
-          retention-days: 30
-      - name: Run candidate syntax and C# navigation regressions
-        shell: pwsh
-        run: .github/scripts/csharp-native-profile/criterion.ps1 -TestPair
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - name: Download the verified IR profile and native object manifest
+        uses: actions/download-artifact@v4
         with:
           name: original-csharp-benchmark-build
-          path: profile-results/
-          if-no-files-found: error
-          retention-days: 30
-  bench:
-    name: Compare front-end and IR PGO (${{ matrix.lane }})
-    needs: build
-    runs-on: windows-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [windows-a, windows-b, windows-c, windows-d]
-    env:
-      ROVE_BENCHMARK_LANE: ${{ matrix.lane }}
-      ROVE_PERF_MACHINE_NOTE: GitHub Actions windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: original-csharp-benchmark
-          path: portable-benchmark
-      - name: Replay the unchanged benchmark
+          run-id: 48194801950
+          github-token: ${{ github.token }}
+          path: verified-profile
+      - name: Rebuild the measured native libraries
         shell: pwsh
-        run: .github/scripts/csharp-native-profile/run-transferred-benchmark.ps1
+        run: .github/scripts/csharp-native-profile/compare.ps1
+      - name: Verify the original budgets without opening a window
+        shell: pwsh
+        run: .github/scripts/csharp-native-profile/criterion.ps1 -OfficialBudget
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: original-csharp-result-${{ matrix.lane }}
-          path: portable-results/
+          name: ir-default-budget-${{ matrix.lane }}
+          path: profile-results/
           if-no-files-found: error
           retention-days: 30
