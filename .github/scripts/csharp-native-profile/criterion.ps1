@@ -8,7 +8,7 @@ $cm = Join-Path $work 'native-profile.toml'
 $core = Join-Path $work 'tree-sitter-0.25.10'
 $grammar = Join-Path $work 'tree-sitter-c-sharp-0.23.5'
 $liveCriterion = Join-Path $source 'target/criterion/syntax/csharp_visible_1mb_unity/new'
-$experimentLibraries = [ordered]@{ grouped='pgo'; packed='pgo-packed' }
+$experimentLibraries = [ordered]@{ packed='pgo-packed'; ir='pgo-ir' }
 
 $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio/Installer/vswhere.exe'
 $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -160,6 +160,10 @@ try {
         $exportDir = Join-Path $env:GITHUB_WORKSPACE 'portable-benchmark'
         $null = New-Item -ItemType Directory -Path $exportDir
         $executables = [ordered]@{}
+        $nativeExecutables = [ordered]@{}
+        foreach ($file in @('sample.cs','ranges.txt')) {
+            Copy-Item -LiteralPath (Join-Path $work $file) -Destination $exportDir
+        }
         $env:ROVE_TRACE_CSHARP_PLAN = '1'
         $env:ROVE_SYNTAX_TRACE = '1'
         $env:ROVE_PARTS_PER_WORKER_BENCH = '8'
@@ -184,6 +188,13 @@ try {
                     file=$name; bytes=(Get-Item -LiteralPath $exe).Length; sha256=(Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
                     libraries=$archiveHashes[$library]; library=$library
                 }
+                $nativeName = "native-$variant.exe"
+                $nativeExe = Join-Path $exportDir $nativeName
+                Copy-Item -LiteralPath (Join-Path $work "$library/fingerprint.exe") -Destination $nativeExe
+                $nativeExecutables[$variant] = [ordered]@{
+                    file=$nativeName; bytes=(Get-Item -LiteralPath $nativeExe).Length
+                    sha256=(Get-FileHash -LiteralPath $nativeExe).Hash.ToLowerInvariant()
+                }
                 & cargo --config $cm run --locked -p xtask --example partition_fingerprint --profile bench -- (Join-Path $work 'sample.cs') 2> (Join-Path $out "partition-plan-$variant.log") |
                     Tee-Object -FilePath (Join-Path $out "partition-fingerprint-$variant.txt") | Out-Host
                 if ($LASTEXITCODE -ne 0) { throw "Fold correctness probe failed for $variant." }
@@ -192,11 +203,11 @@ try {
                 }
             }
         } finally { Remove-Item Env:ROVE_TRACE_CSHARP_PLAN, Env:ROVE_SYNTAX_TRACE, Env:ROVE_PARTS_PER_WORKER_BENCH, Env:ROVE_CSHARP_FOLD_WALK }
-        $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-grouped.txt')).Hash
+        $fingerprint = (Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-ir.txt')).Hash
         if ((Get-FileHash -LiteralPath (Join-Path $out 'partition-fingerprint-packed.txt')).Hash -ne $fingerprint) {
-            throw 'Packed lookup changed whole-document folds or tokens.'
+            throw 'IR PGO changed whole-document folds or tokens.'
         }
-        if ($executables.grouped.sha256 -eq $executables.packed.sha256) { throw 'The packed executable did not change.' }
+        if ($executables.ir.sha256 -eq $executables.packed.sha256) { throw 'The IR-profiled executable did not change.' }
         $buildEnvironment = Get-Content -LiteralPath (Join-Path $out 'environment.json') -Raw | ConvertFrom-Json
         if ($buildEnvironment.measurementSource -ne $env:GITHUB_SHA) { throw 'Unexpected build commit.' }
         $manifest = [ordered]@{
@@ -204,7 +215,8 @@ try {
             benchmarkBlob=$buildEnvironment.originalBenchmarkGitBlob
             fixtureSha256=$buildEnvironment.fixtureSha256
             profileSha256=$buildEnvironment.candidateProfileSha256
-            packedProfileSha256=$buildEnvironment.packedProfileSha256
+            packedProfileSha256=$buildEnvironment.packedProfileSha256; irProfileSha256=$buildEnvironment.irProfileSha256
+            rangesSha256=$buildEnvironment.rangesSha256; nativeExecutables=$nativeExecutables
             semanticOutputSha256=$fingerprint.ToLowerInvariant()
             executables=$executables
             rustc=@(rustc -vV); cargo=@(cargo -vV)

@@ -157,10 +157,10 @@ if ($environment.compiler[0] -notmatch '^clang version 20\.1\.8\b') {
     throw 'Clang compiler version differs from the prior PGO build.'
 }
 
-function New-TrainingProfile([string] $Arm) {
-    $instrumented = @(Build-Native "$Arm-instrumented" @('-fprofile-instr-generate'))
+function New-TrainingProfile([string] $Arm, [string] $Instrumentation = '-fprofile-instr-generate') {
+    $instrumented = @(Build-Native "$Arm-instrumented" @($Instrumentation))
     $trainer = Join-Path $work "$Arm-trainer.exe"
-    & $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented $standaloneAllocator -fprofile-instr-generate @windowsLibraries -o $trainer | Out-Host
+    & $clang @cc (Join-Path $scriptRoot 'train.c') @instrumented $standaloneAllocator $Instrumentation @windowsLibraries -o $trainer | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Could not link the $Arm trainer." }
     $raw = Join-Path $work "$Arm.profraw"
     $profile = Join-Path $out "$Arm.profdata"
@@ -228,6 +228,21 @@ if ($packing.checkedLookups -ne 2097210 -or $packing.packedDataSha256 -ne '3e970
 $packedTraining = New-TrainingProfile 'packed'
 $packed = @(Build-Native 'pgo-packed' @("-fprofile-instr-use=$packedTraining", '-Werror=profile-instr-out-of-date'))
 $objectsByArm['pgo-packed'] = $packed
+$expectedPackedProfile = '6ad7c9f60ca50f93b14613263a9dfb20816b85e46ad5b4d9cf2e1cf23ce7ced7'
+if ((Get-FileHash -LiteralPath $packedTraining).Hash -ine $expectedPackedProfile) {
+    throw 'The front-end-instrumented packed profile differs from the prior baseline.'
+}
+$irTraining = New-TrainingProfile 'ir' '-fprofile-generate'
+$irLevel = @(& $profdata show $irTraining)
+if ($LASTEXITCODE -ne 0 -or -not ($irLevel -match '^Instrumentation level:\s+IR\b')) {
+    throw 'The compiler did not produce an IR instrumentation profile.'
+}
+$irLevel | Set-Content -LiteralPath (Join-Path $out 'ir-profile-level.txt')
+$ir = @(Build-Native 'pgo-ir' @("-fprofile-use=$irTraining", '-Werror=profile-instr-out-of-date'))
+$objectsByArm['pgo-ir'] = $ir
+if ((Get-FileHash -LiteralPath $ir[0]).Hash -eq (Get-FileHash -LiteralPath $packed[0]).Hash) {
+    throw 'The IR profile did not change the core object.'
+}
 $check = Join-Path $work 'check-packed-lookups.exe'
 & $clang @cc (Join-Path $scriptRoot 'check-packed-lookups.c') @packed $standaloneAllocator @windowsLibraries -o $check
 if ($LASTEXITCODE -ne 0) { throw 'Could not link the independent lookup comparison.' }
@@ -238,7 +253,7 @@ $fingerprints = [ordered]@{}
 $editProofs = [ordered]@{}
 Push-Location -LiteralPath $work
 try {
-    foreach ($arm in @('base','pgo','pgo-packed')) {
+    foreach ($arm in @('base','pgo-packed','pgo-ir')) {
         $parse = Join-Path $work "$arm/fingerprint.exe"
         $regression = Join-Path $work "$arm/edit-fingerprint.exe"
         $armObjects = $objectsByArm[$arm]
@@ -260,14 +275,27 @@ try {
         $editProofs[$arm] = (Get-FileHash -LiteralPath $edits).Hash.ToLowerInvariant()
     }
 } finally { Pop-Location }
-if ($editProofs.base -ne $editProofs.pgo -or $editProofs.pgo -ne $editProofs['pgo-packed']) {
+if ($editProofs.base -ne $editProofs['pgo-packed'] -or $editProofs.base -ne $editProofs['pgo-ir']) {
     throw 'The parse or edit fingerprints differ.'
 }
 
 $environment['profileSha256'] = $expectedProfile
 $environment['candidateProfileSha256'] = (Get-FileHash -LiteralPath $variantProfile).Hash.ToLowerInvariant()
 $environment['packedProfileSha256'] = (Get-FileHash -LiteralPath $packedTraining).Hash.ToLowerInvariant()
-$environment['nativeArms'] = @{ base='original stack'; pgo='grouped action lookup'; 'pgo-packed'='packed C# action lookup' }
+$environment['irProfileSha256'] = (Get-FileHash -LiteralPath $irTraining).Hash.ToLowerInvariant()
+$environment['pgoComparison'] = [ordered]@{
+    packed=@{ generate='-fprofile-instr-generate'; use='-fprofile-instr-use' }
+    ir=@{ generate='-fprofile-generate'; use='-fprofile-use' }
+}
+$environment['nativeArms'] = @{ base='original stack'; 'pgo-packed'='front-end PGO'; 'pgo-ir'='IR PGO' }
+$environment['irNativeObjects'] = @(
+    Get-FileHash -LiteralPath $ir |
+        ForEach-Object { @{name=(Split-Path -Leaf $_.Path); sha256=$_.Hash.ToLowerInvariant()} }
+)
+if ((Get-FileHash -LiteralPath (Join-Path $out 'packed-training.log')).Hash -ne
+    (Get-FileHash -LiteralPath (Join-Path $out 'ir-training.log')).Hash) {
+    throw 'Native trainers did not complete the same input count.'
+}
 $environment['packedActions'] = $packing
 $environment['grammarSources'] = @{ grouped=$grammarBefore; packed=(Get-FileHash -LiteralPath $parserPath).Hash.ToLowerInvariant() }
 $environment['packedNativeObjects'] = @(

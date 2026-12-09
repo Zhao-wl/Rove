@@ -8,11 +8,11 @@ $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHa
 if ($manifest.profileSha256 -ne '844368c1af773cbcbe828b0e78bcfb0dafaa9dcdde912b6bcead73feee2c7e50' -or
     $manifest.diagnosticSource -ne $env:GITHUB_SHA -or
     $manifest.source -ne '9a4922d9f4e21bd303301dc0b500a24a64a4282c') {
-    throw 'The transferred benchmark pair does not match the pinned build.'
+    throw 'The PGO benchmark pair does not match the pinned build.'
 }
 $executables = [ordered]@{}
 $exeHashes = [ordered]@{}
-foreach ($variant in @('grouped','packed')) {
+foreach ($variant in @('packed','ir')) {
     $exe = Join-Path $inputDir "syntax-$variant.exe"
     $digest = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
     if ($digest -ne $manifest.executables[$variant].sha256) { throw "The transferred $variant executable differs." }
@@ -58,7 +58,7 @@ try {
 }
 
 $completed = [Collections.Generic.List[object]]::new()
-$schedule = @('grouped','packed','packed','grouped','packed','grouped','grouped','packed')
+$schedule = @('packed','ir','ir','packed','ir','packed','packed','ir')
 foreach ($round in 1..$schedule.Count) {
     $variant = $schedule[$round - 1]
     $executable = $executables[$variant]
@@ -120,3 +120,29 @@ $completed.ToArray() | ConvertTo-Json -AsArray -Depth 6 |
 if (@($completed | Where-Object { $_.status -ne 'measured' }).Count) {
     throw 'At least one round did not reach the planned low-load start condition.'
 }
+
+# Use the same runner for a separate parse-only QueryThreadCycleTime comparison.
+if ((Get-FileHash -LiteralPath (Join-Path $inputDir 'sample.cs')).Hash -ine $manifest.fixtureSha256 -or
+    (Get-FileHash -LiteralPath (Join-Path $inputDir 'ranges.txt')).Hash -ine $manifest.rangesSha256) {
+    throw 'The native parser input or recorded ranges differ.'
+}
+$nativeRounds = @('packed','ir','ir','packed')
+$native = [Collections.Generic.List[object]]::new()
+Push-Location -LiteralPath $inputDir
+try {
+    foreach ($index in 1..$nativeRounds.Count) {
+        $variant = $nativeRounds[$index - 1]
+        $path = Join-Path $inputDir "native-$variant.exe"
+        $hash = (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()
+        if ($hash -ne $manifest.nativeExecutables[$variant].sha256) { throw 'Native benchmark binary differs.' }
+        $file = Join-Path $out "native-$index-$variant.csv"
+        $records = @(& $path)
+        if ($LASTEXITCODE -ne 0 -or $records.Count -ne 12 -or
+            @($records | Where-Object { $_ -notmatch '^\d+,[1-9]\d*,\d+\.\d+,253017,2cc4a8fe7f30415b$' }).Count) {
+            throw 'Native parser trial failed or changed the fixture fingerprint.'
+        }
+        $records | Set-Content -LiteralPath $file
+        $native.Add(@{ round=$index; variant=$variant; sha256=$hash; samples=$records.Count })
+    }
+} finally { Pop-Location }
+$native.ToArray() | ConvertTo-Json -AsArray -Depth 3 | Set-Content -LiteralPath (Join-Path $out 'native-rounds.json')

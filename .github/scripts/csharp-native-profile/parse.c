@@ -12,15 +12,11 @@ enum { BUFSIZE = 1000000, PARTS = 8, ROWS = PARTS * 3 };
 static char source[BUFSIZE + 1];
 static TSRange ranges[PARTS][3];
 
-static uint64_t ticks(FILETIME stamp) {
-    return ((uint64_t)stamp.dwHighDateTime << 32) | stamp.dwLowDateTime;
-}
-
-static uint64_t cpu_ticks(void) {
-    FILETIME start, ended, kernel, user;
-    if (!GetThreadTimes(GetCurrentThread(), &start, &ended, &kernel, &user))
+static uint64_t thread_cycles(void) {
+    ULONG64 cycles = 0;
+    if (!QueryThreadCycleTime(GetCurrentThread(), &cycles))
         exit(8);
-    return ticks(kernel) + ticks(user);
+    return cycles;
 }
 
 static uint64_t mix(uint64_t hash, uint32_t word) {
@@ -81,12 +77,12 @@ int main(void) {
                 !ts_parser_set_language(parser, tree_sitter_c_sharp()) ||
                 !ts_parser_set_included_ranges(parser, ranges[part], 3))
                 return 5;
-            uint64_t cpu_start = cpu_ticks();
+            uint64_t cpu_start = thread_cycles();
             LARGE_INTEGER wall_start, wall_end;
             QueryPerformanceCounter(&wall_start);
             TSTree *tree = ts_parser_parse_string(parser, NULL, source, BUFSIZE);
             QueryPerformanceCounter(&wall_end);
-            cpu += cpu_ticks() - cpu_start;
+            cpu += thread_cycles() - cpu_start;
             wall += wall_end.QuadPart - wall_start.QuadPart;
             if (!tree || ts_node_has_error(ts_tree_root_node(tree)))
                 return 6;
@@ -95,8 +91,8 @@ int main(void) {
             ts_parser_delete(parser);
         }
         if (rep >= 0)
-            printf("%d,%.3f,%.3f,%" PRIu32 ",%016" PRIx64 "\n",
-                rep, cpu / 10000.0, 1000.0 * wall / frequency.QuadPart, nodes, hash);
+            printf("%d,%" PRIu64 ",%.3f,%" PRIu32 ",%016" PRIx64 "\n",
+                rep, cpu, 1000.0 * wall / frequency.QuadPart, nodes, hash);
     }
     return 0;
 }
