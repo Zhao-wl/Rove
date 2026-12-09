@@ -186,7 +186,6 @@ jobs:
       - name: 报告体积与发布包分项
         shell: pwsh
         env:
-          RELEASE_DIR: ${{ steps.package.outputs.dir }}
           NATIVE_DIR: ${{ steps.native.outputs.dir }}
         run: |
           $report = Join-Path $env:RUNNER_TEMP 'rove-size-report.txt'
@@ -217,6 +216,7 @@ jobs:
             ${{ runner.temp }}/toolchain.txt
             ${{ steps.native.outputs.dir }}/native-build.json
             ${{ steps.native.outputs.dir }}/syntax-budget.json
+            ${{ steps.native.outputs.dir }}/syntax-budget.log
 
       - name: 判定未签名候选的语法预算
         if: github.event_name == 'workflow_dispatch' && inputs.unsigned

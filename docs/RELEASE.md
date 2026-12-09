@@ -23,6 +23,8 @@ cargo xtask release --skip-build --binary (Join-Path $native 'rove.exe') --unsig
 构建会核对 IR 配置的 SHA-256。GitHub Actions 沿用性能验收时的原生编译目录，并核对三份解析器
 COFF 对象去时间戳后的 SHA-256。本地临时目录可能导致对象摘要不同，构建记录保留各自的摘要。
 更新编译器、训练配置或解析器版本时，须重新生成摘要并复跑 #395 的预算和分发验收。
+Windows Perf 使用同一原生编译入口。手动选择仅语法模式可运行无窗口的语法预算并上传报告，
+这类结果不会作为完整 Perf 基线。
 
 > 本文是发布的操作手册与约定。规则在 `AGENTS.md`，体积预算在 `perf/budgets.toml`，
 > 组件包的约定在 [CS_INDEX_FORMAT](CS_INDEX_FORMAT.md)「组件包与安装约定」。
