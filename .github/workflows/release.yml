@@ -5,16 +5,18 @@ name: Release
 # 组件包要在构建之前打好并用 `--component` 传给发布任务，否则签名清单的 components 是空的，
 # 已安装索引组件的用户拿不到这次更新（issue #238）。
 #
-# 本地等价命令是 `cargo xtask release`（同一套代码、同样的产物），GitHub Actions 额度不够时用它：
-# 做法见 docs/RELEASE.md。两边唯一的差别是私钥的来源：这里是 Actions secret，本地是
-# %LOCALAPPDATA%\Rove-release\update-signing.key。
-#
-# 手动触发（workflow_dispatch）只构建与校验，不创建 Release，用来验证流水线本身。
+# Windows x64 使用固定的 C# 原生构建与 IR PGO 配置。docs/RELEASE.md 记录本地复现命令。
+# 手动触发默认构建并校验未签名产物，只有 v* tag 才会创建草稿 Release。
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      unsigned:
+        description: 使用未签名产物验收原生构建、无窗口语法预算和打包
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -99,9 +101,23 @@ jobs:
           if (-not $zip -or -not (Test-Path $zip)) { Write-Error "组件包没有产出：$zip"; exit 1 }
           "zip=$zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
+      - name: 构建带 IR PGO 的 Windows x64 候选程序
+        id: native
+        shell: pwsh
+        env:
+          RUN_NATIVE_CHECKS: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          cargo xtask licenses --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $native = Join-Path $env:RUNNER_TEMP 'rove-native-candidate'
+          $check = $env:RUN_NATIVE_CHECKS -eq 'true'
+          & ./scripts/release/native-csharp/build.ps1 -OutputDirectory $native -RunChecks:$check
+          "dir=$native" >> $env:GITHUB_OUTPUT
+
       # 私钥只存在 Actions secret 里：写到 runner 的临时文件，用完立刻删。
       # secret 没配置时跳过签名（流水线仍然产出其他产物，并在摘要里说明）。
       - name: 写入签名私钥
+        if: github.event_name == 'push' || !inputs.unsigned
         id: key
         shell: pwsh
         env:
@@ -120,6 +136,8 @@ jobs:
       - name: cargo xtask release
         id: package
         shell: pwsh
+        env:
+          NATIVE_DIR: ${{ steps.native.outputs.dir }}
         run: |
           # --component：组件包进产物目录、进 SHA256SUMS.txt、进签名清单的 components（#238）。
           # 发布输出与 Cargo 缓存分开，后续步骤只读取本次生成的版本目录。
@@ -131,14 +149,30 @@ jobs:
           }
           $out = Join-Path $env:RUNNER_TEMP 'rove-release-dist'
           $report = Join-Path $env:RUNNER_TEMP 'rove-release-report.txt'
-          $args = @('--out', $out, '--require-installer', '--component', '${{ steps.component.outputs.zip }}')
-          if ('${{ steps.key.outputs.signed }}' -ne 'true') { $args += '--unsigned' }
-          cargo xtask release @args 2>&1 | Tee-Object -FilePath $report
+          $binary = Join-Path $env:NATIVE_DIR 'rove.exe'
+          $proof = Get-Content -LiteralPath (Join-Path $env:NATIVE_DIR 'native-build.json') -Raw | ConvertFrom-Json
+          if ($proof.source -ne $env:GITHUB_SHA -or $proof.executableSha256 -ine (Get-FileHash -LiteralPath $binary).Hash) {
+            throw '发布二进制与本次候选构建记录不一致。'
+          }
+          $releaseArgs = @('--out', $out, '--require-installer', '--component', '${{ steps.component.outputs.zip }}', '--skip-build', '--binary', $binary)
+          if ('${{ steps.key.outputs.signed }}' -ne 'true') { $releaseArgs += '--unsigned' }
+          cargo xtask release @releaseArgs 2>&1 | Tee-Object -FilePath $report
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Content -LiteralPath $report | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           $dirs = @(Get-ChildItem -LiteralPath $out -Directory)
           if ($dirs.Count -ne 1) { throw "预期只有一个发布产物目录，实际有 $($dirs.Count) 个" }
-          "dir=$($dirs[0].FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $releaseDir = $dirs[0].FullName
+          $manifest = Get-Content -LiteralPath (Join-Path $releaseDir 'latest.json') -Raw | ConvertFrom-Json
+          $portable = [IO.Compression.ZipFile]::OpenRead((Join-Path $releaseDir $manifest.portable.file))
+          try {
+            $entries = @($portable.Entries | Where-Object Name -IEQ 'rove.exe')
+            if ($entries.Count -ne 1) { throw '便携包必须包含一个 rove.exe。' }
+            $stream = $entries[0].Open()
+            try { $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
+            finally { $stream.Dispose() }
+            if ($digest -ine $proof.executableSha256) { throw '便携包内的 rove.exe 与候选二进制不一致。' }
+          } finally { $portable.Dispose() }
+          "dir=$releaseDir" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: 删除私钥
         if: always()
@@ -149,9 +183,12 @@ jobs:
 
       - name: 报告体积与发布包分项
         shell: pwsh
+        env:
+          RELEASE_DIR: ${{ steps.package.outputs.dir }}
+          NATIVE_DIR: ${{ steps.native.outputs.dir }}
         run: |
           $report = Join-Path $env:RUNNER_TEMP 'rove-size-report.txt'
-          cargo xtask check-size 2>&1 | Tee-Object -FilePath $report
+          cargo xtask check-size --binary (Join-Path $env:NATIVE_DIR 'rove.exe') 2>&1 | Tee-Object -FilePath $report
           $code = $LASTEXITCODE
           Get-Content -LiteralPath $report | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if ($code -ne 0) { exit $code }
@@ -176,6 +213,7 @@ jobs:
             ${{ steps.package.outputs.dir }}/latest.json.sig
             ${{ steps.package.outputs.dir }}/release-notes.md
             ${{ runner.temp }}/toolchain.txt
+            ${{ steps.native.outputs.dir }}/native-build.json
 
       # 草稿 Release：等人工确认后再在网页上发布（不自动公开）。
       # 附件就是产物目录里的全部文件（除了 upload.ps1），组件包已由 `cargo xtask release`

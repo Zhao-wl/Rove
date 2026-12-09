@@ -20,6 +20,9 @@ use tree_sitter::{Language, Tree};
 /// 行区间：首行与不含的末行，和 [`Fold::lines`] 同义。
 pub(super) type Rows = (u64, u64);
 
+#[cfg(rove_native_csharp)]
+mod native;
+
 static CSHARP_FOLD_KINDS: LazyLock<Option<Vec<bool>>> =
     LazyLock::new(|| single_node_fold_kinds(include_str!("queries/csharp/folds.scm")));
 
@@ -68,6 +71,10 @@ pub(super) fn csharp_nodes(
         return Ok(false);
     };
 
+    #[cfg(rove_native_csharp)]
+    if prune_single_line && native::collect(root, kinds, output, work)? {
+        return Ok(true);
+    }
     work.check()?;
     let mut cursor = root.walk();
     let mut steps = 0u32;

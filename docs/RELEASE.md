@@ -1,5 +1,27 @@
 # 发布流程（issue #76）
 
+## Windows x64 原生发布构建
+
+Release 工作流先从当前提交构建 `rove.exe`，再通过 `cargo xtask release --skip-build --binary`
+交给现有安装器和清单流程。原生构建使用 Clang 20.1.8、Visual Studio x64 C++ 工具、Windows SDK、
+Python 3 和 PowerShell 7.4 或更新版本。LLVM 默认查找 `%ProgramFiles%/LLVM/bin`，可以用
+`ROVE_RELEASE_LLVM_BIN` 指向同版本工具目录。
+
+本地从干净的候选提交复现未签名构建和打包，组件 zip 路径由组件脚本最后一行返回。
+
+```powershell
+$component = (& ./scripts/components/package-indexer.ps1 | Select-Object -Last 1)
+$native = Join-Path (Get-Location) 'target/native-release'
+./scripts/release/native-csharp/build.ps1 -OutputDirectory $native -RunChecks
+cargo xtask release --skip-build --binary (Join-Path $native 'rove.exe') --unsigned --require-installer --component $component
+```
+
+`-RunChecks` 执行语法、C# 导航回归和无窗口语法预算。Release 的手动触发默认以未签名产物
+验收这条构建路径。构建记录 `native-build.json` 提供源码提交、IR 配置、原生对象和可执行文件摘要。
+固定的 `ir.profdata` 源自 [#395 的 IR PGO 训练](https://github.com/Zhao-wl/Rove/actions/runs/48194801950)。
+构建会核对其 SHA-256 以及三份解析器 COFF 对象去时间戳后的 SHA-256。更新编译器、训练配置或
+解析器版本时，须重新生成这些摘要并复跑 #395 的预算和分发验收。
+
 > 本文是发布的操作手册与约定。规则在 `AGENTS.md`，体积预算在 `perf/budgets.toml`，
 > 组件包的约定在 [CS_INDEX_FORMAT](CS_INDEX_FORMAT.md)「组件包与安装约定」。
 

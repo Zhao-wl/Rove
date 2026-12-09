@@ -282,7 +282,12 @@ fn parse_parts(
     let Some(layout) = scan(text.as_bytes(), work)? else {
         return Ok(None);
     };
-    let Some(plan) = plan(text.as_bytes(), &layout, workers * PARTS_PER_WORKER) else {
+    let parts_per_worker = if cfg!(rove_native_csharp) && workers <= 4 {
+        8
+    } else {
+        PARTS_PER_WORKER
+    };
+    let Some(plan) = plan(text.as_bytes(), &layout, workers * parts_per_worker) else {
         return Ok(None);
     };
     let container = layout.container;
