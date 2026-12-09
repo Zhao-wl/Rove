@@ -9,42 +9,24 @@ permissions:
 
 jobs:
   empty-window-abba:
-    name: 空窗口工作集同机对照
+    name: 空窗口尺寸与映射对照
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: fc8aa0268958c9ba857fe61486a807e3b038b1ab
-          persist-credentials: false
-
-      - uses: actions/checkout@v4
-        with:
           ref: ${{ github.sha }}
-          path: perf-diagnostics
           persist-credentials: false
 
-      - name: 构建原测量工具
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $gitSource = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0 -or $gitSource -ne 'fc8aa0268958c9ba857fe61486a807e3b038b1ab') {
-            throw 'Unexpected startup-measurement source.'
-          }
-          rustc -Vv
-          cargo build --locked -p xtask
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: 校验制品并按 A/B/B/A 测量
+      - name: 验证制品并测量尺寸变化
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $out = Join-Path (Get-Location) 'target/empty-window-abba'
-          $work = Join-Path $env:RUNNER_TEMP 'rove-empty-window-abba'
+          $out = Join-Path (Get-Location) 'target/empty-window-dimensions'
+          $work = Join-Path $env:RUNNER_TEMP 'rove-empty-window-dimensions'
           $null = New-Item -ItemType Directory -Path $out, $work
           $portableName = 'Rove-1.0.0-win-x64.zip'
           $packages = @(
@@ -102,55 +84,22 @@ jobs:
             image = $env:ImageVersion
             osBuild = (Get-CimInstance Win32_OperatingSystem).Version
             rust = @(rustc -Vv)
-            measure = 'Original xtask startup; 5 project starts followed by 3 empty windows, 2 seconds settle time'
+            measure = 'Diagnostic resize and restore after first frame; 2 seconds settle per state. The RC budget still uses the original default window.'
           }
           $protocol | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath (Join-Path $out 'provenance.json') -Encoding utf8
-          $fixture = Join-Path $work 'perf-project'
-          $observer = Join-Path (Get-Location) 'target/debug/xtask.exe'
-          $rounds = @()
+          $probe = Join-Path (Get-Location) 'scripts/perf/empty_window_pages.py'
           foreach ($label in $protocol.order) {
             $arm = $label.Substring(0,1)
-            $started = (Get-Date).ToUniversalTime().ToString('o')
-            $load = @(for ($index = 0; $index -lt 3; $index++) {
-              Start-Sleep -Seconds 1
-              (Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'").PercentProcessorTime
-            })
-            $save = Join-Path $out "$label.json"
-            $log = Join-Path $out "$label.log"
-            & $observer startup --require --exe $apps[$arm] --project $fixture --startup-tries 5 --startup-settle 2000 --save $save |
-              Tee-Object -FilePath $log | Out-Host
-            $raw = Get-Content -LiteralPath $save -Raw | ConvertFrom-Json
-            $measurements = @(Select-String -LiteralPath $log -Pattern '^  空窗口第 \d+ 次：工作集 \d' | Select-Object -ExpandProperty Line)
-            if ($measurements.Count -ne 3 -or -not $raw.metrics.'startup/empty_window_working_set') {
-              throw "Missing empty-window evidence for round $label."
-            }
-            $rounds += [ordered]@{
-              round = $label; commit = ($packages | Where-Object arm -EQ $arm).commit
-              at = $started; cpuBefore = $load
-              workingSetMiB = $raw.metrics.'startup/empty_window_working_set'
-              privateWorkingSetMiB = $raw.metrics.'startup/empty_window_private_working_set'
-              privateCommitMiB = $raw.metrics.'startup/empty_window_private'
-              rawMemoryLines = $measurements
-              logSha256 = (Get-FileHash -LiteralPath $log).Hash.ToLowerInvariant()
-              resultSha256 = (Get-FileHash -LiteralPath $save).Hash.ToLowerInvariant()
-            }
+            $dest = Join-Path $out "dimensions-$label.json"
+            python $probe $apps[$arm] $dest --sizes
+            $result = Get-Content -LiteralPath $dest -Raw | ConvertFrom-Json
+            Write-Host "Measured $($result.sizes.Count) dimensions for $label"
           }
-          $rounds | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'rounds.json') -Encoding utf8
-          $rounds | ConvertTo-Json -Depth 5
-          $probe = Join-Path (Get-Location) 'perf-diagnostics/scripts/perf/empty_window_pages.py'
-          foreach ($label in $protocol.order) {
-            $arm = $label.Substring(0,1)
-            $pages = Join-Path $out "resident-$label.json"
-            python $probe $apps[$arm] $pages
-            $summary = Get-Content -LiteralPath $pages -Raw | ConvertFrom-Json
-            Write-Host "Resident-page snapshot ${label}: $($summary.pages) pages"
-          }
-        timeout-minutes: 18
 
-      - name: 上传工作集对照证据
+      - name: 上传尺寸对照证据
         if: "!cancelled()"
         uses: actions/upload-artifact@v4
         with:
-          name: empty-window-abba
-          path: target/empty-window-abba/
+          name: empty-window-dimensions
+          path: target/empty-window-dimensions/
           if-no-files-found: error
