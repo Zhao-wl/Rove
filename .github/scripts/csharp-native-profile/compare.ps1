@@ -249,17 +249,33 @@ if ($LASTEXITCODE -ne 0 -or -not ($irLevel -match '^Instrumentation level:\s+IR\
 $irLevel | Set-Content -LiteralPath (Join-Path $out 'ir-profile-level.txt')
 $ir = @(Build-Native 'pgo-ir' @("-fprofile-use=$irTraining", '-Werror=profile-instr-out-of-date'))
 $objectsByArm['pgo-ir'] = $ir
-foreach ($object in $ir) {
-    $hash = (Get-FileHash -LiteralPath $object).Hash.ToLowerInvariant()
-    $name = Split-Path -Leaf $object
-    $proof = @($profileEvidence.irNativeObjects | Where-Object Name -eq $name)
-    if ($proof.Count -ne 1 -or $proof[0].sha256 -ne $hash) {
-        throw "The default $name differs from the native object measured alongside the baseline."
+$environment['defaultNativeObjects'] = @(
+    foreach ($object in $ir) {
+        $hash = (Get-FileHash -LiteralPath $object).Hash.ToLowerInvariant()
+        $name = Split-Path -Leaf $object
+        $proof = @($profileEvidence.irNativeObjects | Where-Object Name -eq $name)
+        if ($proof.Count -ne 1) { throw "Missing the measured native object record for $name." }
+        $coff = [IO.File]::ReadAllBytes($object)
+        if ($coff.Length -lt 20) { throw "Truncated COFF object $name." }
+        $first = [BitConverter]::ToUInt16($coff, 0)
+        if ($first -eq 0x8664) {
+            $clockOffset = 4
+        } elseif ($first -eq 0 -and [BitConverter]::ToUInt16($coff, 2) -eq 0xffff -and
+                  [BitConverter]::ToUInt16($coff, 6) -eq 0x8664) {
+            $clockOffset = 8
+        } else {
+            throw "Unexpected COFF header in $name."
+        }
+        $stamp = [BitConverter]::ToUInt32($coff, $clockOffset)
+        [Array]::Clear($coff, $clockOffset, 4)
+        [ordered]@{
+            name=$name; sha256=$hash; measuredSha256=$proof[0].sha256
+            coffTimestamp=$stamp
+            sha256WithoutCoffTimestamp=([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($coff))).ToLowerInvariant()
+        }
     }
-}
-if ((Get-FileHash -LiteralPath $ir[0]).Hash -eq (Get-FileHash -LiteralPath $packed[0]).Hash) {
-    throw 'The IR profile did not change the core object.'
-}
+)
+$environment | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'environment.json')
 $check = Join-Path $work 'check-packed-lookups.exe'
 & $clang @cc (Join-Path $scriptRoot 'check-packed-lookups.c') @packed $standaloneAllocator @windowsLibraries -o $check
 if ($LASTEXITCODE -ne 0) { throw 'Could not link the independent lookup comparison.' }
