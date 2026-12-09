@@ -127,6 +127,22 @@ jobs:
             Write-Host "Measured $label with observed client pixels $($actual.clientPixels -join ', ')."
           }
 
+      - name: 核对产品算法所选的 DXGI 适配器
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = (Get-Location).Path
+          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module (Join-Path $installation 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $installation -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $source = Join-Path $root 'scripts/perf/selected_d3d11_adapter.cpp'
+          $object = Join-Path $env:RUNNER_TEMP 'selected-d3d11-adapter.obj'
+          $probe = Join-Path $env:RUNNER_TEMP 'selected-d3d11-adapter.exe'
+          cl.exe /nologo /W4 /WX /EHsc /std:c++17 "/Fo:$object" "/Fe:$probe" $source dxgi.lib d3d11.lib dxcore.lib
+          & $probe | Tee-Object -FilePath (Join-Path $root 'target/empty-window-dimensions/d3d11-adapter.txt')
+
       - name: 上传尺寸对照证据
         if: "!cancelled()"
         uses: actions/upload-artifact@v4
