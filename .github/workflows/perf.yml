@@ -29,10 +29,10 @@ jobs:
           $work = Join-Path $env:RUNNER_TEMP 'rove-empty-window-dimensions'
           $null = New-Item -ItemType Directory -Path $out, $work
           $portableName = 'Rove-1.0.0-win-x64.zip'
-          $candidateCommit = 'be38a020a58892e30c85714e7231d71a8b595ece'
-          $candidateRun = 48279336698
+          $candidateCommit = '4cc4802b6bb29951a8b65ff2f62b5cc12bfec4c7'
+          $candidateRun = 48287013757
           $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$candidateRun" | ConvertFrom-Json
-          if ($run.head_sha -ne $candidateCommit -or $run.event -ne 'workflow_dispatch' -or $run.head_branch -ne 'codex/v1.0-warp-window-memory') {
+          if ($run.head_sha -ne $candidateCommit -or $run.event -ne 'workflow_dispatch' -or $run.head_branch -ne 'codex/v1.0-warp-basic-render-validation') {
             throw 'Unexpected candidate build provenance.'
           }
           $listed = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$candidateRun/artifacts" | ConvertFrom-Json
