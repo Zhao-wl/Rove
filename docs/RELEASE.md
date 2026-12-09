@@ -1,5 +1,31 @@
 # 发布流程（issue #76）
 
+## Windows x64 原生发布构建
+
+Release 工作流先从当前提交构建 `rove.exe`，再通过 `cargo xtask release --skip-build --binary`
+交给现有安装器和清单流程。原生构建使用 Clang 20.1.8、Visual Studio x64 C++ 工具、Windows SDK、
+Python 3 和 PowerShell 7.4 或更新版本。LLVM 默认查找 `%ProgramFiles%/LLVM/bin`，可以用
+`ROVE_RELEASE_LLVM_BIN` 指向同版本工具目录。
+
+本地从干净的候选提交复现未签名构建和打包，组件 zip 路径由组件脚本最后一行返回。
+
+```powershell
+$component = (& ./scripts/components/package-indexer.ps1 | Select-Object -Last 1)
+$native = Join-Path (Get-Location) 'target/native-release'
+./scripts/release/native-csharp/build.ps1 -OutputDirectory $native -RunChecks
+cargo xtask release --skip-build --binary (Join-Path $native 'rove.exe') --unsigned --require-installer --component $component
+```
+
+`-RunChecks` 执行语法、C# 导航回归和无窗口语法预算。Release 的手动触发默认以未签名产物
+验收这条构建路径。语法预算失败时，工作流仍保存未签名产物和预算报告，并将运行标记为失败。
+构建记录 `native-build.json` 提供源码提交、IR 配置、原生对象和可执行文件摘要。
+固定的 `ir.profdata` 源自 [#395 的 IR PGO 训练](https://github.com/Zhao-wl/Rove/actions/runs/48194801950)。
+构建会核对 IR 配置的 SHA-256。GitHub Actions 沿用性能验收时的原生编译目录，并核对三份解析器
+COFF 对象去时间戳后的 SHA-256。本地临时目录可能导致对象摘要不同，构建记录保留各自的摘要。
+更新编译器、训练配置或解析器版本时，须重新生成摘要并复跑 #395 的预算和分发验收。
+Windows Perf 使用同一原生编译入口。手动选择仅语法模式可运行无窗口的语法预算并上传报告，
+这类结果不会作为完整 Perf 基线。
+
 > 本文是发布的操作手册与约定。规则在 `AGENTS.md`，体积预算在 `perf/budgets.toml`，
 > 组件包的约定在 [CS_INDEX_FORMAT](CS_INDEX_FORMAT.md)「组件包与安装约定」。
 
@@ -8,7 +34,7 @@ Rove 的发布有两条等价的路径，产出同一套产物：
 | 路径 | 入口 | 什么时候用 |
 |---|---|---|
 | GitHub Actions | [`.github/workflows/release.yml`](../.github/workflows/release.yml)，打 `v*` tag 触发 | 正常情况 |
-| 本地 | `cargo xtask release` + 生成出来的 `upload.ps1` | **Actions 额度耗尽时**（当前就是这种情况） |
+| 本地 | 第 3 节的原生构建、`cargo xtask release` 与 `upload.ps1` | Actions 额度耗尽时 |
 
 两条路径都**先打 C# 索引组件包、再用 `--component` 传给发布命令**（issue #238）：漏了这一步，
 签名清单 `latest.json` 的 `components` 就是空数组，已经装了索引组件的用户永远等不到这次组件更新。
@@ -16,7 +42,7 @@ Actions 自己跑 `scripts/components/package-indexer.ps1`；本地这一步是�
 **正式发布（`stable` 频道 + 非预发布版本号）漏传 `--component` 会直接失败**，
 确实要发一版不带组件的就显式加 `--no-component`（只警告，照常产出）。
 
-两条路径调用的是同一段代码（`xtask/src/release.rs`），唯一的差别是签名私钥的来源：
+两条路径都调用 `xtask/src/release.rs` 打包。签名私钥来源由运行环境决定。
 Actions 读 secret `ROVE_UPDATE_SIGNING_KEY`，本地读 `%LOCALAPPDATA%\Rove-release\update-signing.key`。
 
 ## 1. 产物
@@ -83,13 +109,16 @@ cargo xtask release-keygen
 
 # 1. 打索引组件包（需要 .NET 9 SDK）。**正式发布不能跳过这一步**：
 #    脚本最后一行输出就是 zip 的路径，下一条命令要用它。
-powershell -NoProfile -File scripts\components\package-indexer.ps1
+$component = (& ./scripts/components/package-indexer.ps1 | Select-Object -Last 1)
 
-# 2. 构建 + 打包 + 签名（不打 tag、不上传）
-cargo xtask release --component target\components\rove-indexer-cs-<版本>-win-x64.zip
+# 2. 构建原生 Windows x64 程序，再打包并签名
+$native = Join-Path (Get-Location) 'target/native-release'
+./scripts/release/native-csharp/build.ps1 -OutputDirectory $native
+$binary = Join-Path $native 'rove.exe'
+cargo xtask release --skip-build --binary $binary --require-installer --component $component
 
 # 3. 核对体积与产物，然后人工上传（脚本会先让你输入 yes 确认）
-cargo xtask check-size
+cargo xtask check-size --binary $binary
 powershell -NoProfile -File target\release-dist\<版本>\upload.ps1
 ```
 
@@ -98,7 +127,7 @@ powershell -NoProfile -File target\release-dist\<版本>\upload.ps1
 - 版本号的**唯一来源**是根 `Cargo.toml` 的 `[workspace.package] version`。改版本只改那一处，
   版本资源、安装包、`latest.json`、「关于」对话框都跟着变；`cargo xtask check-version --tag v0.1.0`
   校验 tag 与它一致（CI 在打 tag 时跑同一条命令）。
-- 第 1 步漏了的话，第 2 步会在**构建开始之前**就失败（issue #238），错误里写着怎么补；
+- 第 1 步漏了的话，打包命令会报错（issue #238），错误里写着怎么补；
   真要发一版不带组件的就加 `--no-component`。预发布版本号（`0.2.0-rc1`）与非 `stable`
   频道只警告不失败。
 - 没装 Inno Setup 时 `cargo xtask release` 会跳过安装包并给出提示，其余产物照常产出；

@@ -337,7 +337,7 @@ impl DirectXRenderer {
             self.resources
                 .swap_chain
                 .ResizeBuffers(
-                    BUFFER_COUNT as u32,
+                    0, // Preserve the buffer count chosen for this adapter.
                     width,
                     height,
                     RENDER_TARGET_FORMAT,
@@ -660,14 +660,29 @@ impl DirectXResources {
         hwnd: HWND,
         disable_direct_composition: bool,
     ) -> Result<ManuallyDrop<Self>> {
+        // Software swap-chain surfaces occupy system memory. Flip chains support two buffers.
+        let software_adapter = unsafe { devices.adapter.GetDesc1() }.is_ok_and(|desc| {
+            // The primary Microsoft Basic Render Driver can omit the software flag.
+            (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0
+                || (desc.VendorId == 0x1414 && desc.DeviceId == 0x008c)
+        });
+        let buffer_count = if software_adapter { 2 } else { 3 };
         let swap_chain = if disable_direct_composition {
-            create_swap_chain(&devices.dxgi_factory, &devices.device, hwnd, width, height)?
+            create_swap_chain(
+                &devices.dxgi_factory,
+                &devices.device,
+                hwnd,
+                width,
+                height,
+                buffer_count,
+            )?
         } else {
             create_swap_chain_for_composition(
                 &devices.dxgi_factory,
                 &devices.device,
                 width,
                 height,
+                buffer_count,
             )?
         };
 
@@ -1023,6 +1038,7 @@ fn create_swap_chain_for_composition(
     device: &ID3D11Device,
     width: u32,
     height: u32,
+    buffer_count: u32,
 ) -> Result<IDXGISwapChain1> {
     let desc = DXGI_SWAP_CHAIN_DESC1 {
         Width: width,
@@ -1034,7 +1050,7 @@ fn create_swap_chain_for_composition(
             Quality: 0,
         },
         BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-        BufferCount: BUFFER_COUNT as u32,
+        BufferCount: buffer_count,
         // Composition SwapChains only support the DXGI_SCALING_STRETCH Scaling.
         Scaling: DXGI_SCALING_STRETCH,
         SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
@@ -1050,6 +1066,7 @@ fn create_swap_chain(
     hwnd: HWND,
     width: u32,
     height: u32,
+    buffer_count: u32,
 ) -> Result<IDXGISwapChain1> {
     use windows::Win32::Graphics::Dxgi::DXGI_MWA_NO_ALT_ENTER;
 
@@ -1063,7 +1080,7 @@ fn create_swap_chain(
             Quality: 0,
         },
         BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-        BufferCount: BUFFER_COUNT as u32,
+        BufferCount: buffer_count,
         Scaling: DXGI_SCALING_NONE,
         SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
         AlphaMode: DXGI_ALPHA_MODE_IGNORE,
@@ -1385,8 +1402,6 @@ fn report_live_objects(device: &ID3D11Device) -> Result<()> {
     }
     Ok(())
 }
-
-const BUFFER_COUNT: usize = 3;
 
 pub(crate) mod shader_resources {
     use anyhow::Result;

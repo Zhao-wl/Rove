@@ -276,3 +276,9 @@ platform reports mouse leave, so a tooltip can dismiss without a GPUI mouse move
 `src/platform/windows/directx_devices.rs` 用同一个 Direct3D 设备完成适配器能力检查和后续绘制。
 选择适配器时一并取得即时上下文，保留原有的枚举顺序、功能级别和 StructuredBuffer 检查。
 升级 GPUI 时复查启动与设备丢失恢复是否都沿用这条初始化路径。
+
+## Windows 软件渲染的交换链工作集
+
+`src/platform/windows/directx_renderer.rs` 根据 DXGI 软件标志或 Microsoft Basic Render Driver 的设备 ID 选择双缓冲。硬件适配器使用三缓冲。
+窗口改变尺寸时保留创建时的缓冲数，窗口交换链和 DirectComposition 交换链都使用同一规则。
+升级 GPUI 后复核两条创建路径及窗口缩放，并用默认尺寸重跑空窗口工作集预算。
