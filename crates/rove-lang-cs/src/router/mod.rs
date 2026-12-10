@@ -325,9 +325,9 @@ impl Cap {
     }
 }
 
-/// 一条拥有精确引用数的类型声明。
+/// 一条拥有精确引用数的 C# 类型或成员声明。
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TypeReferenceCount {
+pub struct DeclarationReferenceCount {
     pub declaration: Position,
     pub symbol: Arc<str>,
     pub count: usize,
@@ -426,13 +426,13 @@ impl CsRouter {
         }
     }
 
-    /// 按文档收集精确的类型声明引用数。只访问语义索引，不读取引用片段。
-    pub fn type_reference_counts(
+    /// 按文档收集类型及成员声明的精确引用数。只访问语义索引，不读取引用片段。
+    pub fn declaration_reference_counts(
         &self,
         resource: &Resource,
         version: Version,
         cancel: &Cancellation,
-    ) -> Result<Option<(u64, Vec<TypeReferenceCount>)>> {
+    ) -> Result<Option<(u64, Vec<DeclarationReferenceCount>)>> {
         cancel.check()?;
         if self.semantic_status() != SemanticStatus::Ready {
             return Ok(None);
@@ -463,7 +463,7 @@ impl CsRouter {
                 cancel.check()?;
             }
             if !Role(occurrence.role).is_def()
-                || index.kind(occurrence.symbol) != Some(KIND_NAMED_TYPE)
+                || !Self::has_reference_count(index, occurrence.symbol)
             {
                 continue;
             }
@@ -478,7 +478,7 @@ impl CsRouter {
                 ),
             };
             if let (Some(count), Some(symbol)) = (count, index.display(occurrence.symbol)) {
-                declarations.push(TypeReferenceCount {
+                declarations.push(DeclarationReferenceCount {
                     declaration,
                     symbol: symbol.into(),
                     count,
@@ -488,6 +488,17 @@ impl CsRouter {
         declarations.sort_unstable_by_key(|row| row.declaration);
         declarations.dedup_by_key(|row| row.declaration);
         Ok(Some((snap.generation, declarations)))
+    }
+
+    fn has_reference_count(index: L2View<'_>, symbol: u32) -> bool {
+        match index.kind(symbol) {
+            Some(KIND_NAMED_TYPE | KIND_EVENT | KIND_FIELD | KIND_PROPERTY) => true,
+            // 局部函数用局部键。索引把构造调用记到所属类型，无法按构造函数重载计数。
+            Some(KIND_METHOD) => index.global_key(symbol).is_some_and(|key| {
+                key.contains("|M:") && !key.contains(".#ctor") && !key.contains(".#cctor")
+            }),
+            _ => false,
+        }
     }
 
     fn count_exact_references(
@@ -1164,7 +1175,11 @@ impl CsRouter {
     }
 }
 
+const KIND_EVENT: u8 = 5;
+const KIND_FIELD: u8 = 6;
+const KIND_METHOD: u8 = 9;
 const KIND_NAMED_TYPE: u8 = 11;
+const KIND_PROPERTY: u8 = 15;
 /// Roslyn `SymbolKind.TypeParameter`：`Box<T>` 里的 `T`，转到类型定义时也算类型。
 const KIND_TYPE_PARAMETER: u8 = 17;
 

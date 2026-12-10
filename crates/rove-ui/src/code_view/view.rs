@@ -1980,10 +1980,25 @@ impl CodeView {
         if y + height <= self.sticky_height as f64 || y >= f64::from(text.size.height) {
             return None;
         }
-        Some(Bounds::new(
-            gpui::point(text.origin.x, text.origin.y + px(y as f32)),
-            gpui::size(text.size.width, px(height as f32)),
-        ))
+        let source = self.line_source(line)?;
+        let indent = if let Some(entry) = self.lines.peek(&line) {
+            let column = source.len() - source.trim_start_matches([' ', '\t']).len();
+            let shaped = self.shapes.peek(&self.shape_key(entry));
+            let xs = self.xs_for(entry, shaped.map(Rc::as_ref));
+            entry.display.x_for_source(&xs, column as u32)
+        } else {
+            // 视口底部可能只露出计数，声明所在的正文行还没准备好。
+            let columns = super::guides::indent_columns(&source, self.options.tab_size)?;
+            columns as f32 * (self.font.cell_width + self.font.letter_spacing)
+        };
+        let x = text.origin.x + px(indent - self.scroll.x as f32);
+        let width = text.origin.x + text.size.width - x;
+        (width > px(0.0)).then(|| {
+            Bounds::new(
+                gpui::point(x, text.origin.y + px(y as f32)),
+                gpui::size(width, px(height as f32)),
+            )
+        })
     }
 
     pub(crate) fn reference_lens_clip(&self) -> Bounds<Pixels> {

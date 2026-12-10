@@ -1,4 +1,4 @@
-//! C# 类型声明引用数：每份可见文档只发一份后台查询，同一帧的布局只使用缓存。
+//! C# 类型及成员声明的引用数：每份可见文档只发一份后台查询，同一帧的布局只使用缓存。
 use super::*;
 use crate::{
     code_view::view::ReferenceLens,
@@ -132,7 +132,7 @@ impl Workbench {
             let router = router.clone();
             let query_cancel = cancel.clone();
             let task = cx.background_executor().spawn(async move {
-                router.type_reference_counts(&resource, key.version, &query_cancel)
+                router.declaration_reference_counts(&resource, key.version, &query_cancel)
             });
             cx.spawn(async move |view, cx| {
                 let counts = task.await;
@@ -317,7 +317,6 @@ impl Element for ReferenceLensOverlay {
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    .px(px(4.0))
                     .w(bounds.size.width)
                     .h(bounds.size.height)
                     .text_size(px(11.0))
@@ -328,14 +327,18 @@ impl Element for ReferenceLensOverlay {
                     let id = self.document;
                     let key = self.key;
                     let label = SharedString::from(lens.label.clone());
+                    let element_id = format!(
+                        "reference-lens-{}-{}-{}-{index}",
+                        (slot.0).0,
+                        slot.1,
+                        lens.line
+                    );
                     row = row.child(
                         div()
-                            .id(SharedString::from(format!(
-                                "reference-lens-{}-{}-{}-{index}",
-                                (slot.0).0,
-                                slot.1,
-                                lens.line
-                            )))
+                            .debug_selector(|| element_id.clone())
+                            .id(SharedString::from(element_id))
+                            .flex_none()
+                            .whitespace_nowrap()
                             .cursor(CursorStyle::PointingHand)
                             .occlude()
                             .on_click(move |_, window, cx| {
