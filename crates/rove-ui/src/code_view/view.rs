@@ -630,6 +630,7 @@ impl WrapState {
 /// 代码视图。只读：选区、复制、滚动、缩放；编辑交互由 R46 在此基础上扩展。
 pub struct CodeView {
     pub(crate) focus: FocusHandle,
+    pub(super) blame: super::blame::LineBlame,
     pub(crate) text: Option<Arc<dyn TextSource>>,
     pub(crate) services: CodeViewServices,
     pub(crate) language: Option<Arc<str>>,
@@ -975,6 +976,7 @@ impl CodeView {
             wrap: WrapState::default(),
             read_only: Arc::from([]),
             hover_gutter: false,
+            blame: super::blame::LineBlame::default(),
             cursor: Cursor::default(),
             drag: None,
             decorations,
@@ -1141,6 +1143,37 @@ impl CodeView {
         if !appended {
             cx.notify();
         }
+    }
+
+    pub(crate) fn blame_path_matches(
+        &self,
+        root: &std::path::Path,
+        resource: Option<&rove_base::Resource>,
+    ) -> bool {
+        let path = self.blame.path.as_deref();
+        match resource {
+            Some(rove_base::Resource::Workspace(relative)) => {
+                path.and_then(|path| path.strip_prefix(root).ok())
+                    == Some(std::path::Path::new(relative.as_str()))
+            }
+            Some(rove_base::Resource::File(file)) => path == Some(file.as_path()),
+            _ => path.is_none(),
+        }
+    }
+
+    pub(crate) fn set_blame_path(&mut self, path: Option<std::path::PathBuf>) {
+        self.blame.path = path;
+        self.blame.reset();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn blame_label(&self) -> Option<&gpui::SharedString> {
+        Some(
+            &self
+                .blame
+                .commit(self.text.as_ref()?, self.selection().active.line.0)?
+                .label,
+        )
     }
 
     pub fn text(&self) -> Option<&Arc<dyn TextSource>> {
@@ -3463,6 +3496,7 @@ impl CodeView {
         self.blinking = false;
         self.blink_epoch.set(self.blink_epoch.get() + 1);
         if focused {
+            self.blame.reset();
             self.start_blink(window, cx);
         }
     }

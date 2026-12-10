@@ -68,6 +68,7 @@ pub struct Frame {
     layout: FrameLayout,
     gutter_widths: (f32, f32, f32),
     focused: bool,
+    blame: Option<gpui::AnyElement>,
 }
 
 impl Element for CodeElement {
@@ -142,6 +143,9 @@ impl Element for CodeElement {
                 v.last_frame.minimap_cpu += start.elapsed();
             }
             register_mouse(&view, frame, window, v.link_cursor);
+            if let Some(annotation) = &mut frame.blame {
+                annotation.paint(window, cx);
+            }
             if let Some(start) = paint_start {
                 v.last_frame.paint = start.elapsed();
                 if let Some(prepaint) = v.frame_started {
@@ -430,6 +434,9 @@ impl CodeView {
         }
         let focused = self.focus.is_focused(window);
         self.focus_changed(focused, window, cx);
+        if focused && self.blame.path.is_some() {
+            super::blame::LineBlame::update(self, window.is_window_active(), cx);
+        }
         // #30：跨显示器拖动 / 系统缩放改变时作废整形结果（首帧登记订阅）。
         self.watch_window_bounds(window, cx);
         self.line_number_ready(window);
@@ -840,11 +847,16 @@ impl CodeView {
         if let Some(start) = measure {
             self.last_frame.minimap_cpu = start.elapsed();
         }
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        let text_hitbox = window.insert_hitbox(text, HitboxBehavior::Normal);
+        let blame = if focused {
+            self.layout_blame(&lines, window, cx)
+        } else {
+            None
+        };
         if let Some(start) = self.frame_started {
             self.last_frame.layout = start.elapsed();
         }
-        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let text_hitbox = window.insert_hitbox(text, HitboxBehavior::Normal);
         Frame {
             lines,
             sticky,
@@ -853,7 +865,80 @@ impl CodeView {
             layout: self.layout.clone(),
             gutter_widths: (glyph_w, ln_w, deco_w),
             focused,
+            blame,
         }
+    }
+
+    fn layout_blame(
+        &self,
+        lines: &[PaintLine],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<gpui::AnyElement> {
+        use gpui::{div, prelude::*, AvailableSpace};
+
+        let line = self.cursor.selection.active.line.0;
+        let commit = self.blame.commit(self.text.as_ref()?, line)?;
+        let row = lines
+            .iter()
+            .find(|row| row.line == line && !row.continues)?;
+        let entry = row.entry.as_ref()?;
+        let xs = self.line_xs(row)?;
+        let text = self.layout.text;
+        let y = text.origin.y + px(row.y);
+        let height = px(self.font.line_height);
+        let visible_top = self
+            .layout
+            .sticky
+            .map_or(text.origin.y, |bounds| bounds.bottom());
+        if y < visible_top || y + height > text.bottom() {
+            return None;
+        }
+
+        let mut end = entry.display.x_for_source(&xs, entry.display.source_len) + row.shift;
+        if row.fold == Some(true) {
+            end = self.placeholder_x(end).1;
+        }
+        if let Some(merged) = &entry.merged {
+            for overlay in &merged.overlays {
+                let x = entry.display.x_for_source(&xs, overlay.column) + row.shift;
+                if let Some(last) = self.overlay_parts(overlay, x).last() {
+                    end = end.max(last.end());
+                }
+            }
+        }
+        let x = text.origin.x + px(end - self.scroll.x as f32) + px(16.);
+        let available = text.right() - x - px(8.);
+        if x < text.origin.x || available < px(40.) {
+            return None;
+        }
+
+        let theme = &self.services.theme;
+        let color = |key, fallback| hsla(theme.color(key).ok().flatten().unwrap_or(fallback));
+        let mut label = div()
+            .id(("line-blame", line))
+            .debug_selector(|| "line-blame".to_owned())
+            .h(height)
+            .line_height(height)
+            .max_w(available)
+            .text_color(hsla(self.palette.line_number))
+            .text_size(px(self.font.line_height * 0.65))
+            .text_ellipsis()
+            .hoverable_tooltip(super::blame::tooltip(
+                commit.clone(),
+                color("editorHoverWidget.background", self.palette.background),
+                color("editorHoverWidget.foreground", self.palette.foreground),
+                color("editorHoverWidget.border", self.palette.line_number),
+            ))
+            .child(commit.label.clone())
+            .into_any_element();
+        label.layout_as_root(
+            size(AvailableSpace::MaxContent, AvailableSpace::Definite(height)),
+            window,
+            cx,
+        );
+        label.prepaint_at(point(x, y), window, cx);
+        Some(label)
     }
 
     /// 某行字素簇边界的 x：有整形结果时借用缓存，占位行按等宽近似现算。
