@@ -77,7 +77,7 @@ fn point_in(path: &str, text: &dyn TextSource, (line, col): (u32, u32)) -> Query
 }
 
 #[test]
-fn type_reference_count_matches_exact_navigation_and_hides_unavailable_results() {
+fn declaration_reference_count_matches_exact_navigation_and_hides_unavailable_results() {
     let f = fixture();
     let player = point(PLAYER_PATH, word(PLAYER_CS, "Player", 0));
     let hero = point(HERO_PATH, word(HERO_CS, "Hero", 0));
@@ -95,29 +95,29 @@ fn type_reference_count_matches_exact_navigation_and_hides_unavailable_results()
     assert!(expected > 0);
     let counts = |point: &QueryPoint| {
         f.router
-            .type_reference_counts(&point.resource, point.version, &cancel)
+            .declaration_reference_counts(&point.resource, point.version, &cancel)
             .unwrap()
     };
     let (generation, rows) = counts(&player).unwrap();
     assert_eq!(generation, refs.index_generation);
-    assert_eq!(rows.len(), 1);
-    assert_eq!(
-        (rows[0].declaration, rows[0].count),
-        (player.position, expected)
-    );
+    let count_at = |rows: &[DeclarationReferenceCount], point: &QueryPoint| {
+        rows.iter()
+            .find(|row| row.declaration == point.position)
+            .map(|row| row.count)
+    };
+    assert_eq!(count_at(&rows, &player), Some(expected));
     let (_, rows) = counts(&hero).unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!((rows[0].declaration, rows[0].count), (hero.position, 0));
+    assert_eq!(count_at(&rows, &hero), Some(0));
 
     f.semantic.mark_stale(HERO_PATH);
-    assert!(counts(&player).unwrap().1.is_empty());
+    assert_eq!(count_at(&counts(&player).unwrap().1, &player), None);
     f.semantic
         .set(None, SemanticStatus::Building { percent: None });
     assert_eq!(counts(&hero), None);
 }
 
 #[test]
-fn type_reference_counts_distinguish_same_named_types() {
+fn declaration_reference_counts_distinguish_same_named_types() {
     const PATH: &str = "Assets/Z.cs";
     const SOURCE: &str = "namespace First { class Item {} class Uses { Item field; } }\n\
 namespace Second { class Item {} }";
@@ -134,7 +134,7 @@ namespace Second { class Item {} }";
     let point = point(PATH, first_at);
     let (_, counts) = f
         .router
-        .type_reference_counts(&point.resource, point.version, &Cancellation::default())
+        .declaration_reference_counts(&point.resource, point.version, &Cancellation::default())
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -147,6 +147,70 @@ namespace Second { class Item {} }";
             (pos(second_at.0, second_at.1), 0)
         ],
     );
+}
+
+#[test]
+fn declaration_reference_counts_include_members_and_distinguish_overloads() {
+    const PATH: &str = "Assets/Z.cs";
+    const SOURCE: &str = "class Counter {
+    int field, other;
+    const int Limit = 1;
+    int Value { get; set; }
+    event System.Action Changed;
+    void Run(int amount) { field += Limit; }
+    void Run(string text) { Value++; Changed?.Invoke(); }
+    void Use() { Run(0); Run(\"a\"); Run(\"b\"); void Local() {} Local(); }
+}";
+    let symbols = [
+        ("F:Counter.field", "field", KIND_FIELD, 0, 1..2),
+        ("F:Counter.other", "other", KIND_FIELD, 0, 1..1),
+        ("F:Counter.Limit", "Limit", KIND_FIELD, 0, 1..2),
+        ("P:Counter.Value", "Value", KIND_PROPERTY, 0, 1..2),
+        ("E:Counter.Changed", "Changed", KIND_EVENT, 0, 1..2),
+        ("M:Counter.Run(System.Int32)", "Run", KIND_METHOD, 0, 2..3),
+        ("M:Counter.Run(System.String)", "Run", KIND_METHOD, 1, 3..5),
+    ];
+    let f = fixture_files(&[(PATH, SOURCE)], |index, _| {
+        for (key, name, kind, declaration, references) in &symbols {
+            let symbol = index.symbol(&format!("Game|{key}"), name, *kind, None);
+            let (line, column) = find_word(SOURCE, name, *declaration);
+            index.def(symbol, 2, line, column);
+            for nth in references.clone() {
+                let (line, column) = find_word(SOURCE, name, nth);
+                index.reference(symbol, 2, line, column);
+            }
+        }
+        let local = index.local("Local", KIND_METHOD, 2, 1);
+        let (line, column) = find_word(SOURCE, "Local", 0);
+        index.def(local, 2, line, column);
+    });
+
+    let cancel = Cancellation::default();
+    let resource = Resource::Workspace(wp(PATH));
+    let (_, counts) = f
+        .router
+        .declaration_reference_counts(&resource, Version(0), &cancel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(counts.len(), symbols.len());
+    for ((_, name, _, declaration, references), count) in symbols.into_iter().zip(&counts) {
+        let point = point(PATH, find_word(SOURCE, name, declaration));
+        assert_eq!(count.declaration, point.position);
+        assert_eq!(count.count, references.len());
+
+        let result = f
+            .router
+            .navigate_detailed(NavigationKind::References, &point, &cancel)
+            .unwrap();
+        assert_eq!(
+            count.count,
+            result
+                .value
+                .iter()
+                .filter(|target| target.role == TargetRole::Reference)
+                .count()
+        );
+    }
 }
 
 const EXACT: u8 = 0;

@@ -79,11 +79,15 @@ struct Project {
 
 impl Project {
     fn new() -> Self {
+        Self::with_index(SRC, build_index(SRC))
+    }
+
+    fn with_index(source: &str, index: TestIndex) -> Self {
         let folder = tempfile::tempdir().unwrap();
         std::fs::create_dir(folder.path().join("Assets")).unwrap();
-        std::fs::write(folder.path().join(PATH), SRC).unwrap();
+        std::fs::write(folder.path().join(PATH), source).unwrap();
         let file = folder.path().join("index.idx");
-        build_index(SRC).write(&file).unwrap();
+        index.write(&file).unwrap();
         let index = Arc::new(CsIndex::open(&file).unwrap());
         Self { folder, index }
     }
@@ -657,15 +661,15 @@ fn csharp_reference_count_is_hidden_until_ready_and_opens_peek_on_click(cx: &mut
 
     let (line, declaration_column) = find_word(SRC, "Unit", 0);
     let bounds = code.update(cx, |code, _| {
-        let lenses = code.visible_reference_lenses();
-        assert_eq!(lenses.len(), 1);
-        assert_eq!(&*lenses[0].label, "0 个引用");
-        assert_eq!(
-            lenses[0].declaration.column.0,
-            u64::from(declaration_column)
-        );
+        let lens = code
+            .visible_reference_lenses()
+            .iter()
+            .find(|lens| lens.line == u64::from(line))
+            .unwrap();
+        assert_eq!(&*lens.label, "0 个引用");
+        assert_eq!(lens.declaration.column.0, u64::from(declaration_column));
         let bounds = code.reference_lens_bounds(u64::from(line)).unwrap();
-        let declaration = lenses[0].declaration;
+        let declaration = lens.declaration;
         let declaration = code.point_for_position(declaration).unwrap();
         assert!(bounds.origin.y < declaration.y);
         bounds
@@ -699,8 +703,8 @@ fn csharp_reference_count_is_hidden_until_ready_and_opens_peek_on_click(cx: &mut
         .iter()
         .position(|symbol| symbol.key == "Game|T:Game.Unit")
         .unwrap() as u32;
-    let (line, column) = find_word(USAGE, "Unit", 0);
-    updated.reference(unit, usage, line, column);
+    let (usage_line, column) = find_word(USAGE, "Unit", 0);
+    updated.reference(unit, usage, usage_line, column);
     let updated_path = project.folder.path().join("updated.idx");
     updated.write(&updated_path).unwrap();
     let updated = ManualSemantic::ready(Arc::new(CsIndex::open(&updated_path).unwrap()));
@@ -717,10 +721,90 @@ fn csharp_reference_count_is_hidden_until_ready_and_opens_peek_on_click(cx: &mut
     assert!(code.read_with(cx, |code, _| {
         code.visible_reference_lenses()
             .iter()
-            .any(|lens| &*lens.label == "1 个引用")
+            .any(|lens| lens.line == u64::from(line) && &*lens.label == "1 个引用")
     }));
 
     view.update(cx, |workbench, cx| workbench.attach_semantic(None, cx));
     refresh(cx);
     assert!(code.read_with(cx, |code, _| code.visible_reference_lenses().is_empty()));
+}
+
+#[gpui::test]
+fn csharp_reference_count_aligns_with_nested_declarations_and_opens_each_member(
+    cx: &mut TestAppContext,
+) {
+    let source = format!(
+        "class Outer\n{{\n    class Inner\n    {{\n\t\tint First, Second;\n\t\tvoid Use() {{ First = 1; Second = 2; Second = 3; }}\n    }}\n}}\n// {}",
+        "x".repeat(256)
+    );
+    let mut index = TestIndex::default();
+    let file = index.file(PATH, hash_bytes(source.as_bytes()));
+    for (key, name, kind, references) in [
+        ("T:Outer.Inner", "Inner", KIND_TYPE, 0),
+        ("F:Outer.Inner.First", "First", KIND_FIELD, 1),
+        ("F:Outer.Inner.Second", "Second", KIND_FIELD, 2),
+    ] {
+        let symbol = index.symbol(&format!("Game|{key}"), name, kind, None);
+        let (line, column) = find_word(&source, name, 0);
+        index.def(symbol, file, line, column);
+        for nth in 1..=references {
+            let (line, column) = find_word(&source, name, nth);
+            index.reference(symbol, file, line, column);
+        }
+    }
+    let project = Project::with_index(&source, index);
+    let (view, cx) = project.open(cx);
+    open_file(&view, PATH, cx);
+    let code = view.read_with(cx, |workbench, _| workbench.code_view().clone());
+
+    let position = |line, column| Position {
+        line: rove_base::Line(line),
+        column: rove_base::Utf8Column(column),
+    };
+    let inner = position(2, 4);
+    let field = position(4, 2);
+    let first_selector = "reference-lens-1-false-4-0";
+    let second_selector = "reference-lens-1-false-4-1";
+    let inner_selector = "reference-lens-1-false-2-0";
+
+    let verify_alignment = |cx: &mut VisualTestContext| {
+        for (at, selector) in [(inner, inner_selector), (field, first_selector)] {
+            let declaration = code.update(cx, |code, _| code.point_for_position(at).unwrap());
+            let lens = cx.debug_bounds(selector).expect("painted reference count");
+            assert_eq!(lens.origin.x, declaration.x);
+            assert!(lens.origin.y < declaration.y);
+        }
+    };
+    verify_alignment(cx);
+    let initial_x = cx.debug_bounds(first_selector).unwrap().origin.x;
+
+    code.update(cx, |code, cx| {
+        let mut scroll = code.scroll_position();
+        scroll.x = 14.0;
+        code.set_scroll_position(scroll, false, cx);
+    });
+    refresh(cx);
+    verify_alignment(cx);
+    assert_eq!(
+        cx.debug_bounds(first_selector).unwrap().origin.x,
+        initial_x - gpui::px(14.0)
+    );
+
+    for (selector, symbol, total) in [(first_selector, "First", 2), (second_selector, "Second", 3)]
+    {
+        let bounds = cx.debug_bounds(selector).unwrap();
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        refresh(cx);
+        let peek = view.read_with(cx, |workbench, _| {
+            workbench
+                .peek_widget(workbench.editor.focused, false)
+                .unwrap()
+        });
+        peek.read_with(cx, |peek, _| {
+            assert_eq!(peek.results().unwrap().total(), total);
+            assert_eq!(peek.title_text().0, format!("{symbol} — {total} 个位置"));
+        });
+        cx.simulate_keystrokes("escape");
+        refresh(cx);
+    }
 }
