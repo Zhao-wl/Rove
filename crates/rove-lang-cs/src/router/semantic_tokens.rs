@@ -206,11 +206,35 @@ impl CsRouter {
         self.semantic.snapshot().map(|snapshot| snapshot.generation)
     }
 
+    /// Query against the exact text snapshot displayed by a read-only preview.
+    pub fn semantic_preview_tokens(
+        &self,
+        document: &rove_buffer::Document,
+        cancel: &Cancellation,
+    ) -> Result<QueryResult<Arc<[SemanticToken]>>> {
+        self.semantic_tokens_for(
+            &document.resource,
+            document.text.version(),
+            Some(document),
+            cancel,
+        )
+    }
+
     /// 语义 token 的入口（契约实现见 `CsQueries::semantic_tokens`）。
     pub(super) fn semantic_tokens_impl(
         &self,
         resource: &Resource,
         version: Version,
+        cancel: &Cancellation,
+    ) -> Result<QueryResult<Arc<[SemanticToken]>>> {
+        self.semantic_tokens_for(resource, version, None, cancel)
+    }
+
+    fn semantic_tokens_for(
+        &self,
+        resource: &Resource,
+        version: Version,
+        preview: Option<&rove_buffer::Document>,
         cancel: &Cancellation,
     ) -> Result<QueryResult<Arc<[SemanticToken]>>> {
         cancel.check()?;
@@ -220,7 +244,9 @@ impl CsRouter {
             return Err(Error::Unsupported);
         }
         let doc = self.buffers.get(&rel);
-        if doc.as_ref().is_some_and(|d| d.version != version) {
+        if doc.as_ref().is_some_and(|d| {
+            d.version != version || preview.is_some_and(|p| !Arc::ptr_eq(&d.text, &p.text))
+        }) {
             return Err(Error::Stale);
         }
         let snap = self.semantic.snapshot().ok_or(Error::NotReady)?;
@@ -245,7 +271,20 @@ impl CsRouter {
         };
         let has_stale = doc.is_none() && self.semantic.has_stale();
         let state = self.file_state(index, id, &rel, doc.as_ref(), has_stale);
-        if matches!(state, FileState::Diverged) {
+        let preview_unindexed = match preview {
+            Some(p) if doc.is_none() && !matches!(state, FileState::Diverged) => {
+                let bytes = rove_buffer::save::encode(
+                    &*p.text,
+                    &p.metadata.encoding,
+                    p.metadata.bom,
+                    rove_buffer::save::Unencodable::Reject,
+                )
+                .ok();
+                bytes.as_deref().map(buffers::hash_bytes) != index.file_hash(id) || bytes.is_none()
+            }
+            _ => false,
+        };
+        if matches!(state, FileState::Diverged) || preview_unindexed {
             // 位置无法映射：整份文件退回纯语法高亮。
             return Ok(result(
                 Vec::new(),
@@ -253,7 +292,14 @@ impl CsRouter {
                 Some(ApproximationReason::ModifiedRegion),
             ));
         }
-        let Some(facts) = self.file_facts(&rel, doc.as_ref(), version) else {
+        let facts = match preview {
+            // Versions can be reused by different read-only opens of the same path.
+            // Parse the actual snapshot instead of using the path/version cache.
+            Some(p) => L0File::parse(buffers::read_all(&*p.text)?)
+                .map(|file| Arc::new(FileFacts::from_tree(file.tree(), &file.text))),
+            None => self.file_facts(&rel, doc.as_ref(), version),
+        };
+        let Some(facts) = facts else {
             return Ok(result(
                 Vec::new(),
                 Precision::Approximate,

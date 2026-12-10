@@ -1394,6 +1394,8 @@ WebView2 的回调只往通道里送 `BackendEvent`，由窗口的前台任务�
 和相应的内联数据。WebView2 只为本地盘符建立文件主机映射，对外部资源请求直接返回 403。真实 Windows 探针验证
 旧设置为 `true` 时的首次打开、重新渲染、切换，以及本地图片、Mermaid 和公式渲染。
 
+**v0.5 双栏预览（#305）**：同组标签复用 WebView2，分屏按可见组创建控制器，独立保存文档、滚动位置和渲染代次。后台消息按实例标识投递，局部浮层分别与各栏的逻辑像素边界求交。额外分屏关闭最后一个预览时释放控制器，主实例沿用空闲计时。以 `ROVE_MARKDOWN_SPLIT_PROBE=1` 运行 `markdown_probe`，可记录单栏、双栏和关闭后的进程与内存数据。
+
 ## 39. 着色黄金测试（#11）
 
 位置：数据在 `tests/golden/`（VS Code `vscode-colorize-tests` 的 `colorize-fixtures/` 与

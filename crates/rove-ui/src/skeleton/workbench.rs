@@ -89,6 +89,7 @@ mod nav_host;
 // #59：C# 语义着色与不生效预处理置灰的装配。
 #[cfg(test)]
 mod nav_tests;
+mod reference_lens_host;
 mod semantic_host;
 #[cfg(test)]
 mod semantic_tests;
@@ -311,6 +312,7 @@ pub struct Workbench {
     editing: edit_host::Editing,
     /// #29：窗口唯一的 Markdown 预览实例与状态（见 `markdown_host.rs`）。
     markdown: markdown_host::MarkdownPreview,
+    markdown_groups: markdown_host::MarkdownGroups,
     images: image_host::ImagePanels,
     /// #28：欢迎页、最近打开与首选项入口（见 `welcome_host.rs`）。
     welcome: welcome_host::Welcome,
@@ -333,6 +335,7 @@ pub struct Workbench {
     pub(super) pending_cursors: Option<(Resource, Vec<rove_base::TextRange>)>,
     /// #60：侧边「引用」视图的结果、历史与面板列表（见 `references_host.rs`）。
     references: references_host::References,
+    reference_lenses: reference_lens_host::ReferenceLenses,
     /// #76：「关于」对话框的状态（见 `about_host.rs`）。
     about: about_host::About,
     /// #149：自动更新服务与调度（见 `update_host.rs`）。
@@ -592,6 +595,7 @@ impl Workbench {
             metadata,
             editing: edit_host::Editing::new(files),
             markdown: Default::default(),
+            markdown_groups: Default::default(),
             images: Default::default(),
             welcome: welcome_host::Welcome::new(&store_for_welcome),
             settings_view: None,
@@ -609,6 +613,7 @@ impl Workbench {
             hotexit: Default::default(),
             pending_cursors: None,
             references: Default::default(),
+            reference_lenses: Default::default(),
         };
         // #24：快速打开、命令面板与转到行已实现：菜单与命令中心据此显示。
         for (id, _, _) in crate::quick_access::registry::COMMANDS {
@@ -1453,6 +1458,7 @@ impl Workbench {
         }
         // #59：换了文档 / 换了版本 / 索引换代都要重新判定语义着色（关闭时不发查询）。
         self.refresh_semantic(cx);
+        self.sync_reference_lenses(cx);
     }
 
     /// 把活动标签载入代码视图；返回是否应用了“打开时的定位”（#52 的多光标跟在它后面）。
@@ -1843,6 +1849,16 @@ impl Workbench {
                             view.update_feedback_action(&key, &action, cx)
                         })
                         .is_err()
+                    {
+                        break;
+                    }
+                    continue;
+                }
+                if key.as_ref() == basket_host::CLOSE_SAVE_FAILURE {
+                    if action.as_ref() == basket_host::DISCARD_ON_CLOSE
+                        && this
+                            .update(cx, |view, cx| view.discard_basket_and_close_window(cx))
+                            .is_err()
                     {
                         break;
                     }

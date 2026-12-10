@@ -242,13 +242,17 @@ fn edit_range(mut range: TreeRange, patch: &InputEdit) -> TreeRange {
     range
 }
 
-/// Parts with the captures taken while their trees were hot, sorted for assembly, and
-/// the byte range those captures cover.
-pub(super) type Parsed = (Parts, Vec<Capture>, Range<usize>);
+pub(super) struct Captures {
+    pub(super) highlights: Vec<Capture>,
+    pub(super) covered: Range<usize>,
+    pub(super) folds: Vec<Range<usize>>,
+}
 
-/// Parse and capture each part on the worker that parsed it, while its tree is hot.
-/// `wanted` limits the capture step to the parts that reach into it (visible-first);
-/// `None` captures the whole document.
+pub(super) type Parsed = (Parts, Captures);
+
+/// Parse and collect highlights and folds on the same worker while its tree is hot.
+/// `wanted` limits highlight captures to the visible byte range; folding covers
+/// the whole document.
 pub(super) fn try_parse(
     source: &Source,
     pool: Option<&WorkerPool>,
@@ -278,43 +282,50 @@ fn parse_parts(
     let Some(layout) = scan(text.as_bytes(), work)? else {
         return Ok(None);
     };
-    let Some(plan) = plan(text.as_bytes(), &layout, workers * PARTS_PER_WORKER) else {
+    let parts_per_worker = if cfg!(rove_native_csharp) && workers <= 4 {
+        8
+    } else {
+        PARTS_PER_WORKER
+    };
+    let Some(plan) = plan(text.as_bytes(), &layout, workers * parts_per_worker) else {
         return Ok(None);
     };
     let container = layout.container;
-    let interesting = |span: &Range<usize>| match &wanted {
-        Some(wanted) => span.start < wanted.end && wanted.start < span.end,
-        None => true,
-    };
+    let len = source.len();
+    let fold_span = 0..len;
+    // Tree-sitter counts LF, whereas RopeText also counts a lone CR.
+    let prune_single_line = memchr::memchr_iter(b'\r', text.as_bytes())
+        .all(|offset| text.as_bytes().get(offset + 1) == Some(&b'\n'));
+    let covered = wanted.map_or(0..len, |range| range.start.min(len)..range.end.min(len));
     let parsed = parallel_map(&plan.chunks, workers, |chunk| {
         let tree = Grammar::Csharp.parse_ranges(source, &chunk.included, None, work)?;
         if !is_independent(&tree, plan.header_end, plan.footer_start, container) {
             return Ok(None);
         }
         let mut captures = Vec::new();
-        if interesting(&chunk.span) {
-            Grammar::Csharp.capture(&tree, source, chunk.span.clone(), &mut captures, work)?;
+        let scan = covered.start.max(chunk.span.start)..covered.end.min(chunk.span.end);
+        if !scan.is_empty() {
+            Grammar::Csharp.capture(&tree, source, scan, &mut captures, work)?;
             captures.retain(|capture| chunk.span.contains(&capture.start));
             sort_captures(&mut captures);
         }
-        Ok(Some((tree, captures)))
+        let mut folds = Vec::new();
+        if !super::folds::csharp_nodes(&tree, &fold_span, &mut folds, work, prune_single_line)? {
+            Grammar::Csharp.fold_nodes(&tree, source, fold_span.clone(), &mut folds, work)?;
+        }
+        Ok(Some((tree, captures, folds)))
     })?;
     let mut parts = Vec::with_capacity(parsed.len());
-    let mut all = Vec::with_capacity(parsed.iter().flatten().map(|(_, c)| c.len()).sum());
-    let mut covered: Option<Range<usize>> = None;
+    let mut highlights = Vec::with_capacity(parsed.iter().flatten().map(|(_, c, _)| c.len()).sum());
+    let mut folds = Vec::with_capacity(parsed.iter().flatten().map(|(_, _, f)| f.len()).sum());
     for (chunk, parsed) in plan.chunks.into_iter().zip(parsed) {
-        let Some((tree, captures)) = parsed else {
+        let Some((tree, captures, part_folds)) = parsed else {
             return Ok(None);
         };
-        // Parts are disjoint and ordered, so the concatenation stays sorted, and the
-        // captured parts that reach into `wanted` form one contiguous range.
-        if interesting(&chunk.span) {
-            all.extend(captures);
-            covered = Some(match covered {
-                Some(range) => range.start..chunk.span.end,
-                None => chunk.span.clone(),
-            });
-        }
+        // Shared container nodes may repeat between parts; the snapshot deduplicates them.
+        folds.extend(part_folds);
+        // Parts are disjoint and ordered, so concatenation keeps captures sorted.
+        highlights.extend(captures);
         parts.push(Part {
             span: chunk.span,
             included: chunk.included,
@@ -328,8 +339,11 @@ fn parse_parts(
             container,
             parts,
         },
-        all,
-        covered.unwrap_or(0..0),
+        Captures {
+            highlights,
+            covered,
+            folds,
+        },
     )))
 }
 

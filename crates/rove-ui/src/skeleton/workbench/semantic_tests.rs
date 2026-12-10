@@ -625,3 +625,102 @@ fn a_large_document_switches_semantic_highlighting_off(cx: &mut TestAppContext) 
     // 关闭原因有登记过的界面字符串。
     assert!(!Feature::SemanticHighlighting.label_key().is_empty());
 }
+
+#[gpui::test]
+fn csharp_reference_count_is_hidden_until_ready_and_opens_peek_on_click(cx: &mut TestAppContext) {
+    let project = Project::new();
+    let root = project.folder.path().to_path_buf();
+    let (view, cx) = cx.add_window_view(|_, cx| Workbench::new(root, Instant::now(), cx));
+    open_file(&view, PATH, cx);
+
+    assert!(view.read_with(cx, |workbench, _| {
+        workbench
+            .theme
+            .color("editorCodeLens.foreground")
+            .unwrap()
+            .is_some()
+    }));
+    let code = view.read_with(cx, |workbench, _| workbench.code_view().clone());
+    assert!(code.read_with(cx, |code, _| code.visible_reference_lenses().is_empty()));
+
+    let semantic = Arc::new(ManualSemantic::ready(project.index.clone()));
+    view.update(cx, |workbench, cx| {
+        workbench.attach_semantic(Some(semantic.clone()), cx)
+    });
+    cx.run_until_parked();
+    assert!(code.read_with(cx, |code, _| {
+        code.visible_reference_lenses()
+            .iter()
+            .any(|lens| &*lens.label == "0 个引用")
+    }));
+    refresh(cx);
+
+    let (line, declaration_column) = find_word(SRC, "Unit", 0);
+    let bounds = code.update(cx, |code, _| {
+        let lenses = code.visible_reference_lenses();
+        assert_eq!(lenses.len(), 1);
+        assert_eq!(&*lenses[0].label, "0 个引用");
+        assert_eq!(
+            lenses[0].declaration.column.0,
+            u64::from(declaration_column)
+        );
+        let bounds = code.reference_lens_bounds(u64::from(line)).unwrap();
+        let declaration = lenses[0].declaration;
+        let declaration = code.point_for_position(declaration).unwrap();
+        assert!(bounds.origin.y < declaration.y);
+        bounds
+    });
+
+    let click = gpui::point(bounds.origin.x + gpui::px(12.0), bounds.center().y);
+    cx.simulate_click(click, gpui::Modifiers::none());
+    cx.run_until_parked();
+    refresh(cx);
+    let widget = view.read_with(cx, |workbench, _| {
+        workbench
+            .peek_widget(workbench.editor.focused, false)
+            .expect("clicked reference peek")
+    });
+    widget.read_with(cx, |peek, _| {
+        let results = peek.results().expect("exact peek results");
+        assert_eq!(results.total(), 1);
+        assert_eq!(peek.title_text(), ("Unit — 1 个位置".into(), None));
+        assert_eq!(
+            results.items[0].role,
+            rove_lang_cs::router::TargetRole::Definition
+        );
+    });
+
+    // 增量索引可以只换覆盖层，已打开的声明和基础代次都不变。
+    const USAGE: &str = "class Uses { Game.Unit field; }";
+    let mut updated = build_index(SRC);
+    let usage = updated.file("Assets/Usage.cs", hash_bytes(USAGE.as_bytes()));
+    let unit = updated
+        .symbols
+        .iter()
+        .position(|symbol| symbol.key == "Game|T:Game.Unit")
+        .unwrap() as u32;
+    let (line, column) = find_word(USAGE, "Unit", 0);
+    updated.reference(unit, usage, line, column);
+    let updated_path = project.folder.path().join("updated.idx");
+    updated.write(&updated_path).unwrap();
+    let updated = ManualSemantic::ready(Arc::new(CsIndex::open(&updated_path).unwrap()));
+    view.update(cx, |workbench, cx| {
+        let before = workbench.cs_router().semantic_generation();
+        semantic.set(updated.snapshot(), updated.status());
+        assert_eq!(workbench.cs_router().semantic_generation(), before);
+        let mut status = workbench.index.status().clone();
+        status.state = rove_lang_cs::lifecycle::IndexState::Ready;
+        status.revision += 1;
+        workbench.index_status_changed(0, status, cx);
+    });
+    refresh(cx);
+    assert!(code.read_with(cx, |code, _| {
+        code.visible_reference_lenses()
+            .iter()
+            .any(|lens| &*lens.label == "1 个引用")
+    }));
+
+    view.update(cx, |workbench, cx| workbench.attach_semantic(None, cx));
+    refresh(cx);
+    assert!(code.read_with(cx, |code, _| code.visible_reference_lenses().is_empty()));
+}

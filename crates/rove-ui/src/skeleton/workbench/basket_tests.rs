@@ -509,6 +509,55 @@ fn close_flush_retries_the_same_basket_revision_after_a_read_lock(cx: &mut TestA
     cx.run_until_parked();
     assert!(store.load().introduction.is_empty());
     drop(blocker);
-    cx.update(|app| view.update(app, |view, _| view.flush_basket()));
+    cx.update(|app| view.update(app, |view, _| view.flush_basket().unwrap()));
+    assert_eq!(store.load().introduction, "unsaved revision");
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn close_reports_a_persistent_basket_publication_lock(cx: &mut TestAppContext) {
+    use super::basket_host::BasketTestStateRoot;
+    use crate::context_basket::{model::Basket, persistence::BasketStore};
+    use std::{fs::File, os::windows::fs::OpenOptionsExt};
+    use windows::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let store = BasketStore::with_base(Some(state.path().into()), root.path());
+    store.save(&Basket::default()).unwrap();
+    cx.update(|app| app.set_global(BasketTestStateRoot(state.path().into())));
+    let view = cx
+        .add_window_view(|_, cx| Workbench::new(root.path().into(), Instant::now(), cx))
+        .0;
+    cx.run_until_parked();
+    let blocker = File::options()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0)
+        .open(store.state_path().unwrap().with_extension("publish.lock"))
+        .unwrap();
+
+    cx.update(|app| {
+        view.update(app, |view, cx| {
+            view.basket.contents.introduction = "unsaved revision".into();
+            assert!(view.basket_changed(cx));
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|app| {
+        view.update(app, |view, cx| {
+            assert!(!view.request_window_close(cx));
+            let modal = view.shell.feedback.modal().expect("save failure modal");
+            assert_eq!(modal.key.as_ref(), super::basket_host::CLOSE_SAVE_FAILURE);
+            assert!(modal
+                .actions
+                .iter()
+                .any(|action| action.id.as_ref() == super::basket_host::DISCARD_ON_CLOSE));
+        })
+    });
+    assert!(store.load().introduction.is_empty());
+    drop(blocker);
+    cx.update(|app| view.update(app, |view, cx| assert!(view.request_window_close(cx))));
     assert_eq!(store.load().introduction, "unsaved revision");
 }

@@ -454,6 +454,7 @@ impl Workbench {
             self.nav.semantic.snapshot().map(|s| s.generation),
             self.nav.semantic.status(),
         );
+        self.sync_reference_lenses(cx);
         if self.nav.semantic_key == Some(key) {
             return;
         }
@@ -564,8 +565,9 @@ impl Workbench {
                 if !reloaded {
                     states.opened(&buffer.path, buffer.text.clone(), hash);
                 }
-                // A semantic request waiting for this buffer version can now run.
+                // 缓冲区版本登记后，等待该版本的语义着色和引用计数可以发起查询。
                 view.refresh_semantic(cx);
+                view.sync_reference_lenses(cx);
                 // 登记前的高亮可能来自“未打开文件”的路径：刷新一次。
                 let slots: Vec<_> = view.nav.slots.keys().copied().collect();
                 for (group, secondary) in slots {

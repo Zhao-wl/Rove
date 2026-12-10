@@ -20,6 +20,9 @@ use tree_sitter::{Language, Tree};
 /// 行区间：首行与不含的末行，和 [`Fold::lines`] 同义。
 pub(super) type Rows = (u64, u64);
 
+#[cfg(rove_native_csharp)]
+mod native;
+
 static CSHARP_FOLD_KINDS: LazyLock<Option<Vec<bool>>> =
     LazyLock::new(|| single_node_fold_kinds(include_str!("queries/csharp/folds.scm")));
 
@@ -54,6 +57,7 @@ pub(super) fn csharp_nodes(
     scan: &Range<usize>,
     output: &mut Vec<Range<usize>>,
     work: &Work<'_>,
+    prune_single_line: bool,
 ) -> Result<bool> {
     let root = tree.root_node();
     if scan.is_empty()
@@ -67,6 +71,10 @@ pub(super) fn csharp_nodes(
         return Ok(false);
     };
 
+    #[cfg(rove_native_csharp)]
+    if prune_single_line && native::collect(root, kinds, output, work)? {
+        return Ok(true);
+    }
     work.check()?;
     let mut cursor = root.walk();
     let mut steps = 0u32;
@@ -79,7 +87,12 @@ pub(super) fn csharp_nodes(
         if kinds.get(node.kind_id() as usize).copied().unwrap_or(false) {
             output.push(node.byte_range());
         }
-        if cursor.goto_first_child() {
+        // A single-line subtree cannot produce a visible fold. The partition
+        // caller opts in only when parser and buffer recognize the same newlines.
+        let descend = !prune_single_line
+            || node.child_count() < 2
+            || node.start_position().row != node.end_position().row;
+        if descend && cursor.goto_first_child() {
             continue;
         }
         while !cursor.goto_next_sibling() {

@@ -4,7 +4,7 @@
 //! 所以滚动位置一律用 **f64 的“虚拟行”** 表示：`top = 3.25` 表示视口顶边在第 3 行往下 1/4 行处。
 //! 上内边距、行下方嵌入区域（view zone）也折算成虚拟行；只有最终落到屏幕上的相对坐标才转成 f32。
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::OnceLock};
 
 /// 视口顶边对齐方式（滚动定位接口）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,11 +23,14 @@ pub enum Reveal {
 #[derive(Clone, Debug, Default)]
 pub struct ViewZones {
     zones: BTreeMap<u64, f64>,
+    prefix: OnceLock<Vec<(u64, f64)>>,
+    leading: f64,
 }
 
 impl ViewZones {
     /// 设置（或以 0 删除）某行下方的嵌入高度，单位像素。
     pub fn set(&mut self, after: u64, height: f64) {
+        self.prefix.take();
         if height > 0.0 {
             self.zones.insert(after, height);
         } else {
@@ -38,17 +41,47 @@ impl ViewZones {
         self.zones.get(&after).copied().unwrap_or(0.0)
     }
     pub fn is_empty(&self) -> bool {
-        self.zones.is_empty()
+        self.leading == 0.0 && self.zones.is_empty()
+    }
+
+    pub(crate) fn set_leading(&mut self, height: f64) {
+        self.leading = height;
     }
     pub fn iter(&self) -> impl Iterator<Item = (u64, f64)> + '_ {
         self.zones.iter().map(|(k, v)| (*k, *v))
     }
-    /// 第 `line` 行之前所有嵌入区域的高度和（像素）。O(区域数)，区域只有寥寥几个。
+    /// 第 `line` 行之前所有嵌入区域的高度和（像素）。
     pub fn before(&self, line: u64) -> f64 {
-        self.zones.range(..line).map(|(_, h)| h).sum()
+        if self.zones.len() <= 4 {
+            return self.leading
+                + self
+                    .zones
+                    .range(..line)
+                    .map(|(_, height)| height)
+                    .sum::<f64>();
+        }
+        let prefix = self.prefix();
+        let i = prefix.partition_point(|(after, _)| *after < line);
+        self.leading + i.checked_sub(1).map_or(0.0, |previous| prefix[previous].1)
     }
+
     pub fn total(&self) -> f64 {
-        self.zones.values().sum()
+        if self.zones.len() <= 4 {
+            return self.leading + self.zones.values().sum::<f64>();
+        }
+        self.leading + self.prefix().last().map_or(0.0, |(_, total)| *total)
+    }
+
+    fn prefix(&self) -> &[(u64, f64)] {
+        self.prefix.get_or_init(|| {
+            let mut total = 0.0;
+            self.iter()
+                .map(|(after, height)| {
+                    total += height;
+                    (after, total)
+                })
+                .collect()
+        })
     }
 }
 
@@ -90,6 +123,45 @@ impl Metrics {
     pub fn line_top(&self, line: u64, zones: &ViewZones) -> f64 {
         (self.padding_top + zones.before(line)) / self.line_height + line as f64
     }
+    /// 虚拟行坐标所在的视觉行。落在嵌入区域时取该区域之前的行。
+    pub(crate) fn line_at(&self, coord: f64, zones: &ViewZones) -> u64 {
+        let last = self.line_count.saturating_sub(1);
+        let unpadded = coord - self.padding_top / self.line_height;
+        if zones.is_empty() {
+            return (unpadded.floor().max(0.0) as u64).min(last);
+        }
+
+        if zones.zones.len() <= 4 {
+            // 常见的速览和结构标记只有几块区域，沿用短距离修正。
+            let mut first = ((coord - (self.padding_top + zones.total()) / self.line_height)
+                .floor()
+                .max(0.0) as u64)
+                .min(last);
+            while first < last && self.line_top(first + 1, zones) <= coord {
+                first += 1;
+            }
+            while first > 0 && self.line_top(first, zones) > coord {
+                first -= 1;
+            }
+            return first;
+        }
+
+        let floor = (unpadded - zones.total() / self.line_height).floor();
+        let mut low = (floor.max(0.0) as u64).min(last);
+        let mut high = (coord.floor().max(0.0) as u64).min(last);
+        while low < high {
+            let distance = high - low;
+            let mid = high - distance / 2;
+            if self.line_top(mid, zones) <= coord {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        low
+    }
+
+    /// 内容总高度（虚拟行）。
     /// 内容总高度（虚拟行）。
     pub fn total_lines(&self, zones: &ViewZones) -> f64 {
         let mut total = (self.padding_top + self.padding_bottom + zones.total()) / self.line_height
@@ -129,26 +201,8 @@ impl ScrollPosition {
 
     /// 视口内第一行（整数行号）与该行顶边相对视口顶边的像素偏移（≤ 0）。
     pub fn first_visible(&self, m: &Metrics, zones: &ViewZones) -> (u64, f64) {
-        let lh = m.line_height;
-        if zones.is_empty() {
-            let line_coord = self.top - m.padding_top / lh;
-            let first = line_coord.floor().max(0.0);
-            let first = (first as u64).min(m.line_count.saturating_sub(1));
-            let y = (m.line_top(first, zones) - self.top) * lh;
-            return (first, y);
-        }
-        // 带嵌入区域时从估计值向前修正（区域数很少，这里最多走几步）。
-        let mut first = ((self.top - (m.padding_top + zones.total()) / lh)
-            .floor()
-            .max(0.0) as u64)
-            .min(m.line_count.saturating_sub(1));
-        while first + 1 < m.line_count && m.line_top(first + 1, zones) + 0.0 <= self.top {
-            first += 1;
-        }
-        while first > 0 && m.line_top(first, zones) > self.top {
-            first -= 1;
-        }
-        (first, (m.line_top(first, zones) - self.top) * lh)
+        let first = m.line_at(self.top, zones);
+        (first, (m.line_top(first, zones) - self.top) * m.line_height)
     }
 
     /// 让 `line` 进入视口（按 `reveal` 策略）；`surrounding` 是 `cursorSurroundingLines`。
@@ -287,12 +341,7 @@ pub fn line_for_track_y(track: f64, y: f64, m: &Metrics, zones: &ViewZones) -> u
         return 0;
     }
     let coord = (y / track).clamp(0.0, 1.0) * total;
-    let line = (coord - (m.padding_top + zones.total()) / m.line_height).max(0.0);
-    let mut l = (line.floor() as u64).min(m.line_count.saturating_sub(1));
-    while l + 1 < m.line_count && m.line_top(l + 1, zones) <= coord {
-        l += 1;
-    }
-    l
+    m.line_at(coord, zones)
 }
 
 /// 平滑滚动（`editor.smoothScrolling`）：VS Code 的动画时长 125 ms，三次缓出。
@@ -381,6 +430,33 @@ mod tests {
         assert_eq!(p.reveal_line(0, Reveal::Center, 0, &m, &z).top, 0.0);
         // surrounding 超过半屏时收缩
         assert_eq!(p.reveal_line(200, Reveal::Nearest, 1000, &m, &z).top, 190.0);
+    }
+
+    #[test]
+    fn many_view_zones_keep_line_lookup_and_prefix_updates_exact() {
+        let mut m = metrics(10_000);
+        m.padding_top = 4.0;
+        let mut zones = ViewZones::default();
+        for after in (0..10_000).step_by(5) {
+            zones.set(after, 12.0);
+        }
+
+        assert_eq!(zones.before(5), 12.0);
+        assert_eq!(zones.before(6), 24.0);
+        for line in [0, 1, 5, 2_555, 9_999] {
+            let top = m.line_top(line, &zones);
+            assert_eq!(m.line_at(top, &zones), line);
+            if line > 0 {
+                assert_eq!(m.line_at(top - 0.01, &zones), line - 1);
+            }
+        }
+        zones.set(5, 0.0);
+        assert_eq!(zones.before(6), 12.0);
+        assert_eq!(zones.total(), 1_999.0 * 12.0);
+        zones.set_leading(12.0);
+        assert_eq!(zones.before(0), 12.0);
+        assert_eq!(zones.total(), 2_000.0 * 12.0);
+        assert_eq!(m.line_at(0.0, &zones), 0);
     }
 
     #[test]

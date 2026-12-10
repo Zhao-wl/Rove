@@ -18,6 +18,7 @@ use super::source::{self, Loaded, PeekQueries};
 use super::zone::zone_overlay;
 use crate::code_view::{
     decorations::{DecorationProvider, InlineDecoration, LineDecorations, TextStyle},
+    semantic::SemanticStyles,
     view::{hsla, TextDoubleClicked},
     CodeView, CodeViewServices, Reveal, Selection,
 };
@@ -37,9 +38,12 @@ use rove_base::{Cancellation, Events, Resource, Result, TextRange, Version};
 use rove_buffer::{Document, Documents, ReadOnlyReason, RopeText, TextSource};
 use rove_config::Settings;
 use rove_i18n::{Message, Strings};
-use rove_lang_cs::query::{Hover, Precision, QueryPoint};
+use rove_lang_cs::{
+    query::{Hover, Precision, QueryPoint},
+    router::CsRouter,
+};
 use rove_syntax::SyntaxService;
-use rove_theme::{Color, Theme, ThemeKind, TokenStyle};
+use rove_theme::{Color, ResolvedTheme, Theme, ThemeKind, TokenStyle};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -293,6 +297,10 @@ pub struct PeekWidget {
     /// 预览文档（只在显示时持有，关闭窗口即释放）。
     document: Option<Arc<Document>>,
     preview_generation: u64,
+    semantic: Option<(Arc<CsRouter>, Arc<ResolvedTheme>)>,
+    semantic_cancel: Cancellation,
+    #[cfg(test)]
+    semantic_result_pause: Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>>,
     current: Option<usize>,
     /// 跳到的结果所在文件还没读片段：读好后再把树的焦点放上去。
     pending_focus: Option<usize>,
@@ -312,6 +320,7 @@ impl EventEmitter<PeekEvent> for PeekWidget {}
 impl Drop for PeekWidget {
     fn drop(&mut self) {
         self.cancel.cancel();
+        self.semantic_cancel.cancel();
     }
 }
 
@@ -394,6 +403,10 @@ impl PeekWidget {
             shown: None,
             document: None,
             preview_generation: 0,
+            semantic: None,
+            semantic_cancel: Cancellation::default(),
+            #[cfg(test)]
+            semantic_result_pause: None,
             current: None,
             pending_focus: None,
             line_height,
@@ -1043,6 +1056,7 @@ impl PeekWidget {
             p.set_text(Some(text.clone()), false, cx);
             p.set_language(Some(language.clone()), cx);
         });
+        self.refresh_preview_semantic(cx);
         // 预览走与主编辑器相同的语法着色路径（同一个 tree-sitter 服务、同一个主题）。
         let analysis = self
             .services
@@ -1055,6 +1069,82 @@ impl PeekWidget {
                     w.preview
                         .update(cx, |p, cx| p.set_syntax(Some(update.snapshot), None, cx));
                 }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn set_semantic_context(
+        &mut self,
+        semantic: Option<(Arc<CsRouter>, Arc<ResolvedTheme>)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.semantic = semantic.clone();
+        self.refresh_preview_semantic(cx);
+        if let Some(nested) = &self.nested {
+            nested
+                .widget
+                .update(cx, |widget, cx| widget.set_semantic_context(semantic, cx));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pause_next_semantic_result(
+        &mut self,
+        pause: impl std::future::Future<Output = ()> + 'static,
+    ) {
+        self.semantic_result_pause = Some(Box::pin(pause));
+    }
+
+    fn refresh_preview_semantic(&mut self, cx: &mut Context<Self>) {
+        const LANGUAGE: &str = "csharp";
+
+        self.semantic_cancel.cancel();
+        let document = self
+            .document
+            .as_ref()
+            .filter(|doc| &*doc.metadata.language == LANGUAGE);
+        let enabled = document.is_some() && self.semantic.is_some();
+        self.preview.update(cx, |preview, cx| {
+            // Separately opened files can have the same text version.
+            preview.set_semantic_styles(SemanticStyles::default(), cx);
+            preview.set_semantic_enabled(enabled, cx);
+        });
+        let Some((document, (router, theme))) = document.cloned().zip(self.semantic.clone()) else {
+            return;
+        };
+        if !self.preview.read(cx).semantic_enabled() {
+            return;
+        }
+        self.semantic_cancel = Cancellation::default();
+        let cancel = self.semantic_cancel.clone();
+        let query_cancel = cancel.clone();
+        let query_router = router.clone();
+        let generation = self.preview_generation;
+        let query = cx
+            .background_executor()
+            .spawn(async move { query_router.semantic_preview_tokens(&document, &query_cancel) });
+        #[cfg(test)]
+        let pause = self.semantic_result_pause.take();
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = query.await else { return };
+            #[cfg(test)]
+            if let Some(pause) = pause {
+                pause.await;
+            }
+            let _ = this.update(cx, |widget, cx| {
+                if cancel.check().is_err()
+                    || widget.preview_generation != generation
+                    || router.semantic_generation() != Some(result.index_generation)
+                {
+                    return;
+                }
+                let styles = SemanticStyles::build(&result.value, &|ty, mods| {
+                    theme.semantic_token_style(ty, mods, LANGUAGE)
+                });
+                widget.preview.update(cx, |preview, cx| {
+                    preview.set_semantic_styles(styles, cx);
+                });
             });
         })
         .detach();
@@ -1204,6 +1294,9 @@ impl PeekWidget {
         };
         let services = self.services.clone();
         let widget = cx.new(|cx| PeekWidget::new(services, request, line_height, window, cx));
+        widget.update(cx, |widget, cx| {
+            widget.set_semantic_context(self.semantic.clone(), cx);
+        });
         let anchor = point.position.line.0;
         let height = widget.read(cx).height();
         let events = cx.subscribe_in(&widget, window, |w, _, e: &PeekEvent, window, cx| {

@@ -1,10 +1,7 @@
 //! #29：Markdown 预览的窗口装配。
 //!
-//! - **一个窗口一个实例**：第一次有预览要显示时才创建后端（WebView2），之前进程里没有任何 WebView2；
-//!   多个预览标签共用它，实例显示在“拥有者”（聚焦组优先的、可见的预览标签）上，其余可见的预览显示一行
-//!   提示，单击后接管。
-//! - **生命周期**：预览不可见时隐藏并挂起；所有预览标签都关闭后启动 `rove.markdown.webviewIdleTimeout`
-//!   的定时任务（GPUI 定时器，不依赖渲染帧），到期在前台任务里销毁实例；期间再打开预览则取消定时并复用。
+//! - 每个显示 Markdown 的编辑器组按需创建一个 WebView2。同组的预览标签复用它，分屏的页面和滚动位置独立。
+//! - 预览不可见时隐藏并挂起。主实例按 `rove.markdown.webviewIdleTimeout` 空闲回收，额外分屏的最后一个预览关闭时释放其控制器。
 //! - **遮挡**：快速输入、菜单和 tooltip 裁切与预览相交的区域（#302）。转到符号、模态框、通知、悬停卡片
 //!   或拖动标签期间隐藏实例，关闭后恢复。
 //! - **焦点**：网页获得焦点时 GPUI 焦点移到预览宿主（上下文键 `activeCustomEditorId`）；网页里按下的
@@ -30,6 +27,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
     rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 /// 当前在实例里显示（或正在渲染）的内容。
@@ -68,6 +66,8 @@ pub struct MarkdownSnapshot {
     pub process_ids: Vec<u32>,
     /// 最近一次 [`Workbench::markdown_probe`] 读回的预览顶部源码行。
     pub position: Option<f64>,
+    /// 页面滚动事件最近报告的源码行，按预览组独立保存。
+    pub scroll_line: Option<f64>,
     /// 当前预览最近一次右键请求中的选区。
     pub source_selection: Option<MarkdownSourceSelection>,
 }
@@ -75,7 +75,19 @@ pub struct MarkdownSnapshot {
 type SourceSelectionHandler =
     fn(&mut Workbench, DocumentId, &MarkdownSourceSelection, &mut Context<Workbench>);
 
+#[derive(Default)]
+pub(super) struct MarkdownGroups {
+    primary: Option<EditorGroupId>,
+    extra: BTreeMap<EditorGroupId, MarkdownPreview>,
+    external: Option<String>,
+    unavailable_reported: bool,
+    scroll_echo: HashMap<(EditorGroupId, bool), (DocumentId, f64)>,
+}
+
+static NEXT_MARKDOWN_INSTANCE: AtomicU64 = AtomicU64::new(1);
+
 pub(super) struct MarkdownPreview {
+    instance: u64,
     backend: Rc<RefCell<Box<dyn Backend>>>,
     #[cfg_attr(not(test), allow(dead_code))]
     sender: crate::markdown::backend::EventSender,
@@ -94,20 +106,16 @@ pub(super) struct MarkdownPreview {
     lines: HashMap<TabId, f64>,
     remote: BTreeMap<DocumentId, usize>,
     runtime_missing: bool,
-    notified: bool,
     idle_generation: u64,
     idle_pending: bool,
     /// 这一帧实例是否显示（画布在 prepaint 时读取：遮挡判定在编辑区构建之后才知道）。
     visible: Rc<Cell<bool>>,
     viewport_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// 预览→编辑器滚动后，编辑器回报的视口不再回推（防回声）。
-    echo: Option<(DocumentId, f64)>,
     fragment: Option<(Resource, String)>,
     options_generation: u64,
     open_started: Option<Instant>,
     first_open_ms: Option<f64>,
     created_ms: Option<f64>,
-    external: Option<String>,
     position: Option<f64>,
     source_selection: Option<MarkdownSourceSelection>,
     source_selection_handler: Option<SourceSelectionHandler>,
@@ -148,6 +156,7 @@ impl Default for MarkdownPreview {
             fake.clone(),
         );
         Self {
+            instance: NEXT_MARKDOWN_INSTANCE.fetch_add(1, Ordering::Relaxed),
             backend: Rc::new(RefCell::new(backend)),
             sender,
             receiver: Some(receiver),
@@ -165,18 +174,15 @@ impl Default for MarkdownPreview {
             lines: HashMap::new(),
             remote: BTreeMap::new(),
             runtime_missing: false,
-            notified: false,
             idle_generation: 0,
             idle_pending: false,
             visible: Rc::new(Cell::new(false)),
             viewport_bounds: Rc::new(Cell::new(None)),
-            echo: None,
             fragment: None,
             options_generation: 0,
             open_started: None,
             first_open_ms: None,
             created_ms: None,
-            external: None,
             position: None,
             source_selection: None,
             source_selection_handler: None,
@@ -215,7 +221,26 @@ impl Workbench {
 
     /// 预览状态快照（测试、`markdown_probe`）。
     pub fn markdown_snapshot(&self) -> MarkdownSnapshot {
-        let m = &self.markdown;
+        Self::markdown_snapshot_of(&self.markdown)
+    }
+
+    pub fn markdown_snapshot_for_group(&self, group: EditorGroupId) -> Option<MarkdownSnapshot> {
+        self.markdown_groups
+            .extra
+            .get(&group)
+            .or_else(|| (self.markdown_groups.primary == Some(group)).then_some(&self.markdown))
+            .map(Self::markdown_snapshot_of)
+    }
+
+    pub fn visible_markdown_preview_groups(&self) -> Vec<EditorGroupId> {
+        std::iter::once(&self.markdown)
+            .chain(self.markdown_groups.extra.values())
+            .filter(|preview| preview.visible.get() && preview.rendered == Some(preview.seq))
+            .filter_map(|preview| preview.owner.map(|(group, _)| group))
+            .collect()
+    }
+
+    fn markdown_snapshot_of(m: &MarkdownPreview) -> MarkdownSnapshot {
         let backend = m.backend.borrow();
         MarkdownSnapshot {
             lifecycle: Some(lifecycle_name(backend.lifecycle())),
@@ -236,6 +261,7 @@ impl Workbench {
             idle_pending: m.idle_pending,
             process_ids: backend.process_ids(),
             position: m.position,
+            scroll_line: m.owner.and_then(|(_, tab)| m.lines.get(&tab).copied()),
             source_selection: (m.visible.get()
                 && m.rendered.is_some()
                 && m.rendered == m.requested.map(|_| m.seq))
@@ -253,16 +279,60 @@ impl Workbench {
     ) {
         self.markdown.source_selection_handler = Some(show);
         self.markdown.dismiss_source_menu = Some(dismiss);
+        for preview in self.markdown_groups.extra.values_mut() {
+            preview.source_selection_handler = Some(show);
+            preview.dismiss_source_menu = Some(dismiss);
+        }
     }
 
     /// 测量用（`examples/markdown_probe.rs`）：`where` 读回预览顶部对应的源码行（结果在
     /// [`MarkdownSnapshot::position`]）；`userScroll` 像用户一样把预览滚到某一行。
     pub fn markdown_probe(&mut self, kind: &str, line: f64) {
+        self.markdown_probe_in(kind, line);
+    }
+
+    pub fn markdown_probe_for_group(&mut self, group: EditorGroupId, kind: &str, line: f64) {
+        let instance = self.markdown_for_group(group).instance;
+        self.with_markdown_instance(instance, |view| view.markdown_probe_in(kind, line));
+    }
+
+    fn markdown_probe_in(&mut self, kind: &str, line: f64) {
         self.markdown.position = None;
         let document = self.markdown.requested.map(|k| k.document.0);
         self.markdown_post(json!({
             "version": 1, "type": kind, "documentId": document, "line": line,
         }));
+    }
+
+    /// Run the same controller logic for an editor group's preview. The temporary
+    /// selection lasts only for this callback. All asynchronous work carries
+    /// the instance ID and reselects it before touching any preview state.
+    fn with_markdown_instance<T>(
+        &mut self,
+        instance: u64,
+        update: impl FnOnce(&mut Self) -> T,
+    ) -> Option<T> {
+        if self.markdown.instance == instance {
+            return Some(update(self));
+        }
+        let group = self
+            .markdown_groups
+            .extra
+            .iter()
+            .find_map(|(group, preview)| (preview.instance == instance).then_some(*group))?;
+        let mut primary = self.markdown_groups.extra.remove(&group)?;
+        std::mem::swap(&mut self.markdown, &mut primary);
+        let value = update(self);
+        std::mem::swap(&mut self.markdown, &mut primary);
+        self.markdown_groups.extra.insert(group, primary);
+        Some(value)
+    }
+
+    pub(super) fn markdown_for_group(&self, group: EditorGroupId) -> &MarkdownPreview {
+        self.markdown_groups
+            .extra
+            .get(&group)
+            .unwrap_or(&self.markdown)
     }
 
     fn preview_tab(&self, group: EditorGroupId) -> Option<&Tab> {
@@ -271,14 +341,6 @@ impl Workbench {
             .get(&group)?
             .current()
             .filter(|tab| is_markdown_preview(&tab.kind))
-    }
-
-    fn any_preview_tab(&self) -> bool {
-        self.editor
-            .groups
-            .values()
-            .flat_map(|g| &g.tabs)
-            .any(|tab| is_markdown_preview(&tab.kind))
     }
 
     fn displayed_groups(&self) -> Vec<EditorGroupId> {
@@ -296,36 +358,62 @@ impl Workbench {
         }
     }
 
-    /// 每帧（`Render` 开头）：选拥有者、按需创建实例、请求渲染、空闲回收、上下文键与焦点。
+    /// 每帧按组同步可见预览。每组复用自己的控制器与页面位置。
     pub(super) fn sync_markdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.markdown_listen(window, cx);
-        let focus = self
-            .markdown
-            .focus
-            .get_or_insert_with(|| cx.focus_handle())
-            .clone();
-        let candidates: Vec<(EditorGroupId, TabId)> = self
+        self.markdown_listen(window, cx, true);
+        let candidates: BTreeMap<_, _> = self
             .displayed_groups()
             .into_iter()
-            .filter_map(|g| {
-                self.preview_tab(g)
-                    .filter(|t| t.opened().is_some())
-                    .map(|t| (g, t.id))
+            .filter_map(|group| {
+                self.preview_tab(group)
+                    .filter(|tab| tab.opened().is_some())
+                    .map(|tab| (group, tab.id))
             })
             .collect();
+        let mut retained = BTreeSet::new();
+        for (group, editor) in &self.editor.groups {
+            if editor.tabs.iter().any(|tab| is_markdown_preview(&tab.kind)) {
+                retained.insert(*group);
+            }
+        }
+        self.markdown_groups.extra.retain(|group, preview| {
+            if retained.contains(group) {
+                true
+            } else {
+                preview.backend.borrow_mut().dispose();
+                false
+            }
+        });
+
         let focused = self.editor.focused;
-        let owner = candidates
+        let previous_primary = self.markdown_groups.primary;
+        if self.markdown_groups.extra.is_empty()
+            && previous_primary.is_none_or(|group| !retained.contains(&group))
+        {
+            self.markdown_groups.primary = candidates
+                .get_key_value(&focused)
+                .or_else(|| candidates.first_key_value())
+                .map(|(group, _)| *group);
+        }
+        let primary_group = self.markdown_groups.primary;
+        let primary =
+            primary_group.and_then(|group| candidates.get(&group).map(|tab| (group, *tab)));
+
+        for (group, _) in candidates
             .iter()
-            .find(|(g, _)| *g == focused)
-            .or_else(|| {
-                candidates
-                    .iter()
-                    .find(|(g, _)| Some(*g) == self.markdown.owner.map(|o| o.0))
-            })
-            .or_else(|| candidates.first())
-            .copied();
-        self.markdown.owner = owner;
-        // VS Code 的上下文键：活动编辑器是 Markdown 预览（`markdown.togglePreview` 的 when）。
+            .filter(|(g, _)| Some(**g) != primary_group)
+        {
+            self.markdown_groups
+                .extra
+                .entry(*group)
+                .or_insert_with(|| MarkdownPreview {
+                    source_selection_handler: self.markdown.source_selection_handler,
+                    dismiss_source_menu: self.markdown.dismiss_source_menu,
+                    ..MarkdownPreview::default()
+                });
+        }
+
+        // 活动编辑器是否为 Markdown 预览依然是窗口级上下文。
         let active_preview = self.preview_tab(focused).is_some();
         if let Some(keys) = cx.try_global::<crate::keys::Keys>() {
             let _ = keys.context.set(
@@ -333,12 +421,46 @@ impl Workbench {
                 active_preview.then(|| Value::String(md::EDITOR_ID.into())),
             );
         }
+        self.sync_markdown_instance(
+            primary,
+            primary_group.is_some_and(|group| retained.contains(&group)),
+            window,
+            cx,
+        );
+        let extra: Vec<_> = self
+            .markdown_groups
+            .extra
+            .iter()
+            .map(|(group, preview)| (*group, preview.instance))
+            .collect();
+        for (group, instance) in extra {
+            let owner = candidates.get(&group).map(|tab| (group, *tab));
+            self.with_markdown_instance(instance, |view| {
+                view.markdown_listen(window, cx, false);
+                view.sync_markdown_instance(owner, false, window, cx);
+            });
+        }
+    }
+
+    fn sync_markdown_instance(
+        &mut self,
+        owner: Option<(EditorGroupId, TabId)>,
+        retain_hidden: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focus = self
+            .markdown
+            .focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
+        self.markdown.owner = owner;
         let lifecycle = self.markdown.backend.borrow().lifecycle();
+        if (owner.is_some() || retain_hidden) && self.markdown.idle_pending {
+            self.markdown.idle_pending = false;
+            self.markdown.idle_generation += 1;
+        }
         if let Some((_, tab)) = owner {
-            if self.markdown.idle_pending {
-                self.markdown.idle_pending = false;
-                self.markdown.idle_generation += 1;
-            }
             if lifecycle == Lifecycle::Absent && !self.markdown.runtime_missing {
                 self.markdown.open_started.get_or_insert_with(Instant::now);
                 self.markdown.ready = false;
@@ -355,10 +477,7 @@ impl Workbench {
             backend.layout(None, window.scale_factor(), &[]);
             backend.suspend();
             drop(backend);
-            if !self.any_preview_tab()
-                && lifecycle != Lifecycle::Absent
-                && !self.markdown.idle_pending
-            {
+            if !retain_hidden && lifecycle != Lifecycle::Absent && !self.markdown.idle_pending {
                 self.markdown_start_idle(cx);
             }
         }
@@ -400,22 +519,32 @@ impl Workbench {
             || shell.feedback.toasts().next().is_some()
             || shell.feedback.center_visible()
             || cx.has_active_drag();
-        let visible = self.markdown.owner.is_some() && !covered;
-        self.markdown.visible.set(visible);
-        let mut backend = self.markdown.backend.borrow_mut();
-        backend.set_zoom(self.shell.zoom() as f64);
-        if !visible {
-            backend.layout(None, window.scale_factor(), &[]);
+        for preview in std::iter::once(&self.markdown).chain(self.markdown_groups.extra.values()) {
+            let visible = preview.owner.is_some() && !covered;
+            preview.visible.set(visible);
+            let mut backend = preview.backend.borrow_mut();
+            backend.set_zoom(self.shell.zoom() as f64);
+            if !visible {
+                backend.layout(None, window.scale_factor(), &[]);
+            }
         }
     }
 
-    fn markdown_listen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn markdown_listen(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        listen_feedback: bool,
+    ) {
+        let instance = self.markdown.instance;
         if let Some(receiver) = self.markdown.receiver.take() {
             cx.spawn_in(window, async move |this, cx| {
                 while let Ok(event) = receiver.recv().await {
                     if this
                         .update_in(cx, |view, window, cx| {
-                            view.markdown_event(event, window, cx)
+                            view.with_markdown_instance(instance, |view| {
+                                view.markdown_event(event, window, cx);
+                            });
                         })
                         .is_err()
                     {
@@ -425,7 +554,7 @@ impl Workbench {
             })
             .detach();
         }
-        if self.markdown.feedback.is_none() {
+        if listen_feedback && self.markdown.feedback.is_none() {
             let (send, receive) = async_channel::unbounded::<FeedbackEvent>();
             self.markdown.feedback = Some(self.shell.feedback.events().subscribe(Arc::new(
                 move |event| {
@@ -456,13 +585,13 @@ impl Workbench {
         match action {
             md::ACTION_DOWNLOAD_PAGE => cx.open_url(md::WEBVIEW2_DOWNLOAD_PAGE),
             md::ACTION_OPEN_LINK => {
-                if let Some(url) = self.markdown.external.take() {
+                if let Some(url) = self.markdown_groups.external.take() {
                     cx.open_url(&url);
                 }
                 let _ = FeedbackService::dismiss(&mut self.shell.feedback, key);
             }
             md::ACTION_CANCEL => {
-                self.markdown.external = None;
+                self.markdown_groups.external = None;
                 let _ = FeedbackService::dismiss(&mut self.shell.feedback, key);
             }
             _ => {}
@@ -471,6 +600,7 @@ impl Workbench {
     }
 
     fn markdown_start_idle(&mut self, cx: &mut Context<Self>) {
+        let instance = self.markdown.instance;
         self.markdown.idle_pending = true;
         self.markdown.idle_generation += 1;
         let generation = self.markdown.idle_generation;
@@ -482,25 +612,27 @@ impl Workbench {
                 .timer(Duration::from_secs_f64(seconds))
                 .await;
             let _ = this.update(cx, |view, cx| {
-                let m = &mut view.markdown;
-                if m.idle_generation != generation || !m.idle_pending {
-                    return;
-                }
-                m.idle_pending = false;
-                if view.any_preview_tab() {
-                    return;
-                }
-                // 定时任务里同步 Close（不在输入回调里）；释放浏览器进程。
-                view.markdown.backend.borrow_mut().dispose();
-                let m = &mut view.markdown;
-                m.ready = false;
-                m.requested = None;
-                m.rendered = None;
-                m.pending.clear();
-                if m.trace {
-                    println!("MARKDOWN_DISPOSED");
-                }
-                cx.notify();
+                view.with_markdown_instance(instance, |view| {
+                    let m = &mut view.markdown;
+                    if m.idle_generation != generation || !m.idle_pending {
+                        return;
+                    }
+                    m.idle_pending = false;
+                    if m.owner.is_some() {
+                        return;
+                    }
+                    let m = &mut view.markdown;
+                    m.backend.borrow_mut().dispose();
+                    m.ready = false;
+                    m.requested = None;
+                    m.rendered = None;
+                    m.seq += 1;
+                    m.pending.clear();
+                    if m.trace {
+                        println!("MARKDOWN_DISPOSED");
+                    }
+                    cx.notify();
+                });
             });
         })
         .detach();
@@ -628,36 +760,39 @@ impl Workbench {
             render::render(&source, base.as_deref(), &options)
         });
         let id = document.id;
+        let instance = self.markdown.instance;
         cx.spawn(async move |this, cx| {
             let rendered = task.await;
             let _ = this.update(cx, |view, cx| {
-                if view.markdown.seq != seq {
-                    return;
-                }
-                let mut all = rendered.drives.clone();
-                all.extend(drives);
-                view.markdown.backend.borrow_mut().map_drives(&all);
-                view.markdown.remote.insert(id, rendered.remote);
-                view.markdown_remote_bar(id, rendered.remote, cx);
-                let mut message = json!({
-                    "version": 1,
-                    "type": "render",
-                    "seq": seq,
-                    "documentId": id.0,
-                    "html": rendered.html,
-                    "sourceKey": rendered.source_key,
-                    "styles": styles,
-                    "mathMacros": macros,
-                    "markEditorSelection": mark,
+                view.with_markdown_instance(instance, |view| {
+                    if view.markdown.seq != seq || view.markdown.requested != Some(key) {
+                        return;
+                    }
+                    let mut all = rendered.drives.clone();
+                    all.extend(drives);
+                    view.markdown.backend.borrow_mut().map_drives(&all);
+                    view.markdown.remote.insert(id, rendered.remote);
+                    view.markdown_remote_bar(id, rendered.remote, cx);
+                    let mut message = json!({
+                        "version": 1,
+                        "type": "render",
+                        "seq": seq,
+                        "documentId": id.0,
+                        "html": rendered.html,
+                        "sourceKey": rendered.source_key,
+                        "styles": styles,
+                        "mathMacros": macros,
+                        "markEditorSelection": mark,
+                    });
+                    if let Some(line) = line {
+                        message["line"] = json!(line);
+                    }
+                    if let Some(fragment) = fragment {
+                        message["fragment"] = json!(fragment);
+                    }
+                    view.markdown_post(message);
+                    cx.notify();
                 });
-                if let Some(line) = line {
-                    message["line"] = json!(line);
-                }
-                if let Some(fragment) = fragment {
-                    message["fragment"] = json!(fragment);
-                }
-                view.markdown_post(message);
-                cx.notify();
             });
         })
         .detach();
@@ -708,7 +843,7 @@ impl Workbench {
                 }
             }
             BackendEvent::Message(message) => self.markdown_message(message, window, cx),
-            BackendEvent::Focus(true) => {
+            BackendEvent::Focus(true) if self.markdown.visible.get() => {
                 if let Some((group, _)) = self.markdown.owner {
                     self.editor.focus(group);
                     self.focus_group = Some(group);
@@ -718,8 +853,8 @@ impl Workbench {
                 }
                 self.markdown.was_focused = true;
             }
-            BackendEvent::Focus(false) => {}
-            BackendEvent::Key(keystroke) => {
+            BackendEvent::Focus(_) => {}
+            BackendEvent::Key(keystroke) if self.markdown.visible.get() => {
                 if let Some(focus) = self.markdown.focus.clone() {
                     if !focus.is_focused(window) {
                         window.focus(&focus);
@@ -731,6 +866,7 @@ impl Workbench {
                     window.dispatch_keystroke(keystroke, cx);
                 });
             }
+            BackendEvent::Key(_) => {}
             BackendEvent::Navigate(uri) => {
                 if !uri.is_empty() && uri != "about:blank" {
                     self.markdown_link(&uri, cx);
@@ -782,10 +918,10 @@ impl Workbench {
                 .reopen_as(group, tab, EditorKind::Text, None, false);
         }
         self.sync_views(cx);
-        if self.markdown.notified {
+        if self.markdown_groups.unavailable_reported {
             return;
         }
-        self.markdown.notified = true;
+        self.markdown_groups.unavailable_reported = true;
         let (key, message, actions): (_, _, Arc<[FeedbackAction]>) = if missing {
             (
                 md::RUNTIME_MISSING,
@@ -960,63 +1096,79 @@ impl Workbench {
         }
     }
 
-    /// 预览滚动 → 显示同一文档的代码视图跟着滚动（`markdown.preview.scrollEditorWithPreview`）。
+    /// 预览驱动源码滚动时，忽略每个源码视口对应的一次回声。
     fn markdown_scroll_editors(&mut self, document: DocumentId, line: f64, cx: &mut Context<Self>) {
-        let slots: Vec<Entity<CodeView>> = self
+        let slots: Vec<_> = self
             .views
-            .values()
-            .flat_map(|v| std::iter::once(&v.primary).chain(&v.secondary))
-            .filter(|slot| slot.shown.is_some_and(|s| s.document == document))
-            .map(|slot| slot.code.clone())
+            .iter()
+            .flat_map(|(group, views)| {
+                std::iter::once((*group, false, &views.primary))
+                    .chain(views.secondary.iter().map(|slot| (*group, true, slot)))
+            })
+            .filter(|(_, _, slot)| slot.shown.is_some_and(|s| s.document == document))
+            .map(|(group, secondary, slot)| (group, secondary, slot.code.clone()))
             .collect();
-        for code in slots {
-            self.markdown.echo = Some((document, line));
-            code.update(cx, |code, cx| {
+        for (group, secondary, code) in slots {
+            let top = code.update(cx, |code, cx| {
                 let x = code.scroll_position().x;
                 code.set_scroll_position(ScrollPosition { top: line, x }, false, cx);
+                code.scroll_position().top
             });
+            self.markdown_groups
+                .scroll_echo
+                .insert((group, secondary), (document, top));
         }
     }
 
-    /// 编辑器滚动 / 选区变化 → 预览跟随（`markdown.preview.scrollPreviewWithEditor`、`markEditorSelection`）。
+    /// Markdown 源码的滚动或选区按设置同步给可见预览。预览自己产生的滚动不会回传到另一栏。
     pub(super) fn markdown_code_event(
         &mut self,
         group: EditorGroupId,
         secondary: bool,
         event: &CodeViewEvent,
     ) {
-        let Some(current) = self.markdown.requested.map(|k| k.document) else {
-            return;
-        };
         let Some(document) = self.shown_document(group, secondary).map(|d| d.id) else {
             return;
         };
-        if document != current {
-            return;
-        }
-        match event {
+        let message = match event {
             CodeViewEvent::ViewportChanged(viewport) => {
-                if let Some((echo_doc, line)) = self.markdown.echo {
-                    if echo_doc == document && (viewport.top - line).abs() < 1.0 {
-                        self.markdown.echo = None;
-                        return;
-                    }
+                if self
+                    .markdown_groups
+                    .scroll_echo
+                    .remove(&(group, secondary))
+                    .is_some_and(|(echo_doc, top)| {
+                        echo_doc == document && (viewport.top - top).abs() < 1.0
+                    })
+                    || !self.md_key("markdown.preview.scrollPreviewWithEditor", true)
+                {
+                    return;
                 }
-                if self.md_key("markdown.preview.scrollPreviewWithEditor", true) {
-                    self.markdown_post(json!({
-                        "version": 1, "type": "scrollTo", "documentId": document.0, "line": viewport.top,
-                    }));
-                }
+                json!({
+                    "version": 1, "type": "scrollTo", "documentId": document.0, "line": viewport.top,
+                })
             }
             CodeViewEvent::SelectionChanged { selection, .. }
                 if self.md_key("markdown.preview.markEditorSelection", false) =>
             {
-                self.markdown_post(json!({
+                json!({
                     "version": 1, "type": "selection", "documentId": document.0,
                     "line": selection.active.line.0,
-                }));
+                })
             }
-            _ => {}
+            _ => return,
+        };
+        let instances: Vec<_> = std::iter::once(&self.markdown)
+            .chain(self.markdown_groups.extra.values())
+            .filter(|preview| {
+                preview
+                    .requested
+                    .is_some_and(|key| key.document == document)
+                    && preview.owner.is_some()
+            })
+            .map(|preview| preview.instance)
+            .collect();
+        for instance in instances {
+            self.with_markdown_instance(instance, |view| view.markdown_post(message.clone()));
         }
     }
 
@@ -1035,7 +1187,7 @@ impl Workbench {
             || lower.starts_with("https://")
             || lower.starts_with("mailto:");
         if external {
-            self.markdown.external = Some(href.to_string());
+            self.markdown_groups.external = Some(href.to_string());
             let message = Message {
                 key: "markdown.openExternal".into(),
                 args: Arc::from([("url".into(), href.into())]),
@@ -1077,6 +1229,12 @@ impl Workbench {
             && self.editor.settings.editors.preview_available();
         let beside =
             self.md_key::<String>("markdown.links.openLocation", "currentGroup".into()) == "beside";
+        let group = self.markdown.owner.map(|(group, _)| group);
+        if beside {
+            if let Some(group) = group {
+                self.editor.focus(group);
+            }
+        }
         if let Some(fragment) = fragment.filter(|_| in_preview) {
             self.markdown.fragment = Some((resource.clone(), fragment));
         }
@@ -1084,7 +1242,10 @@ impl Workbench {
             target: if beside {
                 crate::documents::OpenTarget::Beside
             } else {
-                crate::documents::OpenTarget::Active
+                group.map_or(
+                    crate::documents::OpenTarget::Active,
+                    crate::documents::OpenTarget::Group,
+                )
             },
             presentation: if in_preview {
                 crate::documents::Presentation::Preview
@@ -1108,6 +1269,11 @@ impl Workbench {
 
     /// `markdown.togglePreview` / `showPreview` / `showPreviewToSide` / `showSource` / `preview.refresh`。
     pub(super) fn markdown_command(&mut self, id: &str, cx: &mut Context<Self>) {
+        let instance = self.markdown_for_group(self.editor.focused).instance;
+        self.with_markdown_instance(instance, |view| view.markdown_command_in(id, cx));
+    }
+
+    fn markdown_command_in(&mut self, id: &str, cx: &mut Context<Self>) {
         let group = self.editor.focused;
         let Some(tab) = self.editor.active().current() else {
             return;
@@ -1188,6 +1354,19 @@ impl Workbench {
 
     /// 主题切换：只推变量，不重建实例。
     pub(super) fn markdown_theme_changed(&mut self) {
+        self.markdown_theme_changed_in();
+        let instances: Vec<_> = self
+            .markdown_groups
+            .extra
+            .values()
+            .map(|p| p.instance)
+            .collect();
+        for instance in instances {
+            self.with_markdown_instance(instance, Self::markdown_theme_changed_in);
+        }
+    }
+
+    fn markdown_theme_changed_in(&mut self) {
         if self.markdown.backend.borrow().lifecycle() != Lifecycle::Absent {
             let background = self.code_view_background();
             self.markdown
@@ -1221,9 +1400,10 @@ impl Workbench {
                 || k.starts_with("editor.font")
         }) {
             self.markdown.options_generation += 1;
-            if self.markdown.backend.borrow().lifecycle() != Lifecycle::Absent {
-                self.markdown_send_theme();
+            for preview in self.markdown_groups.extra.values_mut() {
+                preview.options_generation += 1;
             }
+            self.markdown_theme_changed();
         }
     }
 
@@ -1300,11 +1480,12 @@ impl Workbench {
         tab: TabId,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let owner = self.markdown.owner == Some((group, tab));
+        let preview = self.markdown_for_group(group);
+        let owner = preview.owner == Some((group, tab));
         let rendered = owner
-            && self.markdown.rendered.is_some()
-            && self.markdown.rendered == self.markdown.requested.map(|_| self.markdown.seq);
-        let focus = self.markdown.focus.clone();
+            && preview.rendered.is_some()
+            && preview.rendered == preview.requested.map(|_| preview.seq);
+        let focus = preview.focus.clone();
         let mut context = gpui::KeyContext::default();
         context.set(md::ACTIVE_CUSTOM_EDITOR_ID, md::EDITOR_ID);
         let mut root = div()
@@ -1316,7 +1497,7 @@ impl Workbench {
             root = root.track_focus(&focus).on_key_down(cx.listener(
                 move |view, event: &gpui::KeyDownEvent, _, cx| {
                     if event.keystroke.key == "tab" {
-                        view.markdown
+                        view.markdown_for_group(group)
                             .backend
                             .borrow_mut()
                             .focus(event.keystroke.modifiers.shift);
@@ -1326,28 +1507,13 @@ impl Workbench {
             ));
         }
         if !owner {
-            return root
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .text_color(self.ui_color("descriptionForeground"))
-                .child(self.label("markdown.otherGroup", &[]))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.editor.focus(group);
-                    view.focus_group = Some(group);
-                    if let Some(focus) = view.markdown.focus.clone() {
-                        window.focus(&focus);
-                    }
-                    cx.notify();
-                }))
-                .into_any_element();
+            return root.into_any_element();
         }
-        let backend = self.markdown.backend.clone();
-        let visible = self.markdown.visible.clone();
+        let backend = preview.backend.clone();
+        let visible = preview.visible.clone();
         let prepaint_visible = visible.clone();
         let prepaint_backend = backend.clone();
-        let viewport_bounds = self.markdown.viewport_bounds.clone();
+        let viewport_bounds = preview.viewport_bounds.clone();
         let bar = self.ui_color("editorWidget.background");
         let skeleton = (!rendered || !visible.get()).then(|| {
             let line = |w: f32, h: f32| div().h(px(h)).w(relative(w)).rounded_sm().bg(bar);
@@ -1369,7 +1535,9 @@ impl Workbench {
         root.on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(move |view, _, window, cx| {
-                if let Some(focus) = view.markdown.focus.clone() {
+                view.editor.focus(group);
+                view.focus_group = Some(group);
+                if let Some(focus) = view.markdown_for_group(group).focus.clone() {
                     window.focus(&focus);
                 }
                 cx.notify();

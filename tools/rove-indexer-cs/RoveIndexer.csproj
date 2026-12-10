@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>rove-indexer-cs</AssemblyName>
-    <Version>1.4.1</Version>
+    <Version>1.4.2</Version>
     <ServerGarbageCollection>true</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <TieredPGO>true</TieredPGO>
@@ -19,6 +19,8 @@
     <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>
+    <!-- #184：减少大型方案全量索引时服务器 GC 预留的堆空间。 -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
     <!-- trim 时保留本程序集的全部成员（序列化的类型靠反射读属性） -->
     <TrimmerRootAssembly Include="rove-indexer-cs" />
     <!-- trim 版不支持 Source Generator 选项：第三方生成器（netstandard2.0）按名字调用被剪掉的 BCL 成员。组件运行时靠这个标记拒绝该选项 -->

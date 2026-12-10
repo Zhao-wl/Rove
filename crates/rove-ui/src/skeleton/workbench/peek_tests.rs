@@ -399,6 +399,227 @@ fn peek_preview_double_click_opens_the_clicked_reference(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn peek_csharp_reference_matches_editor_semantic_colors(cx: &mut TestAppContext) {
+    use rove_lang_cs::router::{
+        hash_bytes,
+        testing::{find_word, TestIndex, KIND_FIELD, KIND_TYPE},
+        ManualSemantic, SemanticStatus,
+    };
+    use rove_theme::Color;
+
+    const PATH: &str = "Assets/AccountState.cs";
+    const SOURCE: &str =
+        "enum AccountState { Bound }\nclass Migration { AccountState State() => AccountState.Bound; }\n";
+    let settings = |enabled| {
+        serde_json::json!({
+            "editor.semanticHighlighting.enabled": enabled,
+            "editor.semanticTokenColorCustomizations": {
+                "rules": { "enum": "#123456", "enumMember": "#dca987" },
+            },
+        })
+        .to_string()
+    };
+    let fixture = Fixture::new(&settings(true));
+    fixture.file(PATH, SOURCE);
+    let mut index = TestIndex::default();
+    let file = index.file(PATH, hash_bytes(SOURCE.as_bytes()));
+    let ty = index.symbol("Game|T:AccountState", "AccountState", KIND_TYPE, None);
+    let member = index.symbol("Game|F:AccountState.Bound", "Bound", KIND_FIELD, Some(ty));
+    let (line, col) = find_word(SOURCE, "AccountState", 0);
+    index.def(ty, file, line, col);
+    let (line, col) = find_word(SOURCE, "Bound", 0);
+    index.def(member, file, line, col);
+    let type_use = find_word(SOURCE, "AccountState", 2);
+    index.reference(ty, file, type_use.0, type_use.1);
+    let member_use = find_word(SOURCE, "Bound", 1);
+    index.reference(member, file, member_use.0, member_use.1);
+    let index_file = fixture.folder.path().join("index.idx");
+    index.write(&index_file).unwrap();
+    let ready = Arc::new(ManualSemantic::ready(Arc::new(
+        rove_lang_cs::CsIndex::open(&index_file).unwrap(),
+    )));
+    let (view, cx, _) = fixture.open(
+        Fake {
+            references: vec![routed(
+                PATH,
+                u64::from(member_use.0),
+                u64::from(member_use.1),
+                5,
+                Precision::Exact,
+            )],
+            ..Default::default()
+        },
+        cx,
+    );
+    view.update(cx, |v, cx| {
+        v.attach_semantic(
+            Some(Arc::new(ManualSemantic::unavailable(
+                SemanticStatus::Building { percent: None },
+            ))),
+            cx,
+        );
+    });
+    caret(&view, pos(3, 22), cx);
+    press("shift-f12", cx);
+    let first_peek = widget(&view, cx);
+    let preview = first_peek.read_with(cx, |w, _| w.preview().clone());
+    assert!(view.read_with(cx, |v, _| v.cs_buffers().get(PATH).is_none()));
+
+    let colors = |code: &Entity<code_view::CodeView>, cx: &mut VisualTestContext| {
+        code.read_with(cx, |code, _| {
+            [type_use, member_use].map(|(line, col)| {
+                code.merged_decorations(u64::from(line))?
+                    .runs
+                    .iter()
+                    .find(|run| run.range.contains(&col))
+                    .and_then(|run| run.style.foreground)
+            })
+        })
+    };
+    let expected = [
+        Some(Color(0x12, 0x34, 0x56, 255)),
+        Some(Color(0xdc, 0xa9, 0x87, 255)),
+    ];
+    let syntax_only = colors(&preview, cx);
+    assert_ne!(syntax_only, expected);
+    view.update(cx, |v, cx| v.attach_semantic(Some(ready), cx));
+    refresh(cx);
+    assert_eq!(colors(&preview, cx), expected);
+
+    fixture.change(&settings(false), cx);
+    refresh(cx);
+    assert_eq!(colors(&preview, cx), syntax_only);
+    fixture.change(&settings(true), cx);
+    refresh(cx);
+    assert_eq!(colors(&preview, cx), expected);
+
+    let target = pos(u64::from(member_use.0), u64::from(member_use.1) + 1);
+    double_click_preview(&first_peek, target, cx);
+    assert!(peek(&view, cx).is_none());
+    assert_eq!(active_tab(&view, cx).0, PATH);
+    let editor = view.read_with(cx, |v, _| v.code_view().clone());
+    assert_eq!(colors(&editor, cx), expected);
+
+    press("shift-f12", cx);
+    let opened_peek = widget(&view, cx);
+    let opened_preview = opened_peek.read_with(cx, |w, _| w.preview().clone());
+    assert!(view.read_with(cx, |v, _| v.cs_buffers().get(PATH).is_some()));
+    assert_eq!(colors(&opened_preview, cx), expected);
+}
+
+#[gpui::test]
+fn peek_drops_a_completed_semantic_result_after_switching_files(cx: &mut TestAppContext) {
+    use rove_lang_cs::router::{
+        hash_bytes,
+        testing::{find_word, TestIndex, KIND_TYPE},
+        ManualSemantic,
+    };
+    use rove_theme::Color;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const FIRST: &str = "Assets/Alpha.cs";
+    const SECOND: &str = "Assets/Bravo.cs";
+    const FIRST_TEXT: &str = " enum Alpha { One }\n";
+    const SECOND_TEXT: &str = "class Bravo { }\n";
+    let fixture = Fixture::new(
+        r##"{"editor.semanticHighlighting.enabled":true,
+             "editor.semanticTokenColorCustomizations":{"rules":{"enum":"#123456","class":"#dca987"}}}"##,
+    );
+    let mut index = TestIndex::default();
+    let mut references = Vec::new();
+    for (path, text, name) in [(FIRST, FIRST_TEXT, "Alpha"), (SECOND, SECOND_TEXT, "Bravo")] {
+        fixture.file(path, text);
+        let file = index.file(path, hash_bytes(text.as_bytes()));
+        let ty = index.symbol(&format!("Game|T:{name}"), name, KIND_TYPE, None);
+        let (line, col) = find_word(text, name, 0);
+        assert_eq!((line, col), (0, 6));
+        index.def(ty, file, line, col);
+        references.push(routed(
+            path,
+            u64::from(line),
+            u64::from(col),
+            5,
+            Precision::Exact,
+        ));
+    }
+    let index_file = fixture.folder.path().join("switch.idx");
+    index.write(&index_file).unwrap();
+    let ready = Arc::new(ManualSemantic::ready(Arc::new(
+        rove_lang_cs::CsIndex::open(index_file).unwrap(),
+    )));
+    let (view, cx, _) = fixture.open(
+        Fake {
+            references,
+            ..Default::default()
+        },
+        cx,
+    );
+    view.update(cx, |v, cx| v.attach_semantic(Some(ready), cx));
+    caret(&view, pos(3, 22), cx);
+    press("shift-f12", cx);
+    let peek = widget(&view, cx);
+    let preview = peek.read_with(cx, |w, _| w.preview().clone());
+    let color = |cx: &mut VisualTestContext| {
+        preview.read_with(cx, |code, _| {
+            code.merged_decorations(0)?
+                .runs
+                .iter()
+                .find(|run| run.range.contains(&6))
+                .and_then(|run| run.style.foreground)
+        })
+    };
+    let resource = |path| Some(Resource::Workspace(WorkspacePath::new(path).unwrap()));
+    assert_eq!(
+        peek.read_with(cx, |w, _| w.preview_resource()),
+        resource(FIRST)
+    );
+    assert_eq!(color(cx), Some(Color(0x12, 0x34, 0x56, 255)));
+
+    let waiting = Arc::new(AtomicBool::new(false));
+    let resumed = Arc::new(AtomicBool::new(false));
+    let deadline = Duration::from_secs(1);
+    let timer = cx.executor().timer(deadline);
+    let waiting_for_switch = waiting.clone();
+    let resumed_after_switch = resumed.clone();
+    peek.update(cx, |peek, _| {
+        peek.pause_next_semantic_result(async move {
+            waiting_for_switch.store(true, Ordering::SeqCst);
+            timer.await;
+            resumed_after_switch.store(true, Ordering::SeqCst);
+        });
+    });
+    view.update(cx, |v, cx| v.refresh_peek_semantic(cx));
+    refresh(cx);
+    assert!(waiting.load(Ordering::SeqCst), "第一个文件的着色结果已返回");
+    assert!(!resumed.load(Ordering::SeqCst));
+
+    press("f4", cx);
+    assert_eq!(
+        peek.read_with(cx, |w, _| w.preview_resource()),
+        resource(SECOND)
+    );
+    assert!(!resumed.load(Ordering::SeqCst));
+    let second_color = Some(Color(0xdc, 0xa9, 0x87, 255));
+    assert_eq!(color(cx), second_color);
+
+    cx.executor().advance_clock(deadline);
+    refresh(cx);
+    assert!(
+        resumed.load(Ordering::SeqCst),
+        "第一个文件的结果已越过等待点"
+    );
+    assert_eq!(
+        peek.read_with(cx, |w, _| w.preview_resource()),
+        resource(SECOND)
+    );
+    assert_eq!(
+        color(cx),
+        second_color,
+        "迟到的枚举着色不能覆盖第二个文件的类名"
+    );
+}
+
+#[gpui::test]
 fn peek_shift_f12_shows_grouped_references_and_enter_opens_the_location(cx: &mut TestAppContext) {
     let f = Fixture::new("{}");
     let (view, cx, fake) = f.open(
@@ -432,7 +653,7 @@ fn peek_shift_f12_shows_grouped_references_and_enter_opens_the_location(cx: &mut
     assert_eq!(total, 4);
     assert_eq!(
         w.read_with(cx, |w, _| w.title_text()),
-        ("Move — 4 个引用".to_string(), None)
+        ("Move — 4 个位置".to_string(), None)
     );
     let rows = w.read_with(cx, |w, cx| w.list().unwrap().read(cx).widget.len());
     assert_eq!(rows, 2 + 4);
@@ -845,7 +1066,7 @@ fn peek_titles_mark_approximate_results_only(cx: &mut TestAppContext) {
     let w = widget(&view, cx);
     assert_eq!(
         w.read_with(cx, |w, _| w.title_text()),
-        ("Move — 4 个引用".to_string(), Some("近似".to_string()))
+        ("Move — 4 个位置".to_string(), Some("近似".to_string()))
     );
     press("escape", cx);
     press("alt-f12", cx);

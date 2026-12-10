@@ -122,16 +122,19 @@ impl Workbench {
         self.semantic.setting = SemanticHighlighting::read(&*self.settings);
         self.semantic.generation += 1;
         self.refresh_semantic(cx);
+        self.refresh_peek_semantic(cx);
     }
 
     /// 索引换代或状态变化（#36 / #38）：静默重查，不弹提示、不清空，结果到达后替换。
     pub(super) fn semantic_index_changed(&mut self, cx: &mut Context<Self>) {
         self.semantic.generation += 1;
         self.refresh_semantic(cx);
+        self.refresh_peek_semantic(cx);
     }
 
     /// 主题换了：颜色立即更新，但**不重新查询**（token 没变，只是颜色映射换了）。
     pub(super) fn semantic_theme_changed(&mut self, cx: &mut Context<Self>) {
+        self.refresh_peek_semantic(cx);
         if !self.semantic_highlighting_on() {
             // 新主题可能把语义高亮关掉了。
             self.semantic.generation += 1;

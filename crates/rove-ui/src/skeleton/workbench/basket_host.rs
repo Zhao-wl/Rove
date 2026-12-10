@@ -8,9 +8,13 @@ use crate::context_basket::{
 use gpui::{AppContext, AsyncApp, Entity, Global, Subscription, WeakEntity};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+
+pub(super) const CLOSE_SAVE_FAILURE: &str = "contextBasket.closeSaveFailed";
+pub(super) const DISCARD_ON_CLOSE: &str = "contextBasket.discardOnClose";
 
 #[derive(Clone, Default)]
 struct BasketSnapshot {
@@ -70,7 +74,7 @@ impl SharedAnchorBatch {
         anchors: Vec<CapturedAnchor>,
         store: Option<BasketStore>,
         cx: &mut AsyncApp,
-    ) -> Option<impl FnOnce() + Send + 'static> {
+    ) -> Option<impl FnOnce() -> io::Result<()> + Send + 'static> {
         let write = self
             .workspace
             .update(cx, |state, cx| {
@@ -236,7 +240,7 @@ impl WindowBasket {
         set_preview(&mut self.previews, id, next)
     }
 
-    fn write_job(&self) -> Option<impl FnOnce() + Send + 'static> {
+    fn write_job(&self) -> Option<impl FnOnce() -> io::Result<()> + Send + 'static> {
         let store = self.store.clone()?;
         if !self.loaded || self.revision == 0 {
             return None;
@@ -270,16 +274,14 @@ fn write_snapshot(
     written: Arc<Mutex<u64>>,
     revision: u64,
     snapshot: Basket,
-) -> impl FnOnce() + Send + 'static {
+) -> impl FnOnce() -> io::Result<()> + Send + 'static {
     move || {
         let mut latest = written.lock().unwrap_or_else(|error| error.into_inner());
-        if *latest >= revision {
-            return;
+        if *latest < revision {
+            store.save(&snapshot)?;
+            *latest = revision;
         }
-        match store.save(&snapshot) {
-            Ok(()) => *latest = revision,
-            Err(error) => eprintln!("context basket: {error}"),
-        }
+        Ok(())
     }
 }
 
@@ -454,8 +456,16 @@ impl Workbench {
         if let Some(write) = self.basket.write_job() {
             let task = cx.background_executor().spawn(async move { write() });
             let shared = self.basket.shared.clone();
-            cx.spawn(async move |_, _| {
-                task.await;
+            let revision = self.basket.revision;
+            cx.spawn(async move |this, cx| {
+                if let Err(error) = task.await {
+                    eprintln!("context basket: {error}");
+                    let _ = this.update(cx, |view, cx| {
+                        if view.basket.revision == revision {
+                            view.report_basket_save_failure(cx);
+                        }
+                    });
+                }
                 drop(shared);
             })
             .detach();
@@ -464,10 +474,46 @@ impl Workbench {
         true
     }
 
-    pub(super) fn flush_basket(&self) {
+    pub(super) fn flush_basket(&self) -> io::Result<()> {
         if let Some(write) = self.basket.write_job() {
-            write();
+            write()?;
         }
+        Ok(())
+    }
+
+    fn report_basket_save_failure(&mut self, cx: &mut Context<Self>) {
+        use crate::shell::feedback::{Reason, Severity};
+        let _ = crate::shell::view::report(
+            self,
+            "contextBasket.saveFailed",
+            Reason::Global(Severity::Error),
+            rove_i18n::Message::key("contextBasket.saveFailed"),
+            Arc::from([]),
+            cx,
+        );
+    }
+
+    pub(super) fn report_basket_close_failure(&mut self, cx: &mut Context<Self>) {
+        use crate::feedback::FeedbackAction;
+        use rove_i18n::Message;
+
+        let _ = crate::shell::view::report(
+            self,
+            CLOSE_SAVE_FAILURE,
+            crate::shell::feedback::Reason::DataLoss,
+            Message::key(CLOSE_SAVE_FAILURE),
+            Arc::from([
+                FeedbackAction {
+                    id: "cancel".into(),
+                    label: Message::key("common.cancel"),
+                },
+                FeedbackAction {
+                    id: DISCARD_ON_CLOSE.into(),
+                    label: Message::key(DISCARD_ON_CLOSE),
+                },
+            ]),
+            cx,
+        );
     }
 
     pub(super) fn basket_workspace_files_changed(
@@ -844,11 +890,15 @@ impl Workbench {
         });
         if let Some((batch, generation)) = shared {
             let store = self.basket.store.clone();
-            cx.spawn(async move |_, cx| {
+            cx.spawn(async move |this, cx| {
                 let anchors = task.await;
                 let workspace = batch.workspace.clone();
                 if let Some(write) = batch.install_captures(generation, anchors, store, cx) {
-                    cx.background_executor().spawn(async move { write() }).await;
+                    if let Err(error) = cx.background_executor().spawn(async move { write() }).await
+                    {
+                        eprintln!("context basket: {error}");
+                        let _ = this.update(cx, |view, cx| view.report_basket_save_failure(cx));
+                    }
                 }
                 drop(workspace);
             })

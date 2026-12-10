@@ -325,6 +325,14 @@ impl Cap {
     }
 }
 
+/// 一条拥有精确引用数的类型声明。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeReferenceCount {
+    pub declaration: Position,
+    pub symbol: Arc<str>,
+    pub count: usize,
+}
+
 /// 统一的 C# 查询入口（实现 #1 的 [`CsQueries`]）。
 pub struct CsRouter {
     semantic: Arc<dyn SemanticSource>,
@@ -416,6 +424,97 @@ impl CsRouter {
                 self.fallback_navigate(kind, &rel, doc.as_ref(), point, reason, generation, cancel)
             }
         }
+    }
+
+    /// 按文档收集精确的类型声明引用数。只访问语义索引，不读取引用片段。
+    pub fn type_reference_counts(
+        &self,
+        resource: &Resource,
+        version: Version,
+        cancel: &Cancellation,
+    ) -> Result<Option<(u64, Vec<TypeReferenceCount>)>> {
+        cancel.check()?;
+        if self.semantic_status() != SemanticStatus::Ready {
+            return Ok(None);
+        }
+        let Some(snap) = self.semantic.snapshot() else {
+            return Ok(None);
+        };
+        let cap = Cap::of(&snap);
+        let index = snap.holder.view();
+        let rel = self.rel_path(resource).ok_or(Error::Unsupported)?;
+        let doc = self.buffers.get(&rel);
+        if doc.as_ref().is_some_and(|doc| doc.version != version) {
+            return Err(Error::Stale);
+        }
+        let Some(file) = index.file_id(&rel) else {
+            return Ok(None);
+        };
+        let state = self.file_state(index, file, &rel, doc.as_ref(), self.semantic.has_stale());
+        if cap.precision != Precision::Exact || matches!(state, FileState::Diverged) {
+            return Ok(None);
+        }
+
+        let mut mapper = ResultMapper::new(self, index, cap);
+        let mut by_symbol = HashMap::new();
+        let mut declarations = Vec::new();
+        for (i, occurrence) in index.file_occurrences(file).into_iter().enumerate() {
+            if i % 1024 == 0 {
+                cancel.check()?;
+            }
+            if !Role(occurrence.role).is_def()
+                || index.kind(occurrence.symbol) != Some(KIND_NAMED_TYPE)
+            {
+                continue;
+            }
+            let at = position(occurrence.line, occurrence.col.0);
+            let Some(declaration) = map_position(&state, at, true) else {
+                continue;
+            };
+            let count = match by_symbol.entry(occurrence.symbol) {
+                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::hash_map::Entry::Vacant(entry) => *entry.insert(
+                    Self::count_exact_references(&mut mapper, occurrence.symbol, cancel)?,
+                ),
+            };
+            if let (Some(count), Some(symbol)) = (count, index.display(occurrence.symbol)) {
+                declarations.push(TypeReferenceCount {
+                    declaration,
+                    symbol: symbol.into(),
+                    count,
+                });
+            }
+        }
+        declarations.sort_unstable_by_key(|row| row.declaration);
+        declarations.dedup_by_key(|row| row.declaration);
+        Ok(Some((snap.generation, declarations)))
+    }
+
+    fn count_exact_references(
+        mapper: &mut ResultMapper<'_>,
+        symbol: u32,
+        cancel: &Cancellation,
+    ) -> Result<Option<usize>> {
+        let index = mapper.index;
+
+        let mut locations = HashSet::new();
+        for (i, occurrence) in index.occurrences(symbol).into_iter().enumerate() {
+            if i % 1024 == 0 {
+                cancel.check()?;
+            }
+            let Some((resource, state)) = mapper.file(occurrence.file) else {
+                continue;
+            };
+            let old = position(occurrence.line, occurrence.col.0);
+            let Some(at) = map_position(state, old, true) else {
+                return Ok(None);
+            };
+            if !Role(occurrence.role).is_def() {
+                let end = shifted(at, occurrence.len);
+                locations.insert((resource.clone(), at.line.0, at.column.0, end.column.0));
+            }
+        }
+        Ok(Some(locations.len()))
     }
 
     fn rel_path(&self, resource: &Resource) -> Option<String> {
