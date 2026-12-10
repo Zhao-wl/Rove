@@ -312,8 +312,10 @@ impl ExplorerView {
             let current = self
                 .source
                 .as_ref()
-                .is_some_and(|source| source.contains_spelling(path_parent(&path).as_ref(), &path));
-            if current && self.reveal(&path, true, cx) {
+                .and_then(|source| source.entry_with_spelling(path_parent(&path).as_ref(), &path));
+            if current
+                .is_some_and(|entry| !self.settings.shows(&entry) || self.reveal(&path, true, cx))
+            {
                 self.rename_or_create_reveal = None;
             }
         }

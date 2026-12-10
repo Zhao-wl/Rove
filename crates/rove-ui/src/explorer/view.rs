@@ -564,6 +564,7 @@ impl ExplorerView {
         self.auto_open_dropped = explorer_flag(settings, "explorer.autoOpenDroppedFile");
         let new = ExplorerSettings::read(settings);
         let rebuild = new.compact_folders != self.settings.compact_folders
+            || new.hide_meta_files != self.settings.hide_meta_files
             || new.sort != self.settings.sort
             || new.lexicographic != self.settings.lexicographic
             || new.reverse != self.settings.reverse;

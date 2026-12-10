@@ -328,6 +328,58 @@ fn opening_a_folder_shows_the_root_at_once_without_unity_generated_directories(
 }
 
 #[gpui::test]
+fn explorer_hides_meta_files_until_explicitly_enabled(cx: &mut TestAppContext) {
+    let old_settings = r#"{ "rove.files.extraExclude": { "**/Custom": true } }"#;
+    let fx = Fixture::new(
+        old_settings,
+        &[
+            "Assets/Scripts/A.cs",
+            "Assets/Scripts/A.cs.meta",
+            "Assets/Scripts.meta",
+            "Root.META",
+            "Notes.meta/Keep.txt",
+            "Custom/Hidden.txt",
+        ],
+    );
+    let (view, cx) = fx.open(cx);
+    wait_until(&view, cx, "旧设置继承默认过滤", |r| {
+        r == ["Assets/Scripts", "Notes.meta"]
+    });
+
+    let reveal = |path, view: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        let path = WorkspacePath::new(path).unwrap();
+        view.update(cx, |v, cx| {
+            v.explorer.update(cx, |e, cx| e.reveal(&path, true, cx))
+        })
+    };
+    assert!(!reveal("Assets/Scripts/A.cs.meta", &view, cx));
+
+    fx.change(
+        r#"{ "rove.files.extraExclude": { "**/Custom": true }, "rove.explorer.hideMetaFiles": false }"#,
+        cx,
+    );
+    wait_until(
+        &view,
+        cx,
+        "关闭过滤后显示根目录下的元文件",
+        |r| r.iter().any(|label| label == "Root.META"),
+    );
+    assert!(reveal("Assets/Scripts/A.cs.meta", &view, cx));
+    assert!(rows(&view, cx)
+        .iter()
+        .any(|label| label.trim() == "A.cs.meta"));
+
+    fx.change(old_settings, cx);
+    wait_until(&view, cx, "恢复默认过滤", |r| {
+        r.iter()
+            .any(|label| label.trim_end_matches('/') == "Assets/Scripts")
+            && !r
+                .iter()
+                .any(|label| label == "Root.META" || label.trim() == "A.cs.meta")
+    });
+}
+
+#[gpui::test]
 fn compressed_folders_navigate_inside_the_node_and_the_setting_turns_them_off(
     cx: &mut TestAppContext,
 ) {
