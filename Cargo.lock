@@ -4607,6 +4607,7 @@ dependencies = [
  "rove-workspace",
  "roxmltree",
  "serde_json",
+ "sha1_smol",
  "smallvec",
  "tempfile",
  "ttf-parser 0.25.1",

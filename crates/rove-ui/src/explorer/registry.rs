@@ -269,6 +269,10 @@ pub const STRINGS: &[(&str, &str)] = &[
         "无法读取当前分支或比较基准。",
     ),
     ("explorer.branch.deleted", "该文件在所选范围内已删除。"),
+    ("explorer.git.untracked", "Git 未跟踪"),
+    ("explorer.git.modified", "Git 未暂存的修改"),
+    ("explorer.git.staged", "Git 已暂存的改动"),
+    ("explorer.git.stagedAndModified", "Git 已暂存，另有未暂存的修改"),
 ];
 
 pub fn register_commands(registry: &mut CommandRegistry) -> Result<()> {

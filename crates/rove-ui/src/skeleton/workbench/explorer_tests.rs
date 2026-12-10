@@ -122,12 +122,19 @@ fn check_branch_menu_filters(cx: &mut TestAppContext, base_branch: &str) {
         rows(&view, cx),
         ["added.txt", "modified.txt", "working.txt"]
     );
+    let local_badge = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            view.explorer.read(cx).worktree_badge("working.txt")
+        })
+    };
+    assert_eq!(local_badge(cx), Some(("U", "explorer.git.untracked")));
     click(cx, "explorer-branch-filter");
     click(cx, "explorer-branch-toggle");
     assert_eq!(
         rows(&view, cx),
         ["added.txt", "deleted.txt", "modified.txt"]
     );
+    assert_eq!(local_badge(cx), None);
 
     click(cx, "explorer-branch-author");
     click(cx, "explorer-branch-option-1");
@@ -154,6 +161,110 @@ fn check_branch_menu_filters(cx: &mut TestAppContext, base_branch: &str) {
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     assert!(view.read_with(cx, |view, cx| view.explorer.read(cx).branch_menu_is_open()));
+}
+
+#[gpui::test]
+fn explorer_worktree_status_tracks_the_index_and_worktree_separately(cx: &mut TestAppContext) {
+    let fixture = Fixture::new(
+        r#"{"files.exclude":{"hidden.txt":true}}"#,
+        &["file.txt", "ignored.txt", "hidden.txt"],
+    );
+    let repo = git2::Repository::init(fixture.folder.path()).unwrap();
+    let boundary = "a".repeat(32 * 1024 - 1);
+    let lf = format!("{boundary}\ntwo\n");
+    let base = branch_commit(
+        &repo,
+        "Alice",
+        "base",
+        &[
+            (".gitattributes", Some("tracked-crlf.txt text eol=crlf\n")),
+            ("file.txt", Some("base")),
+            ("tracked-crlf.txt", Some(&lf)),
+        ],
+    );
+    std::fs::write(fixture.path(".gitignore"), "ignored.txt\n").unwrap();
+    std::fs::write(fixture.path("file.txt"), "working tree edit").unwrap();
+
+    std::fs::write(
+        fixture.path("tracked-crlf.txt"),
+        format!("{boundary}\r\ntwo\r\n"),
+    )
+    .unwrap();
+    let (view, cx) = fixture.open(cx);
+    let badge = |cx: &mut VisualTestContext, path| {
+        view.read_with(cx, |view, cx| view.explorer.read(cx).worktree_badge(path))
+    };
+    let refresh = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+    };
+    refresh(cx);
+    assert_eq!(badge(cx, "file.txt"), Some(("M", "explorer.git.modified")));
+    assert_eq!(
+        badge(cx, "ignored.txt"),
+        Some(("U", "explorer.git.untracked"))
+    );
+    assert_eq!(badge(cx, "hidden.txt"), None);
+    assert_eq!(badge(cx, "tracked-crlf.txt"), None);
+
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new("file.txt")).unwrap();
+    index.write().unwrap();
+    refresh(cx);
+    assert_eq!(badge(cx, "file.txt"), Some(("M", "explorer.git.staged")));
+
+    let tree = repo.find_commit(base).unwrap().tree().unwrap();
+    index.read_tree(&tree).unwrap();
+    index.write().unwrap();
+    refresh(cx);
+    assert_eq!(badge(cx, "file.txt"), Some(("M", "explorer.git.modified")));
+
+    branch_commit(
+        &repo,
+        "Alice",
+        "save work",
+        &[("file.txt", Some("working tree edit"))],
+    );
+    refresh(cx);
+    assert_eq!(badge(cx, "file.txt"), None);
+
+    let row = rows(&view, cx)
+        .iter()
+        .position(|name| name == "file.txt")
+        .unwrap();
+    focus_row(&view, row, cx);
+    cx.simulate_keystrokes("enter");
+    let resource = Resource::Workspace(WorkspacePath::new("file.txt").unwrap());
+    wait_for_open_tab(&view, cx, &resource);
+    let code = view.read_with(cx, |view, _| view.code_view().clone());
+    cx.update(|window, cx| window.focus(&code.read(cx).focus_handle(cx)));
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("saved from Rove");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(fixture.path("file.txt")).unwrap(),
+        "saved from Rove"
+    );
+
+    let wait_badge = |cx: &mut VisualTestContext, expected| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            refresh(cx);
+            let actual = badge(cx, "file.txt");
+            if actual == expected {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "expected {expected:?}, got {actual:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait_badge(cx, Some(("M", "explorer.git.modified")));
+    std::fs::write(fixture.path("file.txt"), "working tree edit").unwrap();
+    wait_badge(cx, None);
 }
 
 struct Fixture {

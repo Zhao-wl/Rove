@@ -41,6 +41,30 @@ pub(super) struct Branch {
     net: Changes,
 }
 
+pub(super) fn workspace_repository(root: &Path) -> Result<(Repository, PathBuf), git2::Error> {
+    let repo = Repository::discover(root)?;
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| git2::Error::from_str("bare repository"))?;
+    let root = root
+        .canonicalize()
+        .map_err(|err| git2::Error::from_str(&err.to_string()))?;
+    let workdir = workdir
+        .canonicalize()
+        .map_err(|err| git2::Error::from_str(&err.to_string()))?;
+    let prefix = root
+        .strip_prefix(workdir)
+        .map_err(|_| git2::Error::from_str("workspace is outside the repository"))?
+        .to_owned();
+    Ok((repo, prefix))
+}
+
+pub(super) fn relative_path(path: &Path, prefix: &Path) -> Option<String> {
+    let path = path.strip_prefix(prefix).ok()?.to_str()?;
+    let path = path.replace(std::path::MAIN_SEPARATOR, "/");
+    rove_base::WorkspacePath::new(&path).ok().map(|_| path)
+}
+
 fn diff(
     repo: &Repository,
     prefix: &Path,
@@ -58,14 +82,7 @@ fn diff(
             Delta::Modified | Delta::Typechange => (delta.new_file(), Change::Modified),
             _ => continue,
         };
-        let Some(relative) = file.path().and_then(|path| path.strip_prefix(prefix).ok()) else {
-            continue;
-        };
-        let Some(path) = relative.to_str() else {
-            continue;
-        };
-        let path = path.replace(std::path::MAIN_SEPARATOR, "/");
-        if rove_base::WorkspacePath::new(&path).is_ok() {
+        if let Some(path) = file.path().and_then(|path| relative_path(path, prefix)) {
             changes.insert(path, change);
         }
     }
@@ -74,20 +91,7 @@ fn diff(
 
 impl Branch {
     pub(super) fn load(root: &Path) -> Result<Self, git2::Error> {
-        let repo = Repository::discover(root)?;
-        let workdir = repo
-            .workdir()
-            .ok_or_else(|| git2::Error::from_str("bare repository"))?;
-        let root = root
-            .canonicalize()
-            .map_err(|err| git2::Error::from_str(&err.to_string()))?;
-        let workdir = workdir
-            .canonicalize()
-            .map_err(|err| git2::Error::from_str(&err.to_string()))?;
-        let prefix = root
-            .strip_prefix(workdir)
-            .map_err(|_| git2::Error::from_str("workspace is outside the repository"))?
-            .to_owned();
+        let (repo, prefix) = workspace_repository(root)?;
         let reference = repo.head()?;
         if !reference.is_branch() {
             return Err(git2::Error::from_str("detached HEAD"));

@@ -41,6 +41,7 @@ flate2.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "tga"] }
 resvg = { version = "0.45.1", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 roxmltree = "0.20"
+sha1_smol = "1.0.1"
 smallvec = "1"
 tempfile = "3"
 
