@@ -1,14 +1,184 @@
 //! #410：应用退出时记录仍打开的工程，供下次无参启动使用。
 
 use gpui::{App, Context, Global, Window, WindowId};
+use rove_base::Resource;
 use rove_config::{Key, Scope, Settings};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::{
     future::ready,
     path::{Path, PathBuf},
 };
 
 use super::{LayoutStore, Workbench};
-use crate::welcome::startup::Startup;
+use crate::{
+    documents::{OpenOptions, Presentation},
+    editors::settings::{is_markdown_preview, EditorKind},
+    search::view::SearchSession,
+    welcome::startup::Startup,
+};
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+struct WorkbenchSession {
+    tabs: Vec<SavedTab>,
+    active: Option<usize>,
+    search: SearchSession,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedTab {
+    path: PathBuf,
+    #[serde(default)]
+    pinned: bool,
+    #[serde(default)]
+    markdown_preview: bool,
+    #[serde(default)]
+    source: bool,
+}
+
+impl Workbench {
+    pub(super) fn save_workbench_session(&self, cx: &App) {
+        let Some(path) = &self.workbench_session_path else {
+            return;
+        };
+        let mut session = WorkbenchSession {
+            search: self.search.read(cx).session(cx),
+            ..Default::default()
+        };
+        let mut seen = HashMap::new();
+        for group in self.editor.layout.order() {
+            let pane = &self.editor.groups[&group];
+            for tab in &pane.tabs {
+                let Some(path) = self
+                    .disk_path(&tab.resource)
+                    .filter(|path| path.is_absolute())
+                else {
+                    continue;
+                };
+                let markdown_preview = is_markdown_preview(&tab.kind);
+                let key = (rove_buffer::save::path_key(&path), markdown_preview);
+                let index = *seen.entry(key).or_insert_with(|| {
+                    let index = session.tabs.len();
+                    session.tabs.push(SavedTab {
+                        path,
+                        pinned: tab.pinned,
+                        markdown_preview,
+                        source: tab.kind == EditorKind::Text,
+                    });
+                    index
+                });
+                if group == self.editor.focused && pane.active == Some(tab.id) {
+                    session.active = Some(index);
+                }
+            }
+        }
+        let result = serde_json::to_value(session)
+            .map_err(std::io::Error::other)
+            .and_then(|snapshot| crate::shell::layout::write_json(path, &snapshot));
+        if let Err(error) = result {
+            eprintln!("workbench session: {error}");
+        }
+    }
+
+    pub(super) fn restore_workbench_session(
+        &mut self,
+        path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.has_folder {
+            return;
+        }
+        self.workbench_session_path = path;
+        let Some(session) = self
+            .workbench_session_path
+            .as_ref()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice::<WorkbenchSession>(&bytes).ok())
+        else {
+            return;
+        };
+        self.search
+            .update(cx, |search, cx| search.restore_session(session.search, cx));
+
+        let group = self.editor.focused;
+        // 热退出已提交脏文件的打开请求。复用对应标签，保留未保存的内容。
+        let mut existing: HashMap<_, _> = self.editor.groups[&group]
+            .tabs
+            .iter()
+            .filter_map(|tab| {
+                self.disk_path(&tab.resource).map(|path| {
+                    (
+                        (
+                            rove_buffer::save::path_key(&path),
+                            is_markdown_preview(&tab.kind),
+                        ),
+                        tab.id,
+                    )
+                })
+            })
+            .collect();
+        let mut order = HashMap::new();
+        let mut active = None;
+        for (index, saved) in session.tabs.into_iter().enumerate() {
+            let key = (
+                rove_buffer::save::path_key(&saved.path),
+                saved.markdown_preview,
+            );
+            let tab = if let Some(id) = existing.get(&key) {
+                *id
+            } else {
+                if !saved.path.is_absolute() || !saved.path.is_file() {
+                    continue;
+                }
+                let resource = self
+                    .workspace_relative(&saved.path)
+                    .map_or(Resource::File(saved.path), Resource::Workspace);
+                let options = OpenOptions {
+                    preview_tab: false,
+                    preserve_focus: true,
+                    presentation: if saved.markdown_preview {
+                        Presentation::Preview
+                    } else if saved.source {
+                        Presentation::Source
+                    } else {
+                        Presentation::Default
+                    },
+                    ..Default::default()
+                };
+                let Ok(tab) = self.editor.open_for_workspace_restore(resource, options) else {
+                    continue;
+                };
+                existing.insert(key, tab);
+                tab
+            };
+            order.entry(tab).or_insert((index, saved.pinned));
+            if Some(index) == session.active {
+                active = Some(tab);
+            }
+        }
+
+        let pane = self.editor.groups.get_mut(&group).unwrap();
+        for tab in &mut pane.tabs {
+            if let Some((_, pinned)) = order.get(&tab.id) {
+                tab.pinned = *pinned;
+            }
+        }
+        // 已固定的标签仍在前面。未出现在会话中的热退出标签放在末尾。
+        pane.tabs.sort_by_key(|tab| {
+            (
+                !tab.pinned,
+                order.get(&tab.id).map_or(usize::MAX, |entry| entry.0),
+            )
+        });
+        if let Some(id) = active {
+            self.editor.activate(group, id, false);
+            self.keep_workspace_session_active_tab();
+        }
+        self.sync_views(cx);
+    }
+}
 
 #[derive(Default)]
 struct WorkspaceSession {
@@ -125,9 +295,10 @@ pub(super) fn quit(cx: &mut App) {
         .iter()
         .filter_map(|window| window.downcast::<Workbench>())
     {
-        let _ = handle.update(cx, |view, window, _| {
+        let _ = handle.update(cx, |view, window, cx| {
             view.shell.record_window(window);
             view.shell.save_now();
+            view.save_workbench_session(cx);
             view.mark_hot_exit_clean();
         });
     }
@@ -151,6 +322,147 @@ mod tests {
             })
             .unwrap()
         })
+    }
+
+    fn open_with_store(
+        app: &TestAppContext,
+        root: &Path,
+        store: LayoutStore,
+    ) -> WindowHandle<Workbench> {
+        app.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| {
+                    let mut view = Workbench::with_settings(
+                        root.to_path_buf(),
+                        Instant::now(),
+                        store,
+                        crate::app_settings::defaults_only(),
+                        cx,
+                    )
+                    .unwrap();
+                    super::super::edit_host::attach_close_confirmation(&mut view, window, cx);
+                    view.open_startup_editor(cx);
+                    view
+                })
+            })
+            .unwrap()
+        })
+    }
+
+    #[gpui::test]
+    fn workbench_session_restores_tabs_and_search_after_reopen(cx: &mut TestAppContext) {
+        let data = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let store = LayoutStore::with_base(Some(data.path().into()), project.path());
+        for name in ["First.txt", "Gone.txt", "Last.txt"] {
+            std::fs::write(project.path().join(name), name).unwrap();
+        }
+        let search = || SearchSession {
+            query: "Player".into(),
+            includes: "*.cs, ./Assets".into(),
+            excludes: "Tests".into(),
+            toggles: crate::search::view::Toggles {
+                case_sensitive: true,
+                whole_word: true,
+                regex: true,
+                use_exclude_settings: false,
+            },
+            replace_open: true,
+            preserve_case: true,
+        };
+
+        let mut app = cx.new_app();
+        let window = open_with_store(&app, project.path(), store.clone());
+        app.update(|cx| {
+            window
+                .update(cx, |view, _, cx| {
+                    for name in ["First.txt", "Gone.txt", "Last.txt"] {
+                        view.open_documents()
+                            .open(
+                                Resource::Workspace(rove_base::WorkspacePath::new(name).unwrap()),
+                                OpenOptions {
+                                    preview_tab: false,
+                                    ..Default::default()
+                                },
+                                rove_base::Cancellation::default(),
+                            )
+                            .unwrap();
+                    }
+                    let group = view.editor.focused;
+                    let first = view.editor.groups[&group]
+                        .tabs
+                        .iter()
+                        .find(|tab| {
+                            view.disk_path(&tab.resource)
+                                .is_some_and(|p| p.ends_with("First.txt"))
+                        })
+                        .unwrap()
+                        .id;
+                    view.editor.pin(group, first, true);
+                    view.editor.activate(group, first, false);
+                    view.search
+                        .update(cx, |view, cx| view.restore_session(search(), cx));
+                })
+                .unwrap();
+        });
+        app.run_until_parked();
+        app.update(|cx| {
+            window
+                .update(cx, |view, window, cx| {
+                    assert!(view.request_window_close(cx));
+                    window.remove_window();
+                })
+                .unwrap();
+        });
+        app.quit();
+        std::fs::remove_file(project.path().join("Gone.txt")).unwrap();
+
+        let mut reopened = cx.new_app();
+        let window = open_with_store(&reopened, project.path(), store);
+        let other_window = open_with_store(
+            &reopened,
+            other.path(),
+            LayoutStore::with_base(Some(data.path().into()), other.path()),
+        );
+        reopened.run_until_parked();
+        reopened.read(|cx| {
+            let view = window.read(cx).unwrap();
+            let group = &view.editor.groups[&view.editor.focused];
+            assert_eq!(group.tabs.len(), 2);
+            assert!(group.tabs.iter().all(|tab| tab.opened().is_some()));
+            assert_eq!(
+                group
+                    .tabs
+                    .iter()
+                    .map(|tab| view.disk_path(&tab.resource).unwrap())
+                    .collect::<Vec<_>>(),
+                [
+                    project.path().join("First.txt"),
+                    project.path().join("Last.txt")
+                ]
+            );
+            assert!(group.tabs[0].pinned);
+            assert_eq!(group.active, Some(group.tabs[0].id));
+            let saved_search = view.search.read(cx);
+            assert_eq!(saved_search.session(cx), search());
+            assert!(matches!(
+                saved_search.state(),
+                crate::search::view::State::Idle
+            ));
+            let other_view = other_window.read(cx).unwrap();
+            assert!(other_view
+                .editor
+                .groups
+                .values()
+                .flat_map(|group| &group.tabs)
+                .all(|tab| other_view.disk_path(&tab.resource).is_none()));
+            assert_eq!(
+                other_view.search.read(cx).session(cx),
+                SearchSession::default()
+            );
+        });
+        reopened.quit();
     }
 
     #[gpui::test]

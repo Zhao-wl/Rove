@@ -19,7 +19,7 @@ pub(super) type Rendered = Rc<RefCell<Option<Arc<Preview>>>>;
 pub(super) struct ReplacementState {
     pub rendered: Rendered,
     pub(super) open: bool,
-    preserve_case: bool,
+    pub(super) preserve_case: bool,
     serial: u64,
     pending: Option<Cancellation>,
     plans: Option<Arc<Preview>>,

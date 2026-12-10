@@ -22,6 +22,7 @@ rove-search.workspace = true
 rove-update.workspace = true
 
 gpui.workspace = true
+serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 unicode-segmentation.workspace = true
 memchr.workspace = true

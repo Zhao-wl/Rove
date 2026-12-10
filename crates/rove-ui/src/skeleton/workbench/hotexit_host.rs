@@ -278,6 +278,10 @@ impl Workbench {
         cx.notify();
     }
 
+    pub(super) fn keep_workspace_session_active_tab(&mut self) {
+        self.hotexit.activate = None;
+    }
+
     fn activate_restored_tab(&mut self, path: &Path, cx: &mut Context<Self>) {
         let key = hot_exit_key(path);
         let found = self.editor.groups.iter().find_map(|(group, pane)| {

@@ -169,7 +169,13 @@ impl Workbench {
     /// 没有打开文件夹的空窗口**总是**显示欢迎页（UX_SPEC §6.3）。
     /// 由 `launch` 在窗口装配好之后调用一次；窗口构造函数本身不打开任何编辑器。
     pub fn open_startup_editor(&mut self, cx: &mut Context<Self>) {
-        if crate::welcome::view::open_at_startup(&*self.settings, self.has_folder) {
+        if self
+            .editor
+            .groups
+            .values()
+            .all(|group| group.tabs.is_empty())
+            && crate::welcome::view::open_at_startup(&*self.settings, self.has_folder)
+        {
             self.open_welcome(cx);
         }
     }
@@ -351,7 +357,7 @@ impl Workbench {
     }
 
     /// 把工作区内的绝对路径换成工作区相对资源（标签复用、资源管理器定位都按相对资源走）。
-    fn workspace_relative(&self, path: &std::path::Path) -> Option<WorkspacePath> {
+    pub(super) fn workspace_relative(&self, path: &std::path::Path) -> Option<WorkspacePath> {
         if !self.has_folder {
             return None;
         }

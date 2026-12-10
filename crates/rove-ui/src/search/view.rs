@@ -73,7 +73,8 @@ pub enum State {
 }
 
 /// 三个开关与“使用排除设置”。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Toggles {
     pub case_sensitive: bool,
     pub whole_word: bool,
@@ -90,6 +91,17 @@ impl Default for Toggles {
             use_exclude_settings: true,
         }
     }
+}
+
+#[derive(Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct SearchSession {
+    pub(crate) query: String,
+    pub(crate) includes: String,
+    pub(crate) excludes: String,
+    pub(crate) toggles: Toggles,
+    pub(crate) replace_open: bool,
+    pub(crate) preserve_case: bool,
 }
 
 enum Message_ {
@@ -291,6 +303,30 @@ impl SearchView {
             last_query: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub(crate) fn session(&self, cx: &App) -> SearchSession {
+        SearchSession {
+            query: self.query.read(cx).text().into(),
+            includes: self.includes.read(cx).text().into(),
+            excludes: self.excludes.read(cx).text().into(),
+            toggles: self.toggles,
+            replace_open: self.replace.open,
+            preserve_case: self.replace.preserve_case,
+        }
+    }
+
+    pub(crate) fn restore_session(&mut self, state: SearchSession, cx: &mut Context<Self>) {
+        self.query
+            .update(cx, |input, cx| input.set_text(&state.query, cx));
+        self.includes
+            .update(cx, |input, cx| input.set_text(&state.includes, cx));
+        self.excludes
+            .update(cx, |input, cx| input.set_text(&state.excludes, cx));
+        self.toggles = state.toggles;
+        self.replace.open = state.replace_open;
+        self.replace.preserve_case = state.preserve_case;
+        cx.notify();
     }
 
     pub fn state(&self) -> &State {

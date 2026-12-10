@@ -239,6 +239,10 @@ impl LayoutStore {
     pub(crate) fn workspace_session_path(&self) -> Option<PathBuf> {
         self.base.as_ref().map(|b| b.join("workspace-session.json"))
     }
+    pub(crate) fn workbench_session_path(&self) -> Option<PathBuf> {
+        self.layout_path()
+            .map(|path| path.with_file_name("workbench-session.json"))
+    }
     pub fn global_path(&self) -> Option<PathBuf> {
         self.base.as_ref().map(|b| b.join("globalState.json"))
     }

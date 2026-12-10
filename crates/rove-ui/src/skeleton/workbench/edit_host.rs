@@ -1137,6 +1137,7 @@ impl Workbench {
         if !self.window_should_close(cx) || !self.flush_basket_for_close(cx) {
             return false;
         }
+        self.save_workbench_session(cx);
         self.mark_hot_exit_clean();
         true
     }
@@ -1152,6 +1153,7 @@ impl Workbench {
 
     pub(super) fn discard_basket_and_close_window(&mut self, cx: &mut Context<Self>) {
         if self.window_should_close(cx) {
+            self.save_workbench_session(cx);
             self.mark_hot_exit_clean();
             self.remove_window_after_close(cx);
         }
