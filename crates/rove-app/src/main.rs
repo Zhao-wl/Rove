@@ -18,7 +18,7 @@ fn main() {
     );
     let strings = rove_ui::skeleton::appearance::strings().unwrap();
     let message = |key| rove_ui::skeleton::appearance::message(&strings, key, &[]);
-    // #28：`rove.exe <路径>`。没有参数就是空窗口（欢迎页）；参数是文件就打开文件，是文件夹就作为
+    // #28：`rove.exe <路径>`。无参时由工作台决定是否恢复工程；参数是文件就打开文件，是文件夹就作为
     // 工作区打开；不存在的路径照常开窗口，内容区显示错误占位页（UX_SPEC §6.4），不弹模态框。
     let (extensions, args) = split_extensions_arg(std::env::args_os().skip(1));
     let (user_dir, rest) = parse_args(args);
@@ -146,9 +146,9 @@ mod tests {
         );
     }
 
-    /// #28：多个路径参数全部保留；没有参数是空窗口（欢迎页）。
+    /// 参数解析保留所有路径，无参时交给工作台决定是否恢复工程。
     #[test]
-    fn every_path_argument_is_kept_and_no_argument_is_an_empty_window() {
+    fn every_path_argument_is_kept_and_no_argument_leaves_the_plan_empty() {
         assert_eq!(
             parse_args(args(&[r"D:\Game", r"D:\Other", "a.cs"])).1,
             args(&[r"D:\Game", r"D:\Other", "a.cs"])

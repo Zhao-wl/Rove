@@ -1446,6 +1446,11 @@ C# / YAML / XML / Markdown 查询，并在 `highlight/grammar.rs` 里加了两�
 工作区，其余文件夹各开一个窗口，文件在本窗口打开；不存在或无权限的路径照常开标签，内容区是 #17 的错误占位页
 （UX_SPEC §6.4），不弹模态框。不提供 `code` 那样的 shell 命令行工具。
 
+**启动工程恢复（#410）**：「文件 → 退出」保留退出时仍打开的工程，单独关闭窗口会将它移出本次会话。
+关掉最后一个窗口时也会保存该窗口的工程。工程列表存放在 `%APPDATA%\Rove\workspace-session.json`，下次无参启动由
+`window.restoreWindows` 控制恢复范围，跳过已经不可访问的目录。每个窗口沿用对应工作区的布局和编辑器状态。
+显式传入路径时仍按上述启动参数规则打开。
+
 **首选项入口**：齿轮菜单（`MenuId::Manage`）四项 = #16 的命令面板 + 本 issue 的设置、键盘快捷方式、颜色主题。
 `Ctrl+,` / `Ctrl+K Ctrl+S` 打开**与 VS Code 共用的那一份**文件（位置由 #13 按 `--vscode-user-dir` / `ROVE_VSCODE_USER_DIR` /
 `%APPDATA%\Code\User` 解析），标签就绪后用 `Reason::FileContext` 报一条第 3 级提示条；「可关闭」「不再提示」与

@@ -35,7 +35,7 @@ pub struct Startup {
 }
 
 impl Startup {
-    /// 没有任何参数：空窗口（显示欢迎页，资源管理器显示空状态）。
+    /// 空的启动计划，应用可以在打开窗口前补入上次会话的工程。
     pub fn is_empty_window(&self) -> bool {
         self.folder.is_none() && self.files.is_empty() && self.extra_folders.is_empty()
     }

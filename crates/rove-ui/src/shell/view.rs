@@ -650,6 +650,7 @@ shell_actions! {
     ZoomIn => "workbench.action.zoomIn",
     ZoomOut => "workbench.action.zoomOut",
     CloseWindow => "workbench.action.closeWindow",
+    Quit => "workbench.action.quit",
     ShowNotifications => "notifications.showList",
     StatusClearFocus => "workbench.statusBar.clearFocus",
     StatusFocusFirst => "workbench.statusBar.focusFirst",
@@ -851,6 +852,11 @@ pub fn run_command<T: ShellHost>(host: &mut T, id: &str, window: &mut Window, cx
                 shell.set_setting("window.zoomLevel", Value::Number(shell.zoom_level), cx);
             }
             host.zoom_changed(window, cx);
+            cx.notify();
+            return;
+        }
+        "workbench.action.quit" => {
+            host.run_external_command(id, window, cx);
             cx.notify();
             return;
         }
