@@ -856,7 +856,13 @@ fn assert_parameter_mouse_hover_is_hidden(
     cx.run_until_parked();
     assert_eq!(hover_phase(view, cx), Phase::Hidden);
 
-    caret(view, speed, cx);
+    // 同一单词的鼠标请求还在等待时，快捷键也能立即显示签名。
+    let declaration = word(PLAYER_CS, "speed", 0);
+    caret(view, declaration, cx);
+    let at = point_at(view, declaration, cx);
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(hover_phase(view, cx), Phase::Waiting);
     press("ctrl-k ctrl-i", cx);
     match hover_phase(view, cx) {
         Phase::Shown(content) => {

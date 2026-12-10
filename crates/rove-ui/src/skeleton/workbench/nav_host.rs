@@ -1795,7 +1795,8 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let hover = &mut self.nav.hover;
-        if hover.phase != Phase::Hidden
+        if !immediate
+            && hover.phase != Phase::Hidden
             && hover.definition == definition
             && hover.anchor.as_ref().is_some_and(|a| a.same_word(&anchor))
         {
