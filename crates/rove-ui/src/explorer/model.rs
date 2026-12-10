@@ -60,10 +60,13 @@ pub enum AutoReveal {
     FocusNoScroll,
 }
 
+const HIDE_META_FILES: &str = "rove.explorer.hideMetaFiles";
+
 /// 资源管理器读取的全部设置（每个设置版本读一次，绘制时不再读设置）。
 #[derive(Clone, Debug)]
 pub struct ExplorerSettings {
     pub compact_folders: bool,
+    pub(super) hide_meta_files: bool,
     pub sort: SortOrder,
     pub lexicographic: Lexicographic,
     pub reverse: bool,
@@ -79,6 +82,7 @@ impl Default for ExplorerSettings {
     fn default() -> Self {
         Self {
             compact_folders: true,
+            hide_meta_files: true,
             sort: SortOrder::Default,
             lexicographic: Lexicographic::Default,
             reverse: false,
@@ -94,6 +98,7 @@ impl Default for ExplorerSettings {
 /// 设置键（变化时宿主据此决定是否刷新资源管理器）。
 pub const SETTING_KEYS: &[&str] = &[
     "explorer.compactFolders",
+    HIDE_META_FILES,
     "explorer.sortOrder",
     "explorer.sortOrderLexicographicOptions",
     "explorer.sortOrderReverse",
@@ -105,6 +110,16 @@ pub const SETTING_KEYS: &[&str] = &[
 ];
 
 impl ExplorerSettings {
+    pub(super) fn shows(&self, entry: &Entry) -> bool {
+        !self.hide_meta_files
+            || is_dir(entry)
+            || !entry
+                .path
+                .as_str()
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("meta"))
+    }
+
     pub fn read(settings: &dyn Settings) -> Self {
         let get = |key: &str| settings.read(key, &Scope::default()).ok();
         let flag = |key: &str, default: bool| match get(key) {
@@ -117,6 +132,7 @@ impl ExplorerSettings {
         };
         Self {
             compact_folders: flag("explorer.compactFolders", true),
+            hide_meta_files: flag(HIDE_META_FILES, Self::default().hide_meta_files),
             sort: match text("explorer.sortOrder").as_deref() {
                 Some("mixed") => SortOrder::Mixed,
                 Some("filesFirst") => SortOrder::FilesFirst,
@@ -340,12 +356,19 @@ impl ExplorerSource {
     }
 
     fn list(&self, dir: Option<&WorkspacePath>) -> Result<Vec<Entry>, Error> {
-        if let Some(entries) = &self.branch_entries {
+        let page;
+        let entries = if let Some(entries) = &self.branch_entries {
             let key = dir.map_or("", WorkspacePath::as_str);
-            return Ok(entries.get(key).cloned().unwrap_or_default());
-        }
-        let page = self.workspace.children(dir, 0..usize::MAX)?;
-        Ok(page.items.to_vec())
+            entries.get(key).map_or(&[][..], Vec::as_slice)
+        } else {
+            page = self.workspace.children(dir, 0..usize::MAX)?;
+            page.items.as_ref()
+        };
+        Ok(entries
+            .iter()
+            .filter(|entry| self.settings.shows(entry))
+            .cloned()
+            .collect())
     }
 
     /// 从 `top` 起沿“只有一个子目录”的链向下的所有目录（含 `top`）。
@@ -358,17 +381,33 @@ impl ExplorerSource {
             let last = chain.last().expect("chain is never empty");
             let branch_page;
             let workspace_page;
+            let remaining;
             let items = if let Some(entries) = &self.branch_entries {
                 branch_page = entries.get(last.as_str()).map_or(&[][..], Vec::as_slice);
                 branch_page
             } else if let Ok(page) = self.workspace.children(Some(last), 0..2) {
                 workspace_page = page;
-                workspace_page.items.as_ref()
+                // Two raw entries usually suffice. A hidden file can mask later children.
+                if workspace_page.items.len() == 2
+                    && workspace_page
+                        .items
+                        .iter()
+                        .any(|entry| !self.settings.shows(entry))
+                {
+                    let Ok(page) = self.workspace.children(Some(last), 0..usize::MAX) else {
+                        break;
+                    };
+                    remaining = page;
+                    remaining.items.as_ref()
+                } else {
+                    workspace_page.items.as_ref()
+                }
             } else {
                 break;
             };
-            match items {
-                [only] if is_dir(only) => chain.push(only.path.clone()),
+            let mut visible = items.iter().filter(|entry| self.settings.shows(entry));
+            match (visible.next(), visible.next()) {
+                (Some(only), None) if is_dir(only) => chain.push(only.path.clone()),
                 _ => break,
             }
         }
@@ -585,13 +624,13 @@ impl ExplorerSource {
             .cloned()
     }
 
-    pub(super) fn contains_spelling(
+    pub(super) fn entry_with_spelling(
         &self,
         parent: Option<&WorkspacePath>,
         target: &WorkspacePath,
-    ) -> bool {
+    ) -> Option<Entry> {
         self.find_child(parent, target.as_str())
-            .is_some_and(|entry| entry.path == *target)
+            .filter(|entry| entry.path == *target)
     }
 
     /// 定位 `target`：沿路径逐级展开（紧凑文件夹一次跨多级），最后选中它所在的节点。
@@ -604,7 +643,7 @@ impl ExplorerSource {
         for i in 0..segments.len() {
             let wanted = segments[..=i].join("/");
             let entry = self.find_child(parent.as_ref(), &wanted)?;
-            if i + 1 < segments.len() && !is_dir(&entry) {
+            if !self.settings.shows(&entry) || (i + 1 < segments.len() && !is_dir(&entry)) {
                 return None;
             }
             parent = Some(entry.path.clone());
