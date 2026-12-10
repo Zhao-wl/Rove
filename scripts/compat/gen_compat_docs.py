@@ -73,7 +73,9 @@ EDITOR_TAB_OVERRIDES = [
      "workbench.action.lastEditorInGroup", "", "切到当前组最后一个页签"),
 ]
 
-# 人工补充的键位：导出中缺失、但 UX 规格要求的行为
+REPLACED_EDITOR_TAB_BINDINGS = {(key, cmd) for key, cmd, *_ in EDITOR_TAB_OVERRIDES}
+
+# 人工补充的键位：Rove 覆盖项以及导出中缺失、但 UX 规格要求的行为。
 EXTRA_BINDINGS = [
     ("ctrl+shift+m", "workbench.actions.view.problems", "!workbench.panel.markers.view.active", "P0",
      "导出中只有“问题视图已激活时”这一条；UX_SPEC §1.4 要求面板隐藏时也能用 Ctrl+Shift+M 打开问题视图"),
@@ -109,6 +111,8 @@ def gen_keybindings():
     no = defaultdict(set)
     ctx = Counter()
     for b, (d, pr, area, note) in rows:
+        if (b["key"], b["command"]) in REPLACED_EDITOR_TAB_BINDINGS:
+            continue
         stats[(d, pr)] += 1
         if d == "impl":
             impl[area].append((pr, b["key"], b["command"], b.get("when", ""), note))
@@ -120,7 +124,7 @@ def gen_keybindings():
         elif d == "no":
             no[area].add(b["command"].lstrip("-"))
     ext = stats[("ext", "")]
-    total = len(rows)
+    total = sum(stats.values())
 
     vs_keys = defaultdict(list)
     for b, _ in rows:
