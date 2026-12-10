@@ -38,6 +38,7 @@ pub(super) struct Editing {
     disk_timer: bool,
     /// 窗口关闭按钮触发了逐个确认。
     closing_window: Option<DocumentId>,
+    quitting_application: bool,
     /// 本窗口（全部确认完后由它关闭；#149 的「重启以更新」也用它收尾）。
     pub(super) window: Option<gpui::AnyWindowHandle>,
     /// 打开服务的具体加载器（编辑后的新快照要回填它的缓存）。
@@ -851,6 +852,7 @@ impl Workbench {
     fn cancel_window_close(&mut self, document: DocumentId) {
         if self.editing.closing_window == Some(document) {
             self.editing.closing_window = None;
+            self.editing.quitting_application = false;
         }
     }
 
@@ -1131,15 +1133,20 @@ impl Workbench {
     /// 窗口关闭按钮的完整流程：#49 的逐个确认 + #50 的备份与干净退出标记。
     /// 返回是否可以立即关闭。
     pub(super) fn request_window_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.window_should_close(cx) {
+        self.editing.quitting_application = false;
+        if !self.window_should_close(cx) || !self.flush_basket_for_close(cx) {
             return false;
         }
+        self.mark_hot_exit_clean();
+        true
+    }
+
+    fn flush_basket_for_close(&mut self, cx: &mut Context<Self>) -> bool {
         if let Err(error) = self.flush_basket() {
             eprintln!("context basket: {error}");
             self.report_basket_close_failure(cx);
             return false;
         }
-        self.mark_hot_exit_clean();
         true
     }
 
@@ -1158,9 +1165,21 @@ impl Workbench {
         }
     }
 
+    pub(super) fn confirm_application_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        let documents_ready = self.window_should_close(cx);
+        self.editing.quitting_application = !documents_ready;
+        documents_ready && self.flush_basket_for_close(cx)
+    }
+
     /// 一个文档处理完（保存或不保存）：窗口关闭流程中继续下一个，全部处理完就关窗口。
     fn continue_window_close(&mut self, document: DocumentId, cx: &mut Context<Self>) {
         if self.editing.closing_window != Some(document) {
+            return;
+        }
+        if self.editing.quitting_application {
+            self.editing.closing_window = None;
+            self.editing.quitting_application = false;
+            cx.defer(super::session_host::quit);
             return;
         }
         if self.request_window_close(cx) {
@@ -1182,6 +1201,7 @@ pub(super) fn attach_close_confirmation(
     cx: &mut Context<Workbench>,
 ) {
     view.editing.window = Some(window.window_handle());
+    super::session_host::track_window(view, window, cx);
     let entity = cx.entity().downgrade();
     window.on_window_should_close(cx, move |window, cx| {
         let Some(entity) = entity.upgrade() else {

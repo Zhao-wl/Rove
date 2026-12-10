@@ -353,7 +353,7 @@ impl Workbench {
         };
         Self::with_store(root, started, store, cx)
     }
-    /// #28：没有打开文件夹的空窗口（`rove.exe` 不带参数）。显示欢迎页，资源管理器显示空状态。
+    /// #28：没有打开文件夹的空窗口。显示欢迎页，资源管理器显示空状态。
     pub fn empty(started: Instant, cx: &mut Context<Self>) -> Self {
         let store = if cfg!(test) {
             LayoutStore::disabled()
@@ -2072,6 +2072,10 @@ impl ShellHost for Workbench {
         self.focus.clone()
     }
     fn run_external_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if id == "workbench.action.quit" {
+            cx.defer(session_host::quit);
+            return;
+        }
         if id == crate::follow_tail::RESUME {
             self.focus_group_code(self.editor.focused, window, cx);
         }
@@ -2459,6 +2463,7 @@ pub fn launch(
     launch_with_theme_extensions(startup, settings, started, None);
 }
 
+mod session_host;
 mod theme_host;
 
 pub fn launch_with_theme_extensions(
@@ -2499,7 +2504,17 @@ fn launch_internal(
             state.join(rove_buffer::hotexit::crash::LOGS_DIR),
         );
     }
-    // #28：第一个文件夹是本窗口的工作区；没有文件夹就是空窗口（欢迎页 + 资源管理器空状态）。
+    // 冷启动基准需要按参数指定的工程（无参测空窗口），也不替换用户的会话。
+    let session_path = shared
+        .as_ref()
+        .filter(|_| !startup_probe::enabled())
+        .and_then(|_| session_host::state_path());
+    let starts_without_target = startup.is_empty_window();
+    let startup = match &session_path {
+        Some(path) => session_host::restore(startup, path, settings.as_ref()),
+        None => startup,
+    };
+    let restoring_folders = starts_without_target && startup.folder.is_some();
     let root = startup.folder.clone().unwrap_or_default();
     // #29：Markdown 预览按 #6 报告的 Hwnd 方式嵌入 WebView2（不创建任何实例，只选渲染路径）。
     crate::markdown::prepare_hwnd_hosting();
@@ -2507,6 +2522,9 @@ fn launch_internal(
     // 拒绝一切请求并把方法与 URI 写进日志，违例无法悄悄发生（编译期的保证见 crates/rove-gpui-http-stub）。
     let application = Application::new().with_http_client(crate::net::blocked_http_client());
     application.run(move |cx: &mut App| {
+        if let Some(path) = session_path {
+            session_host::install(path, cx);
+        }
         theme_host::start(extensions, settings.clone(), cx);
         if let Some(shared) = shared {
             crate::settings_ui::SharedSettings::install(shared, cx);
@@ -2580,6 +2598,9 @@ fn launch_internal(
             if let Err(e) = opened {
                 eprintln!("welcome: 无法打开新窗口：{e}");
             }
+        }
+        if restoring_folders && !startup.extra_folders.is_empty() {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
         }
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {

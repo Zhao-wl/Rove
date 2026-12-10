@@ -236,6 +236,9 @@ impl LayoutStore {
     pub fn recent_path(&self) -> Option<PathBuf> {
         self.base.as_ref().map(|b| b.join("recent.json"))
     }
+    pub(crate) fn workspace_session_path(&self) -> Option<PathBuf> {
+        self.base.as_ref().map(|b| b.join("workspace-session.json"))
+    }
     pub fn global_path(&self) -> Option<PathBuf> {
         self.base.as_ref().map(|b| b.join("globalState.json"))
     }

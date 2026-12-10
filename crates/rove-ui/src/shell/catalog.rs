@@ -194,6 +194,7 @@ const COMMANDS: &[(&str, &str, Option<&str>)] = &[
     ("workbench.action.zoomOut", "缩小", Some("view")),
     ("workbench.action.zoomReset", "重置缩放", Some("view")),
     ("workbench.action.closeWindow", "关闭窗口", None),
+    ("workbench.action.quit", "退出", None),
     ("notifications.showList", "显示通知", Some("notifications")),
     ("notifications.hideList", "隐藏通知", Some("notifications")),
     (
@@ -389,6 +390,13 @@ const MENU_ITEMS: &[(MenuId, &str, i32, &str, &str)] = &[
         30,
         "workbench.action.closeWindow",
         "menu.closeWindow",
+    ),
+    (
+        MenuId::File,
+        "7_quit",
+        10,
+        "workbench.action.quit",
+        "menu.quit",
     ),
     // ---------------------------------------------------------------- 编辑
     (MenuId::Edit, "1_do", 10, "undo", "menu.undo"),
@@ -1163,6 +1171,7 @@ const STRINGS: &[(&str, &str)] = &[
     ("menu.revertFile", "还原文件"),
     ("menu.closeEditor", "关闭编辑器"),
     ("menu.closeWindow", "关闭窗口"),
+    ("menu.quit", "退出"),
     ("menu.undo", "撤消"),
     ("menu.redo", "恢复"),
     ("menu.cut", "剪切"),
@@ -1333,6 +1342,7 @@ mod tests {
                     "workbench.action.files.revert",
                     "workbench.action.closeActiveEditor",
                     "workbench.action.closeWindow",
+                    "workbench.action.quit",
                 ]
             );
             assert_eq!(
