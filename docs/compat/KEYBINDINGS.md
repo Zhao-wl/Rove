@@ -4,7 +4,7 @@
 
 ## 1. 说明
 
-- Rove 与 VS Code 共用 `keybindings.json`（D4），命令 ID 一律沿用 VS Code。下表中“实现”的条目，Rove 必须以**相同的命令 ID、相同的默认键位、相同的 `when` 条件**提供。
+- Rove 与 VS Code 共用 `keybindings.json`（D4），命令 ID 一律沿用 VS Code。下表中“实现”的条目，Rove 必须以**相同的命令 ID、相同的默认键位、相同的 `when` 条件**提供。Rove 的页签导航默认键位以「人工补充的键位」为准（#417）。
 - 判定依据是 `FEATURES.md` 与 `UX_SPEC.md`。对判定有异议时，修改 `rules.py` 后重新生成，不要直接改本文件。
 - 导出文件中出现的 `oem_2`、`oem_5` 等是 Windows 虚拟键码名（与键盘布局有关）。Rove 按 VS Code 的 `keyboard.dispatch` 规则解析，保持一致。
 - 用户安装的扩展（GitLens、C# Dev Kit 等）贡献的键位不属于 VS Code 默认，已排除。
@@ -761,6 +761,26 @@
 | 优先级 | 键 | 命令 | when | 原因 |
 |---|---|---|---|---|
 | P0 | `ctrl+shift+m` | `workbench.actions.view.problems` | `!workbench.panel.markers.view.active` | 导出中只有“问题视图已激活时”这一条；UX_SPEC §1.4 要求面板隐藏时也能用 Ctrl+Shift+M 打开问题视图 |
+| P0 | `ctrl+tab` | `workbench.action.nextEditorInGroup` | `!activeEditorGroupEmpty && !inQuickOpen` | 切到当前组右侧页签 |
+| P0 | `ctrl+shift+tab` | `workbench.action.previousEditorInGroup` | `!activeEditorGroupEmpty && !inQuickOpen` | 切到当前组左侧页签 |
+| P0 | `ctrl+alt+1` | `workbench.action.focusFirstEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+2` | `workbench.action.focusSecondEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+3` | `workbench.action.focusThirdEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+4` | `workbench.action.focusFourthEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+5` | `workbench.action.focusFifthEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+6` | `workbench.action.focusSixthEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+7` | `workbench.action.focusSeventhEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+8` | `workbench.action.focusEighthEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+9` | `workbench.action.lastEditorInGroup` | `` | 切到当前组最后一个页签 |
+| P0 | `ctrl+1` | `workbench.action.openEditorAtIndex1` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+2` | `workbench.action.openEditorAtIndex2` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+3` | `workbench.action.openEditorAtIndex3` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+4` | `workbench.action.openEditorAtIndex4` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+5` | `workbench.action.openEditorAtIndex5` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+6` | `workbench.action.openEditorAtIndex6` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+7` | `workbench.action.openEditorAtIndex7` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+8` | `workbench.action.openEditorAtIndex8` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+9` | `workbench.action.openEditorAtIndex9` | `` | 按位置选择当前组的页签 |
 
 ## 5. Rove 专有命令
 

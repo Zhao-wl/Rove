@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import classify as c  # noqa: E402
-from gen_compat_docs import EXTRA_BINDINGS, ROVE_COMMANDS  # noqa: E402
+from gen_compat_docs import EDITOR_TAB_OVERRIDES, EXTRA_BINDINGS, ROVE_COMMANDS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "crates" / "rove-commands" / "data" / "default-keybindings.json"
@@ -30,8 +30,9 @@ def sanitize(when: str) -> str:
 def entries():
     rows, _ = c.classify_commands()
     out = []
+    replaced = {(key, cmd) for key, cmd, *_ in EDITOR_TAB_OVERRIDES}
     for b, cls in rows:
-        if not cls or cls[0] != "impl":
+        if not cls or cls[0] != "impl" or (b["key"], b["command"]) in replaced:
             continue
         e = {"key": b["key"], "command": b["command"]}
         if b.get("when"):

@@ -56,10 +56,32 @@ HIDDEN_SETTINGS = [
     ("editor.stopRenderingLineAfter", "10000", "P0", "超长行在多少个字符之后停止渲染（UX_SPEC §3.3）"),
 ]
 
+# Rove 的页签导航默认键位（#417）。按命令 ID 精确替换导出的默认规则。
+EDITOR_TAB_OVERRIDES = [
+    ("ctrl+tab", "workbench.action.quickOpenPreviousRecentlyUsedEditorInGroup", "ctrl+tab",
+     "workbench.action.nextEditorInGroup", "!activeEditorGroupEmpty && !inQuickOpen", "切到当前组右侧页签"),
+    ("ctrl+shift+tab", "workbench.action.quickOpenLeastRecentlyUsedEditorInGroup", "ctrl+shift+tab",
+     "workbench.action.previousEditorInGroup", "!activeEditorGroupEmpty && !inQuickOpen", "切到当前组左侧页签"),
+    *[
+        (f"ctrl+{i}", f"workbench.action.focus{ordinal}EditorGroup", f"ctrl+alt+{i}",
+         f"workbench.action.focus{ordinal}EditorGroup", "", "聚焦对应的分屏编辑器组")
+        for i, ordinal in enumerate(
+            ("First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth"), 1
+        )
+    ],
+    ("ctrl+9", "workbench.action.lastEditorInGroup", "ctrl+alt+9",
+     "workbench.action.lastEditorInGroup", "", "切到当前组最后一个页签"),
+]
+
 # 人工补充的键位：导出中缺失、但 UX 规格要求的行为
 EXTRA_BINDINGS = [
     ("ctrl+shift+m", "workbench.actions.view.problems", "!workbench.panel.markers.view.active", "P0",
      "导出中只有“问题视图已激活时”这一条；UX_SPEC §1.4 要求面板隐藏时也能用 Ctrl+Shift+M 打开问题视图"),
+    *((key, cmd, when, "P0", why) for _, _, key, cmd, when, why in EDITOR_TAB_OVERRIDES),
+    *[
+        (f"ctrl+{i}", f"workbench.action.openEditorAtIndex{i}", "", "P0", "按位置选择当前组的页签")
+        for i in range(1, 10)
+    ],
 ]
 
 DIFFERENT_DEFAULTS = [
@@ -108,7 +130,7 @@ def gen_keybindings():
     L.append("# 键位兼容清单（阶段 0.3a）\n")
     L.append(f"> 版本：v1.0（自动生成，2026-11-09 已确认判定规则） · 来源：VS Code {VSCODE_VERSION}的默认键位 · 生成脚本：`scripts/compat/gen_compat_docs.py` · 判定规则：`scripts/compat/rules.py`\n")
     L.append("## 1. 说明\n")
-    L.append("- Rove 与 VS Code 共用 `keybindings.json`（D4），命令 ID 一律沿用 VS Code。下表中“实现”的条目，Rove 必须以**相同的命令 ID、相同的默认键位、相同的 `when` 条件**提供。")
+    L.append("- Rove 与 VS Code 共用 `keybindings.json`（D4），命令 ID 一律沿用 VS Code。下表中“实现”的条目，Rove 必须以**相同的命令 ID、相同的默认键位、相同的 `when` 条件**提供。Rove 的页签导航默认键位以「人工补充的键位」为准（#417）。")
     L.append("- 判定依据是 `FEATURES.md` 与 `UX_SPEC.md`。对判定有异议时，修改 `rules.py` 后重新生成，不要直接改本文件。")
     L.append("- 导出文件中出现的 `oem_2`、`oem_5` 等是 Windows 虚拟键码名（与键盘布局有关）。Rove 按 VS Code 的 `keyboard.dispatch` 规则解析，保持一致。")
     L.append("- 用户安装的扩展（GitLens、C# Dev Kit 等）贡献的键位不属于 VS Code 默认，已排除。\n")
