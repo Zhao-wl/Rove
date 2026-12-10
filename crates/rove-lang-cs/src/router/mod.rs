@@ -46,7 +46,7 @@ use crate::query::{
     ApproximationReason, CsQueries, Hover, NavigationKind, Precision, QueryPoint, QueryResult,
     SemanticToken, Target, WorkspaceSymbol,
 };
-use l0::L0File;
+use l0::{L0File, LocalKind};
 use rove_base::{
     Cancellation, Error, Line, Position, Resource, Result, Span, TextRange, Utf8Column, Version,
     WorkspacePath,
@@ -1056,6 +1056,24 @@ impl CsRouter {
         point: &QueryPoint,
         cancel: &Cancellation,
     ) -> Result<QueryResult<Option<Hover>>> {
+        self.hover_with_parameters(point, cancel, true)
+    }
+
+    /// 普通鼠标悬停省略参数的签名提示。
+    pub fn mouse_hover(
+        &self,
+        point: &QueryPoint,
+        cancel: &Cancellation,
+    ) -> Result<QueryResult<Option<Hover>>> {
+        self.hover_with_parameters(point, cancel, false)
+    }
+
+    fn hover_with_parameters(
+        &self,
+        point: &QueryPoint,
+        cancel: &Cancellation,
+        include_parameters: bool,
+    ) -> Result<QueryResult<Option<Hover>>> {
         cancel.check()?;
         let (rel, doc) = self.open_point(point)?;
         let result = |value, precision, reason, generation| QueryResult {
@@ -1073,6 +1091,9 @@ impl CsRouter {
                 query_state,
             } => {
                 let view = snap.holder.view();
+                if !include_parameters && view.kind(o.symbol) == Some(KIND_PARAMETER) {
+                    return Ok(result(None, cap.precision, cap.reason, snap.generation));
+                }
                 let display = view.display(o.symbol).unwrap_or_default().to_owned();
                 let signature = view.signature(o.symbol).map_or(display, str::to_owned);
                 // 走 `xml_doc`：生产索引不写段 12，文档只在元数据视图正文里（#34）。
@@ -1112,6 +1133,11 @@ impl CsRouter {
                     return none;
                 };
                 if let Some(decl) = file.resolve(offset) {
+                    if !include_parameters
+                        && matches!(decl.kind, LocalKind::Parameter | LocalKind::LambdaParameter)
+                    {
+                        return Ok(result(None, Precision::Syntax, Some(reason), generation));
+                    }
                     let ident = identifier_range(&file.text, offset).unwrap_or(offset..offset);
                     let hover = Hover {
                         signature: decl.signature.into(),
@@ -1179,6 +1205,7 @@ const KIND_EVENT: u8 = 5;
 const KIND_FIELD: u8 = 6;
 const KIND_METHOD: u8 = 9;
 const KIND_NAMED_TYPE: u8 = 11;
+const KIND_PARAMETER: u8 = 13;
 const KIND_PROPERTY: u8 = 15;
 /// Roslyn `SymbolKind.TypeParameter`：`Box<T>` 里的 `T`，转到类型定义时也算类型。
 const KIND_TYPE_PARAMETER: u8 = 17;

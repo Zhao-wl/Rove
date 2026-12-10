@@ -10,7 +10,7 @@ use crate::nav::model::HighlightKind;
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use rove_base::{Position, Utf8Column};
 use rove_lang_cs::router::testing::{
-    find_word, TestIndex, HERO_CS, KIND_FIELD, KIND_METHOD, KIND_TYPE, PLAYER_CS,
+    find_word, TestIndex, HERO_CS, KIND_FIELD, KIND_METHOD, KIND_PARAMETER, KIND_TYPE, PLAYER_CS,
 };
 use rove_lang_cs::router::{hash_bytes, ManualSemantic, SemanticSource, SemanticStatus};
 use rove_lang_cs::CsIndex;
@@ -139,6 +139,9 @@ fn build_index() -> TestIndex {
     ] {
         occurrences(&mut t, sym, file, text, w, 0, defs, refs);
     }
+    let speed = t.local("speed", KIND_PARAMETER, player, 0);
+    occurrences(&mut t, speed, player, PLAYER_CS, "speed", 0, 1, 1);
+    t.signatures.push((speed, "int speed".into()));
     t.relations.push((hero_t, player_t, 1));
     t.docs
         .push((player_t, "<summary>A player.</summary>".into()));
@@ -836,6 +839,46 @@ fn hover_card_respects_delay_enabled_and_sticky(cx: &mut TestAppContext) {
     });
     press("escape", cx);
     assert_eq!(hover_phase(&view, cx), Phase::Hidden);
+}
+
+fn assert_parameter_mouse_hover_is_hidden(
+    view: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    approximate: bool,
+) {
+    open_file(view, "Assets/Player.cs", cx);
+    let speed = word(PLAYER_CS, "speed", 1);
+    let at = point_at(view, speed, cx);
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(hover_phase(view, cx), Phase::Waiting);
+    cx.executor().advance_clock(Duration::from_millis(350));
+    cx.run_until_parked();
+    assert_eq!(hover_phase(view, cx), Phase::Hidden);
+
+    caret(view, speed, cx);
+    press("ctrl-k ctrl-i", cx);
+    match hover_phase(view, cx) {
+        Phase::Shown(content) => {
+            assert_eq!(&*content.signature, "int speed");
+            assert_eq!(content.approximate, approximate);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[gpui::test]
+fn parameter_mouse_hover_is_hidden_with_semantic_index(cx: &mut TestAppContext) {
+    let project = Project::new();
+    let (view, cx) = project.open(project.exact(), cx);
+    assert_parameter_mouse_hover_is_hidden(&view, cx, false);
+}
+
+#[gpui::test]
+fn parameter_mouse_hover_is_hidden_with_syntax_fallback(cx: &mut TestAppContext) {
+    let project = Project::new();
+    let (view, cx) = project.open(Project::building(), cx);
+    assert_parameter_mouse_hover_is_hidden(&view, cx, true);
 }
 
 #[gpui::test]

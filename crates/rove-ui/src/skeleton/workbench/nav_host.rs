@@ -1856,7 +1856,7 @@ impl Workbench {
                 })
                 .detach();
                 Some(cx.background_executor().spawn(async move {
-                    hover_content(&router, &point, definition, &root, long_line)
+                    hover_content(&router, &point, definition, immediate, &root, long_line)
                 }))
             }) else {
                 return;
@@ -2147,6 +2147,7 @@ fn hover_content(
     router: &CsRouter,
     point: &QueryPoint,
     definition: bool,
+    keyboard: bool,
     root: &std::path::Path,
     long_line: bool,
 ) -> Option<(Option<HoverContent>, bool)> {
@@ -2155,7 +2156,12 @@ fn hover_content(
         long_line,
         ..Default::default()
     };
-    if let Ok(hover) = router.hover_detailed(point, &cancel) {
+    let hover = if definition || keyboard {
+        router.hover_detailed(point, &cancel)
+    } else {
+        router.mouse_hover(point, &cancel)
+    };
+    if let Ok(hover) = hover {
         content.approximate = hover.precision != Precision::Exact;
         if let Some(h) = hover.value {
             content.signature = h.signature;
