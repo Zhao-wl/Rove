@@ -730,3 +730,99 @@ fn closing_a_dirty_tab_or_the_window_asks_first(cx: &mut TestAppContext) {
         "abc\n"
     );
 }
+
+#[gpui::test]
+fn current_line_git_blame_tracks_edits_and_opens_commit_details(cx: &mut TestAppContext) {
+    let fx = Fixture::new();
+    let repo = git2::Repository::init(fx.folder.path()).unwrap();
+    let path = std::path::Path::new("notes.txt");
+    let commit_file = |text: &str, author: &str, message: &str| {
+        fx.file("notes.txt", text);
+        let mut index = repo.index().unwrap();
+        index.add_path(path).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let signature =
+            git2::Signature::new(author, "git@example.test", &git2::Time::new(0, 480)).unwrap();
+        let parent = repo.head().ok().map(|head| head.peel_to_commit().unwrap());
+        let parents: Vec<_> = parent.iter().collect();
+        repo.commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            message,
+            &tree,
+            &parents,
+        )
+        .unwrap();
+    };
+    commit_file(
+        "first\nsecond\n",
+        "Ada",
+        "Initial notes\n\nOriginal context.",
+    );
+    commit_file("first\nrevised\n", "Lin", "Revise notes\n\nMore context.");
+    // A Windows checkout can use CRLF while the committed blob uses LF.
+    fx.file("notes.txt", "first\r\nrevised\r\n");
+    fx.file("untracked.txt", "untracked\n");
+
+    let (view, cx) = fx.open(cx);
+    let code = open_file(&view, cx, "notes.txt");
+    let settle_blame = |cx: &mut VisualTestContext| {
+        settle(cx);
+        cx.executor().advance_clock(Duration::from_millis(300));
+        settle(cx);
+    };
+    let select_line = |cx: &mut VisualTestContext, line| {
+        code.update(cx, |code, cx| {
+            code.set_selection(
+                Selection::caret(rove_base::Position {
+                    line: Line(line),
+                    column: rove_base::Utf8Column(0),
+                }),
+                None,
+                cx,
+            );
+        });
+        settle(cx);
+    };
+    let label = |cx: &mut VisualTestContext| {
+        code.read_with(cx, |code, _| code.blame_label().map(ToString::to_string))
+    };
+
+    settle_blame(cx);
+    assert_eq!(label(cx).as_deref(), Some("Ada · Initial notes"));
+    select_line(cx, 1);
+    assert_eq!(label(cx).as_deref(), Some("Lin · Revise notes"));
+    let annotation = cx
+        .debug_bounds("line-blame")
+        .expect("visible line annotation");
+    cx.simulate_mouse_move(annotation.center(), None, gpui::Modifiers::default());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(cx.debug_bounds("line-blame-details").is_some());
+
+    cx.simulate_input("local ");
+    assert_eq!(label(cx), None, "stale attribution cleared after typing");
+    settle_blame(cx);
+    assert_eq!(label(cx), None, "edited line has no commit");
+    select_line(cx, 0);
+    assert_eq!(label(cx).as_deref(), Some("Ada · Initial notes"));
+
+    cx.simulate_keystrokes("enter");
+    settle_blame(cx);
+    assert_eq!(label(cx).as_deref(), Some("Ada · Initial notes"));
+    select_line(cx, 0);
+    assert_eq!(label(cx), None, "newly inserted line has no commit");
+
+    let untracked = open_file(&view, cx, "untracked.txt");
+    settle_blame(cx);
+    assert_eq!(shown_text(&untracked, cx), "untracked\n");
+    assert_eq!(label(cx), None);
+    cx.simulate_mouse_move(annotation.center(), None, gpui::Modifiers::default());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(cx
+        .update(|window, _| window.debug_painted_tooltip())
+        .is_none());
+}

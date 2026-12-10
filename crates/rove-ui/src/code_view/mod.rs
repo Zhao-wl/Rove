@@ -60,6 +60,7 @@ pub mod semantic;
 pub mod sticky;
 pub mod view;
 // #58：软换行（换行点计算与视觉行映射）。
+mod blame;
 pub(crate) mod links;
 pub mod minimap;
 mod minimap_view;

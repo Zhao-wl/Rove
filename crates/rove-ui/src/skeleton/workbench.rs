@@ -1461,6 +1461,7 @@ impl Workbench {
             editor,
             views,
             readonly_overrides,
+            root,
             ..
         } = self;
         let selection_syntax = editor.selection_syntax();
@@ -1486,6 +1487,20 @@ impl Workbench {
             .as_ref()
             .filter(|_| !secondary)
             .and_then(|tab| tab.reveal);
+        let resource = tab
+            .as_ref()
+            .map(|tab| &tab.opened().unwrap().document.resource);
+        if !slot.code.read(cx).blame_path_matches(root, resource) {
+            let path = match resource {
+                Some(Resource::Workspace(path)) => Some(root.join(path.as_str())),
+                Some(Resource::File(path)) => Some(path.clone()),
+                _ => None,
+            };
+            slot.code.update(cx, |code, cx| {
+                code.set_blame_path(path);
+                cx.notify();
+            });
+        }
         if slot.shown == target && reveal.is_none() {
             return false;
         }
