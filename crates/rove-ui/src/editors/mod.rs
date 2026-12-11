@@ -1187,6 +1187,20 @@ impl EditorService {
         )
     }
 
+    pub(crate) fn open_for_workspace_restore(
+        &mut self,
+        resource: Resource,
+        mut options: OpenOptions,
+    ) -> Result<TabId> {
+        if matches!(options.presentation, Presentation::Preview)
+            && self.settings.editors.resolve(&resource, &options).is_err()
+        {
+            options.presentation = Presentation::Source;
+        }
+        self.request_open(resource, options, Cancellation::default(), false)?;
+        self.groups[&self.focused].active.ok_or(Error::NotFound)
+    }
+
     fn request_open(
         &mut self,
         resource: Resource,

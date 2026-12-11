@@ -304,6 +304,7 @@ pub struct Workbench {
     semantic: semantic_host::SemanticState,
     /// #25：全局搜索视图（见 `search_host.rs`）。
     search: Entity<crate::search::view::SearchView>,
+    workbench_session_path: Option<PathBuf>,
     /// #41：各代码视图上的速览窗口、查询服务与外部符号片段登记点（见 `peek_host.rs`）。
     peek: peek_host::Peeks,
     /// #42：元数据视图的文档加载器与重新载入入口（见 `metadata_host.rs`）。
@@ -388,6 +389,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> CoreResult<Self> {
         let editor = EditorSettings::read(&*settings)?;
+        let session_path = store.workbench_session_path();
         let mut view = Self::build(root, started, store, settings, editor, cx);
         if let Some(service) = cx
             .try_global::<crate::settings_ui::SharedSettings>()
@@ -406,8 +408,10 @@ impl Workbench {
             // 首帧之后（`start_update_checks`），冷启动预算不受影响。
             view.start_updates(cx);
         }
+        view.restore_workbench_session(session_path, cx);
         Ok(view)
     }
+
     fn build(
         root: PathBuf,
         started: Instant,
@@ -591,6 +595,7 @@ impl Workbench {
             nav,
             semantic: semantic_host::SemanticState::new(&*services),
             search,
+            workbench_session_path: None,
             peek: Default::default(),
             metadata,
             editing: edit_host::Editing::new(files),
