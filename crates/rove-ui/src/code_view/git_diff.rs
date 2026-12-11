@@ -385,6 +385,9 @@ fn ranges(edits: &[Edit]) -> Ranges {
 }
 
 fn project(marks: &mut Ranges, edits: &[Edit]) {
+    if edits.is_empty() {
+        return;
+    }
     let position = |line: u64| {
         let next = edits.partition_point(|edit| edit.old.end <= line);
         if let Some(edit) = edits.get(next).filter(|edit| edit.old.contains(&line)) {
@@ -394,8 +397,23 @@ fn project(marks: &mut Ranges, edits: &[Edit]) {
         next.checked_sub(1)
             .map_or(line, |i| edits[i].new.end + line - edits[i].old.end)
     };
-    for range in marks.iter_mut().flatten() {
-        let start = position(range.start);
-        *range = start..position(range.end - 1).max(start) + 1;
+    for group in marks {
+        for range in std::mem::take(group) {
+            let mut start = range.start;
+            let first_edit = edits.partition_point(|edit| edit.old.end <= start);
+            // Project each span between edit boundaries so new lines inserted
+            // inside a marked range do not inherit the older mark.
+            for boundary in edits[first_edit..]
+                .iter()
+                .flat_map(|edit| [edit.old.start, edit.old.end])
+                .take_while(|&boundary| boundary < range.end)
+            {
+                if boundary > start {
+                    group.push(position(start)..position(boundary - 1) + 1);
+                    start = boundary;
+                }
+            }
+            group.push(position(start)..position(range.end - 1) + 1);
+        }
     }
 }

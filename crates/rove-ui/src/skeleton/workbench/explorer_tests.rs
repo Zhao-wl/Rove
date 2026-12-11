@@ -282,7 +282,7 @@ fn explorer_local_changes_mark_ancestors_and_editor_lines(cx: &mut TestAppContex
     let repo = git2::Repository::init(fixture.folder.path()).unwrap();
     let path = "Src/Nested/changed.txt";
     let deleted = "Src/Nested/deleted.txt";
-    let original = "alpha\nremove\nkeep\nold\nend\n";
+    let original = "alpha\nremove\nkeep\nold first\nold second\nend\n";
     branch_commit(
         &repo,
         "Alice",
@@ -293,11 +293,16 @@ fn explorer_local_changes_mark_ancestors_and_editor_lines(cx: &mut TestAppContex
             ("Unchanged/clean.txt", Some("clean")),
         ],
     );
-    std::fs::write(fixture.path(path), "alpha\nkeep\nstaged\nend\n").unwrap();
+    std::fs::write(
+        fixture.path(path),
+        "alpha\nkeep\nstaged first\nstaged second\nend\n",
+    )
+    .unwrap();
     let mut index = repo.index().unwrap();
     index.add_path(std::path::Path::new(path)).unwrap();
     index.write().unwrap();
-    std::fs::write(fixture.path(path), "insert\nalpha\nkeep\nstaged\nend\n").unwrap();
+    let working = "prefix\nalpha\nkeep\nstaged first\ninserted\nstaged second\nend\n";
+    std::fs::write(fixture.path(path), working).unwrap();
 
     std::fs::remove_file(fixture.path(deleted)).unwrap();
     let (view, cx) = fixture.open(cx);
@@ -350,17 +355,16 @@ fn explorer_local_changes_mark_ancestors_and_editor_lines(cx: &mut TestAppContex
     assert_eq!(line(cx, 0), Some(GitAdded));
     assert_eq!(line(cx, 2), Some(GitDeleted));
     assert_eq!(line(cx, 3), Some(GitModified));
+    assert_eq!(line(cx, 4), Some(GitAdded));
+    assert_eq!(line(cx, 5), Some(GitModified));
 
-    branch_commit(
-        &repo,
-        "Alice",
-        "commit changes",
-        &[(path, Some("insert\nalpha\nkeep\nstaged\nend\n"))],
-    );
+    branch_commit(&repo, "Alice", "commit changes", &[(path, Some(working))]);
     refresh(cx);
     assert_eq!(line(cx, 0), None);
     assert_eq!(line(cx, 2), None);
     assert_eq!(line(cx, 3), None);
+    assert_eq!(line(cx, 4), None);
+    assert_eq!(line(cx, 5), None);
     assert!(folder(cx, "Src"));
     std::fs::write(fixture.path(deleted), "tracked sibling").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
