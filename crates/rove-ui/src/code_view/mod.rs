@@ -95,3 +95,4 @@ pub fn register(
     commands::register(commands)?;
     commands::register_strings(strings)
 }
+mod git_diff;

@@ -1,7 +1,7 @@
 //! Read-only status for the files the Rove workspace exposes.
 use super::branch_history::{relative_path, workspace_repository, Change};
 use git2::{AttrCheckFlags, AttrValue, Delta, ErrorCode, IndexEntry, ObjectType, Oid, Repository};
-use rove_base::Version;
+use rove_base::{Version, WorkspacePath};
 use rove_workspace::{fold_key, Workspace};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -11,16 +11,29 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub(super) type Statuses = BTreeMap<String, Status>;
+#[derive(Default, PartialEq, Eq)]
+pub(super) struct Statuses {
+    pub files: BTreeMap<String, (WorkspacePath, Status)>,
+}
+
+impl Statuses {
+    fn insert(&mut self, path: WorkspacePath, status: Status) {
+        self.files.insert(fold_key(path.as_str()), (path, status));
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Status {
     pub staged: Option<Change>,
     pub modified: bool,
+    pub deleted: bool,
 }
 
 impl Status {
     pub fn badge(self) -> &'static str {
+        if self.deleted {
+            return "D";
+        }
         match (self.staged, self.modified) {
             (None, false) => "U",
             (None, true) => "M",
@@ -38,6 +51,9 @@ impl Status {
     }
 
     pub fn color_key(self) -> &'static str {
+        if self.deleted {
+            return "list.errorForeground";
+        }
         match (self.staged, self.modified) {
             (Some(Change::Deleted), _) => "list.errorForeground",
             (Some(Change::Modified), _) | (None, true) => "list.warningForeground",
@@ -47,13 +63,13 @@ impl Status {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct FileStamp {
+pub(crate) struct FileStamp {
     modified: SystemTime,
     size: u64,
 }
 
 impl FileStamp {
-    fn read(path: &Path) -> std::io::Result<Self> {
+    pub(crate) fn read(path: &Path) -> std::io::Result<Self> {
         let metadata = fs::metadata(path)?;
         Ok(Self {
             modified: metadata.modified()?,
@@ -135,7 +151,7 @@ impl Reader {
                 .path()
                 .and_then(|path| relative_path(path, &self.prefix))
             {
-                staged.insert(fold_key(&path), change);
+                staged.insert(fold_key(&path), (path, change));
             }
         }
 
@@ -144,7 +160,8 @@ impl Reader {
         let files = workspace
             .files(0..usize::MAX)
             .map_err(|_| git2::Error::from_str("cannot get workspace files"))?;
-        let mut statuses = Statuses::new();
+        let mut statuses = Statuses::default();
+        let mut visible = std::collections::BTreeSet::new();
         let mut checked = HashMap::new();
         let mut retry = false;
         let config = self.repo.config()?;
@@ -156,13 +173,15 @@ impl Reader {
             let name = file.path.as_str();
             let key = fold_key(name);
             let path = self.prefix.join(name);
-            let staged = staged.get(&key).copied();
+            visible.insert(key.clone());
+            let staged = staged.get(&key).map(|(_, change)| *change);
             let Some(entry) = index.get_path(&path, 0) else {
                 statuses.insert(
-                    key,
+                    file.path.clone(),
                     Status {
                         staged,
                         modified: false,
+                        deleted: false,
                     },
                 );
                 continue;
@@ -171,10 +190,11 @@ impl Reader {
             if !matches!(entry.mode, 0o100644 | 0o100755) {
                 if staged.is_some() {
                     statuses.insert(
-                        key,
+                        file.path.clone(),
                         Status {
                             staged,
                             modified: false,
+                            deleted: false,
                         },
                     );
                 }
@@ -210,7 +230,60 @@ impl Reader {
                 }
             };
             if staged.is_some() || modified {
-                statuses.insert(key, Status { staged, modified });
+                statuses.insert(
+                    file.path.clone(),
+                    Status {
+                        staged,
+                        modified,
+                        deleted: false,
+                    },
+                );
+            }
+        }
+        for (key, (name, change)) in &staged {
+            if !visible.contains(key) && *change == Change::Deleted {
+                if let Ok(path) = WorkspacePath::new(name) {
+                    statuses.insert(
+                        path,
+                        Status {
+                            staged: Some(*change),
+                            modified: false,
+                            deleted: true,
+                        },
+                    );
+                }
+            }
+        }
+        if files.complete {
+            for entry in index.iter() {
+                let Some(name) = std::str::from_utf8(&entry.path)
+                    .ok()
+                    .and_then(|name| relative_path(Path::new(name), &self.prefix))
+                else {
+                    continue;
+                };
+                let key = fold_key(&name);
+                if visible.contains(&key) || statuses.files.contains_key(&key) {
+                    continue;
+                }
+                let Ok(path) = WorkspacePath::new(&name) else {
+                    continue;
+                };
+                if workspace.rules(&path).is_ok_and(|rules| rules.excluded) {
+                    continue;
+                }
+                if fs::symlink_metadata(self.root.join(&name))
+                    .is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
+                {
+                    statuses.insert(
+                        path,
+                        Status {
+                            staged: staged.get(&key).map(|(_, change)| *change),
+                            modified: true,
+                            deleted: true,
+                        },
+                    );
+                }
             }
         }
         self.checked = checked;

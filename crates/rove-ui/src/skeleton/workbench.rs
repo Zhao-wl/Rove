@@ -1512,6 +1512,14 @@ impl Workbench {
                 cx.notify();
             });
         }
+        if !slot.code.read(cx).git_diff_path_matches(root, resource) {
+            let git_path = match resource {
+                Some(Resource::Workspace(relative)) => Some((root.clone(), relative.clone())),
+                _ => None,
+            };
+            slot.code
+                .update(cx, |code, cx| code.set_git_diff_path(git_path, cx));
+        }
         if slot.shown == target && reveal.is_none() {
             return false;
         }

@@ -641,6 +641,7 @@ impl WrapState {
 pub struct CodeView {
     pub(crate) focus: FocusHandle,
     pub(super) blame: super::blame::LineBlame,
+    pub(super) git_diff: super::git_diff::State,
     pub(crate) text: Option<Arc<dyn TextSource>>,
     pub(crate) services: CodeViewServices,
     pub(crate) language: Option<Arc<str>>,
@@ -989,6 +990,7 @@ impl CodeView {
             read_only: Arc::from([]),
             hover_gutter: false,
             blame: super::blame::LineBlame::default(),
+            git_diff: super::git_diff::State::default(),
             cursor: Cursor::default(),
             drag: None,
             decorations,
@@ -1094,6 +1096,7 @@ impl CodeView {
         self.text = text;
         self.minimap.clear(cx);
         self.clear_minimap_document_marks();
+        self.update_git_diff_text(cx);
         self.links.reset();
         if appended {
             // The previous final line, and its trailing CR/empty/partial neighbor,

@@ -35,3 +35,5 @@ pub mod view;
 #[cfg(test)]
 mod tests;
 mod worktree_status;
+pub(crate) use branch_history::workspace_repository;
+pub(crate) use worktree_status::FileStamp;

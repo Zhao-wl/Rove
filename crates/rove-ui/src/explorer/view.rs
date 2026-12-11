@@ -113,7 +113,7 @@ struct RenderState {
     name_edit: Option<name_edit::NameEdit>,
     cut_paths: std::collections::BTreeSet<String>,
     changes: Changes,
-    worktree_statuses: Arc<Statuses>,
+    worktree: WorktreeTree,
     showing_branch: bool,
     providers: Vec<Arc<dyn DecorationProvider>>,
     badges: bool,
@@ -122,18 +122,67 @@ struct RenderState {
     segment: Option<(Arc<str>, usize)>,
 }
 
+#[derive(Default)]
+struct WorktreeTree {
+    statuses: Arc<Statuses>,
+    entries: Arc<super::model::BranchEntries>,
+    dirs: std::collections::BTreeSet<String>,
+}
+
+impl WorktreeTree {
+    fn new(statuses: Arc<Statuses>, workspace: &dyn Workspace, hide_meta_files: bool) -> Self {
+        let settings = ExplorerSettings {
+            hide_meta_files,
+            ..ExplorerSettings::default()
+        };
+        let mut paths = statuses
+            .files
+            .values()
+            .filter(|(path, _)| {
+                settings.shows(&rove_workspace::Entry {
+                    path: path.clone(),
+                    kind: rove_workspace::EntryKind::File,
+                })
+            })
+            .map(|(path, status)| {
+                let change = if status.deleted {
+                    Change::Deleted
+                } else {
+                    status.staged.unwrap_or(Change::Modified)
+                };
+                (path.as_str().to_owned(), change)
+            })
+            .collect();
+        let entries = super::branch_tree::entries(&mut paths, workspace);
+        let dirs = entries
+            .keys()
+            .filter(|path| !path.is_empty())
+            .map(|path| rove_workspace::fold_key(path))
+            .collect();
+        Self {
+            statuses,
+            entries: Arc::new(entries),
+            dirs,
+        }
+    }
+}
+
 impl RenderState {
     fn worktree_status(&self, path: &str) -> Option<worktree_status::Status> {
-        if self.showing_branch || self.worktree_statuses.is_empty() {
+        if self.showing_branch || self.worktree.statuses.files.is_empty() {
             return None;
         }
-        self.worktree_statuses
+        self.worktree
+            .statuses
+            .files
             .get(&rove_workspace::fold_key(path))
-            .copied()
+            .map(|(_, status)| *status)
     }
 }
 
 pub struct ExplorerView {
+    worktree_only: bool,
+    worktree_hide_meta: Arc<std::sync::atomic::AtomicBool>,
     branch_filter: branch_view::Filter,
     operations_folder: Option<Arc<rove_workspace::Folder>>,
     operation_saves: Option<(
@@ -239,6 +288,15 @@ fn row_renderer(state: Rc<RefCell<RenderState>>, theme: Arc<dyn Theme>) -> RowRe
         let worktree_status = (!is_dir)
             .then(|| state.worktree_status(&row.id.0))
             .flatten();
+        let worktree_dir = is_dir
+            && !state.showing_branch
+            && !state.worktree.dirs.is_empty()
+            && paths.iter().any(|path| {
+                state
+                    .worktree
+                    .dirs
+                    .contains(&rove_workspace::fold_key(path))
+            });
         let cut_color = paths
             .iter()
             .any(|path| state.cut_paths.contains(&rove_workspace::fold_key(path)))
@@ -261,6 +319,11 @@ fn row_renderer(state: Rc<RefCell<RenderState>>, theme: Arc<dyn Theme>) -> RowRe
             worktree_status
                 .filter(|_| state.colors)
                 .and_then(|status| color_of(&*theme, status.color_key()))
+                .or_else(|| {
+                    (worktree_dir && state.colors)
+                        .then(|| color_of(&*theme, "list.warningForeground"))
+                        .flatten()
+                })
         });
         let mut left = div()
             .flex()
@@ -380,6 +443,17 @@ fn row_renderer(state: Rc<RefCell<RenderState>>, theme: Arc<dyn Theme>) -> RowRe
                     .child(change.badge()),
             );
         }
+        if worktree_dir && state.badges {
+            el = el.child(
+                div()
+                    .pl(px(6.))
+                    .flex_shrink_0()
+                    .text_color(
+                        color_of(&*theme, "list.warningForeground").unwrap_or_else(gpui::white),
+                    )
+                    .child(codicon("circle-filled", px(8.), None)),
+            );
+        }
         if let Some(status) = worktree_status.filter(|_| state.badges) {
             let text = ctx
                 .strings
@@ -444,7 +518,7 @@ impl ExplorerView {
             name_edit: None,
             cut_paths: std::collections::BTreeSet::new(),
             changes: Changes::new(),
-            worktree_statuses: Arc::default(),
+            worktree: WorktreeTree::default(),
             showing_branch: false,
             file_icons: FileIcons::default(),
             theme_kind: ThemeKind::Dark,
@@ -485,6 +559,10 @@ impl ExplorerView {
             }),
         ];
         let mut view = Self {
+            worktree_only: false,
+            worktree_hide_meta: Arc::new(std::sync::atomic::AtomicBool::new(
+                explorer.hide_meta_files,
+            )),
             branch_filter: branch_view::Filter::new(cx),
             operations_folder: None,
             operation_saves: None,
@@ -564,6 +642,7 @@ impl ExplorerView {
     /// 展开状态、选中与焦点按路径保留。
     pub fn set_workspace(&mut self, workspace: Option<Arc<dyn Workspace>>, cx: &mut Context<Self>) {
         let expanded = self.expanded_paths(cx);
+        let selected = self.list.read(cx).widget.selected_ids();
         let workspace_changed = match (&self.workspace, &workspace) {
             (Some(current), Some(next)) => !Arc::ptr_eq(current, next),
             (None, None) => false,
@@ -587,13 +666,18 @@ impl ExplorerView {
             return;
         };
         self.workspace = Some(workspace.clone());
+        let entries = if self.worktree_only {
+            Some(self.render.borrow().worktree.entries.clone())
+        } else {
+            self.filtered_entries().map(Arc::new)
+        };
         let source = Arc::new(
             ExplorerSource::new(
                 workspace.clone(),
                 self.settings.clone(),
                 self.strings.clone(),
             )
-            .with_branch_entries(self.filtered_entries()),
+            .with_branch_entries(entries),
         );
         self.render.borrow_mut().providers = vec![
             Arc::new(ReadOnlyDecorations(workspace.clone())),
@@ -602,10 +686,19 @@ impl ExplorerView {
         self.source = Some(source.clone());
         self.workspace = Some(workspace);
         self.show_empty_state(false, cx);
-        if self.branch_filter.enabled && !self.branch_filter.busy && !self.branch_filter.failed {
+        if self.worktree_only
+            || (self.branch_filter.enabled
+                && !self.branch_filter.busy
+                && !self.branch_filter.failed)
+        {
+            let empty_key = if self.worktree_only {
+                "explorer.git.empty"
+            } else {
+                "explorer.branch.empty"
+            };
             self.list.update(cx, |list, cx| {
                 list.set_empty_state(Some(EmptyState {
-                    message: Message::key("explorer.branch.empty"),
+                    message: Message::key(empty_key),
                     actions: Vec::new(),
                 }));
                 cx.notify();
@@ -621,6 +714,7 @@ impl ExplorerView {
                     }
                 }
             }
+            list.widget.select_ids(&selected);
             list.widget.take_events();
             cx.notify();
         });
@@ -633,11 +727,12 @@ impl ExplorerView {
         cx: &mut Context<Self>,
     ) {
         self.worktree_task = None;
-        self.render.borrow_mut().worktree_statuses = Arc::default();
+        self.render.borrow_mut().worktree = WorktreeTree::default();
         let (Some(workspace), Some(folder)) = (workspace, self.operations_folder.as_ref()) else {
             return;
         };
         let root = folder.root().to_owned();
+        let hide_meta = self.worktree_hide_meta.clone();
         let executor = cx.background_executor().clone();
         let timer = executor.clone();
         let (send, receive) = async_channel::bounded(1);
@@ -645,14 +740,22 @@ impl ExplorerView {
             let Ok(mut reader) = worktree_status::Reader::open(root) else {
                 return;
             };
-            let mut published = Arc::new(Statuses::new());
+            let mut published = Arc::new(Statuses::default());
+            let mut previous_hide = None;
             loop {
+                let hide = hide_meta.load(std::sync::atomic::Ordering::Relaxed);
+                let mut changed = previous_hide != Some(hide);
                 if let Ok(Some(statuses)) = reader.refresh(&*workspace) {
                     if *published != statuses {
                         published = Arc::new(statuses);
-                        if send.send(published.clone()).await.is_err() {
-                            return;
-                        }
+                        changed = true;
+                    }
+                }
+                if changed {
+                    previous_hide = Some(hide);
+                    let tree = WorktreeTree::new(published.clone(), &*workspace, hide);
+                    if send.send(tree).await.is_err() {
+                        return;
                     }
                 }
                 // Git metadata lives outside the workspace file watcher (including linked worktrees).
@@ -661,17 +764,20 @@ impl ExplorerView {
         });
         self.worktree_task = Some(cx.spawn(async move |this, cx| {
             let _worker = worker;
-            while let Ok(statuses) = receive.recv().await {
+            while let Ok(tree) = receive.recv().await {
                 if this
                     .update(cx, |view, cx| {
                         let showing_branch = {
                             let mut state = view.render.borrow_mut();
-                            state.worktree_statuses = statuses;
+                            state.worktree = tree;
                             state.showing_branch
                         };
-                        if !showing_branch {
+                        if view.worktree_only {
+                            view.set_workspace(view.workspace.clone(), cx);
+                        } else if !showing_branch {
                             view.list.update(cx, |_, cx| cx.notify());
                         }
+                        cx.notify();
                     })
                     .is_err()
                 {
@@ -679,6 +785,33 @@ impl ExplorerView {
                 }
             }
         }));
+    }
+
+    fn is_deleted_row(&self, path: &str) -> bool {
+        let state = self.render.borrow();
+        state.changes.get(path) == Some(&Change::Deleted)
+            || (self.worktree_only
+                && state
+                    .worktree_status(path)
+                    .is_some_and(|status| status.deleted))
+    }
+
+    fn toggle_worktree_only(&mut self, cx: &mut Context<Self>) {
+        self.worktree_only = !self.worktree_only;
+        if self.worktree_only {
+            self.leave_branch_mode();
+        }
+        self.set_workspace(self.workspace.clone(), cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn worktree_folder_marked(&self, path: &str) -> bool {
+        let state = self.render.borrow();
+        !state.showing_branch
+            && state
+                .worktree
+                .dirs
+                .contains(&rove_workspace::fold_key(path))
     }
 
     #[cfg(test)]
@@ -722,6 +855,10 @@ impl ExplorerView {
             render.colors = new.colors;
         }
         self.settings = new;
+        self.worktree_hide_meta.store(
+            self.settings.hide_meta_files,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let options = ListOptions::read(settings);
         self.list.update(cx, |list, cx| {
             list.drag_and_drop = self.drag_enabled;
@@ -748,7 +885,7 @@ impl ExplorerView {
 
     /// 文件事件的增量应用：只重新装填受影响的节点，展开状态与选中项按 ID 保留。
     pub fn files_changed(&mut self, events: &[FileEvent], cx: &mut Context<Self>) {
-        if self.branch_filter.enabled {
+        if self.branch_filter.enabled || self.worktree_only {
             return;
         }
         // Changed also carries file attributes. Preserve permission badges and
@@ -953,7 +1090,7 @@ impl ExplorerView {
                 side_by_side,
             } => {
                 for id in ids.iter().filter(|id| !is_error_id(&id.0)) {
-                    if self.render.borrow().changes.get(id.0.as_ref()) == Some(&Change::Deleted) {
+                    if self.is_deleted_row(id.0.as_ref()) {
                         cx.notify();
                         continue;
                     }
@@ -1024,10 +1161,7 @@ impl ExplorerView {
         let Some(row) = self.focused_row(cx) else {
             return;
         };
-        if row.expandable
-            || is_error_id(&row.id.0)
-            || self.render.borrow().changes.get(row.id.0.as_ref()) == Some(&Change::Deleted)
-        {
+        if row.expandable || is_error_id(&row.id.0) || self.is_deleted_row(row.id.0.as_ref()) {
             cx.notify();
             return;
         }
@@ -1110,8 +1244,20 @@ impl Render for ExplorerView {
         let selected_deleted = self
             .selected(cx)
             .iter()
-            .any(|path| self.render.borrow().changes.get(path) == Some(&Change::Deleted));
+            .any(|path| self.is_deleted_row(path));
+        let deleted_key = if self.worktree_only {
+            "explorer.git.deleted"
+        } else {
+            "explorer.branch.deleted"
+        };
         let status = self.branch_summary();
+        let local_changes =
+            self.worktree_only || !self.render.borrow().worktree.statuses.files.is_empty();
+        let label = self.branch_label(if self.worktree_only {
+            "explorer.git.allFiles"
+        } else {
+            "explorer.git.onlyChanges"
+        });
         let menu = self.menu(window, cx);
         div()
             .size_full()
@@ -1154,6 +1300,19 @@ impl Render for ExplorerView {
                 }
             }))
             .children(menu)
+            .when(local_changes && !self.branch_filter.enabled, |div| {
+                div.child(
+                    gpui::div()
+                        .id("explorer-local-changes")
+                        .debug_selector(|| "explorer-local-changes".into())
+                        .px(px(8.))
+                        .py(px(3.))
+                        .text_xs()
+                        .cursor_pointer()
+                        .child(label)
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_worktree_only(cx))),
+                )
+            })
             .children(status.map(|(label, count)| {
                 div()
                     .flex()
@@ -1167,7 +1326,7 @@ impl Render for ExplorerView {
                 div()
                     .text_xs()
                     .px(px(8.))
-                    .child(self.branch_label("explorer.branch.deleted"))
+                    .child(self.branch_label(deleted_key))
             }))
             .child(div().flex_1().min_h_0().child(self.list.clone()))
     }

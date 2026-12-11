@@ -1950,6 +1950,7 @@ impl CodeView {
         let (glyph_w, ln_w, _) = frame.gutter_widths;
         let caret_line = self.cursor.selection.active.line.0;
         let line_count = self.text.as_ref().map_or(1, |t| t.lines().known.max(1));
+        let git_colors = self.git_gutter_colors();
         let complete = self.text.as_ref().is_none_or(|t| t.lines().complete);
         window.with_content_mask(Some(ContentMask { bounds: lay.gutter }), |window| {
             window.paint_layer(lay.gutter, |window| {
@@ -1985,6 +1986,25 @@ impl CodeView {
                                 BorderStyle::Solid,
                             ));
                         }
+                    }
+                    if let Some((kind, color)) = git_colors.as_ref().and_then(|colors| {
+                        let (kind, color) = colors[self.git_line_index(l.line)?];
+                        Some((kind, color?))
+                    }) {
+                        let x = lay.gutter.origin.x + px(glyph_w + ln_w);
+                        let bounds = if kind == super::minimap::MarkerKind::GitDeleted {
+                            Bounds::new(point(x, y), size(px(4.), px(3.)))
+                        } else {
+                            Bounds::new(point(x, y), size(px(2.), px(self.font.line_height)))
+                        };
+                        window.paint_quad(quad(
+                            bounds,
+                            px(0.),
+                            hsla(color),
+                            px(0.),
+                            gpui::transparent_black(),
+                            BorderStyle::Solid,
+                        ));
                     }
                     if let Some(collapsed) = l.fold {
                         self.paint_fold_control(lay, y, collapsed, window);

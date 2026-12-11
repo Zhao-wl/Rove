@@ -267,6 +267,120 @@ fn explorer_worktree_status_tracks_the_index_and_worktree_separately(cx: &mut Te
     wait_badge(cx, None);
 }
 
+#[gpui::test]
+fn explorer_local_changes_mark_ancestors_and_editor_lines(cx: &mut TestAppContext) {
+    use crate::code_view::minimap::MarkerKind::{GitAdded, GitDeleted, GitModified};
+
+    let fixture = Fixture::new(
+        "{}",
+        &[
+            "Src/Nested/changed.txt",
+            "Src/Nested/deleted.txt",
+            "Unchanged/clean.txt",
+        ],
+    );
+    let repo = git2::Repository::init(fixture.folder.path()).unwrap();
+    let path = "Src/Nested/changed.txt";
+    let deleted = "Src/Nested/deleted.txt";
+    let original = "alpha\nremove\nkeep\nold first\nold second\nend\n";
+    branch_commit(
+        &repo,
+        "Alice",
+        "base",
+        &[
+            (path, Some(original)),
+            (deleted, Some("tracked sibling")),
+            ("Unchanged/clean.txt", Some("clean")),
+        ],
+    );
+    std::fs::write(
+        fixture.path(path),
+        "alpha\nkeep\nstaged first\nstaged second\nend\n",
+    )
+    .unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new(path)).unwrap();
+    index.write().unwrap();
+    let working = "prefix\nalpha\nkeep\nstaged first\ninserted\nstaged second\nend\n";
+    std::fs::write(fixture.path(path), working).unwrap();
+
+    std::fs::remove_file(fixture.path(deleted)).unwrap();
+    let (view, cx) = fixture.open(cx);
+    let refresh = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+    };
+    refresh(cx);
+    let folder = |cx: &mut VisualTestContext, path| {
+        view.read_with(cx, |view, cx| {
+            view.explorer.read(cx).worktree_folder_marked(path)
+        })
+    };
+    assert!(folder(cx, "Src"));
+    assert!(folder(cx, "Src/Nested"));
+    assert!(!folder(cx, "Unchanged"));
+    assert!(rows(&view, cx)
+        .iter()
+        .any(|name| name.trim_end_matches('/') == "Unchanged"));
+
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let filter = cx.debug_bounds("explorer-local-changes").unwrap();
+    cx.simulate_click(filter.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(!rows(&view, cx)
+        .iter()
+        .any(|name| name.trim_end_matches('/') == "Unchanged"));
+    let relative = WorkspacePath::new(path).unwrap();
+    view.update(cx, |view, cx| {
+        view.explorer.update(cx, |explorer, cx| {
+            explorer.reveal(&relative, true, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(rows(&view, cx)
+        .iter()
+        .any(|name| name.trim() == "deleted.txt"));
+    let row = rows(&view, cx)
+        .iter()
+        .position(|name| name.trim() == "changed.txt")
+        .unwrap();
+    focus_row(&view, row, cx);
+    cx.simulate_keystrokes("enter");
+    wait_for_open_tab(&view, cx, &Resource::Workspace(relative));
+    refresh(cx);
+    let line = |cx: &mut VisualTestContext, line| {
+        view.read_with(cx, |view, cx| view.code_view().read(cx).git_line_kind(line))
+    };
+    assert_eq!(line(cx, 0), Some(GitAdded));
+    assert_eq!(line(cx, 2), Some(GitDeleted));
+    assert_eq!(line(cx, 3), Some(GitModified));
+    assert_eq!(line(cx, 4), Some(GitAdded));
+    assert_eq!(line(cx, 5), Some(GitModified));
+
+    branch_commit(&repo, "Alice", "commit changes", &[(path, Some(working))]);
+    refresh(cx);
+    assert_eq!(line(cx, 0), None);
+    assert_eq!(line(cx, 2), None);
+    assert_eq!(line(cx, 3), None);
+    assert_eq!(line(cx, 4), None);
+    assert_eq!(line(cx, 5), None);
+    assert!(folder(cx, "Src"));
+    std::fs::write(fixture.path(deleted), "tracked sibling").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        refresh(cx);
+        if !folder(cx, "Src") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "restored sibling still decorates the directory"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 struct Fixture {
     user: tempfile::TempDir,
     folder: tempfile::TempDir,

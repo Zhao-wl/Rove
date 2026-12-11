@@ -45,6 +45,16 @@ KEY_NO = re.compile(
     r"[dD]ebug|[tT]esting|[sS]cm|[tT]erminal|remote|Remote|offline|Offline|profile|Profile|extensionButton|extensionBadge|extensionIcon|"
     r"walkThrough|walkthrough|welcomePage\.(progress|tileBorder|tileShadow)|editorActionList|actionList|"
     r"editorHoverWidget\.highlightForeground|ports|notebook|inlineCompletions|editorParameterHint)")
+# #415: the primary Git marks are read-only editor decorations.
+GIT_MARK_COLORS = {
+    f"{surface}.{change}{suffix}"
+    for surface, suffix in (
+        ("editorGutter", "Background"),
+        ("minimapGutter", "Background"),
+        ("editorOverviewRuler", "Foreground"),
+    )
+    for change in ("added", "modified", "deleted")
+}
 KEY_P1 = re.compile(r"(editorUnnecessaryCode\.opacity|editorStickyScroll|editorBracketHighlight|editorBracketPairGuide|editorMultiCursor|"
                     r"editorLink|editorError|editorWarning|editorInfo|editorHint|editorMarkerNavigation|minimap|"
                     r"editorOverviewRuler|editorRuler|editorWordHighlight|wordHighlight|editorSelectionHighlight)")
@@ -82,7 +92,9 @@ def main():
     for sec, key in rows:
         p = sec_of.get(sec, "no")
         if p != "no":
-            if KEY_NO.search(key):
+            if key in GIT_MARK_COLORS:
+                p = "P1"
+            elif KEY_NO.search(key):
                 p = "no"
             elif p == "P0" and KEY_P2.search(key):
                 p = "P2"

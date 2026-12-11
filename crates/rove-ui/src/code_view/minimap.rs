@@ -51,10 +51,12 @@ pub const PANEL_COLOR_KEYS: &[&str] = &[
     "minimapSlider.activeBackground",
     "editorOverviewRuler.background",
     "editorOverviewRuler.border",
-    // 兼容现有主题输入。没有 Git 数据提供方。
     "minimapGutter.addedBackground",
     "minimapGutter.modifiedBackground",
     "minimapGutter.deletedBackground",
+    "editorGutter.addedBackground",
+    "editorGutter.modifiedBackground",
+    "editorGutter.deletedBackground",
 ];
 
 /// 声明顺序同时决定同一通道内的覆盖优先级。
@@ -71,6 +73,9 @@ pub enum MarkerKind {
     Warning,
     Error,
     Cursor,
+    GitAdded,
+    GitModified,
+    GitDeleted,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +88,7 @@ pub struct MarkerStyle {
 /// 概览标尺由左、中、右三个相邻通道组成。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lane {
+    Left,
     Center,
     Right,
     Full,
@@ -91,6 +97,7 @@ pub enum Lane {
 impl Lane {
     fn columns(self) -> Range<usize> {
         match self {
+            Self::Left => 0..1,
             Self::Center => 1..2,
             Self::Right => 2..3,
             Self::Full => 0..3,
@@ -99,7 +106,7 @@ impl Lane {
 }
 
 impl MarkerKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::Range,
         Self::Selection,
         Self::Occurrence,
@@ -111,12 +118,39 @@ impl MarkerKind {
         Self::Warning,
         Self::Error,
         Self::Cursor,
+        Self::GitAdded,
+        Self::GitModified,
+        Self::GitDeleted,
     ];
+
+    pub(crate) fn git_gutter(self) -> Option<&'static str> {
+        match self {
+            Self::GitAdded => Some("editorGutter.addedBackground"),
+            Self::GitModified => Some("editorGutter.modifiedBackground"),
+            Self::GitDeleted => Some("editorGutter.deletedBackground"),
+            _ => None,
+        }
+    }
 
     pub fn style(self) -> MarkerStyle {
         use Lane::*;
         let (minimap, ruler, lanes) = match self {
             Self::Range => (None, "editorOverviewRuler.rangeHighlightForeground", Full),
+            Self::GitAdded => (
+                Some("minimapGutter.addedBackground"),
+                "editorOverviewRuler.addedForeground",
+                Left,
+            ),
+            Self::GitModified => (
+                Some("minimapGutter.modifiedBackground"),
+                "editorOverviewRuler.modifiedForeground",
+                Left,
+            ),
+            Self::GitDeleted => (
+                Some("minimapGutter.deletedBackground"),
+                "editorOverviewRuler.deletedForeground",
+                Left,
+            ),
             Self::Selection => (
                 Some("minimap.selectionHighlight"),
                 "editorOverviewRuler.selectionHighlightForeground",
@@ -876,6 +910,19 @@ mod tests {
             "Foo"
         );
         assert!(region_header("#region", &marker).is_none());
+    }
+
+    #[test]
+    fn git_marker_keeps_the_left_lane_when_the_cursor_shares_its_row() {
+        let mut ruler = RulerRaster::new(1);
+        let change = Color(23, 90, 70, 255);
+        let cursor = Color(255, 255, 255, 255);
+        ruler.mark(0..1, MarkerKind::GitModified, change);
+        ruler.mark(0..1, MarkerKind::Cursor, cursor);
+        assert_eq!(
+            ruler.row(0),
+            Some([Some(change), Some(cursor), Some(cursor)])
+        );
     }
 
     #[test]
