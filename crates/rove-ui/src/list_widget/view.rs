@@ -162,7 +162,7 @@ pub fn highlighted_label(ctx: &RowContext) -> StyledText {
         .find_open
         .then_some(ctx.colors.filter_match_bg)
         .flatten();
-    let label = SharedString::from(ctx.row.label.to_string());
+    let label = SharedString::new(ctx.row.label.clone());
     let highlights: Vec<_> = ctx
         .highlights
         .iter()
@@ -230,7 +230,7 @@ pub fn default_row(ctx: &RowContext, _: &mut Window, _: &mut App) -> AnyElement 
                         .unwrap_or(gpui::transparent_black()),
                 )
                 .overflow_hidden()
-                .child(SharedString::from(d.to_string())),
+                .child(SharedString::new(d.clone())),
         );
     }
     el.into_any_element()
@@ -596,7 +596,7 @@ impl ListView {
                         .absolute()
                         .right(px(12.))
                         .when_some(colors.picker_fg, |d, c| d.text_color(c))
-                        .child(SharedString::from(label.to_string())),
+                        .child(SharedString::new(label)),
                 );
             }
         }
@@ -634,7 +634,7 @@ impl ListView {
             };
             let payload = DraggedItems {
                 ids,
-                label: row.label.to_string().into(),
+                label: SharedString::new(row.label.clone()),
             };
             return el
                 .id(("list-row", i))
@@ -954,8 +954,8 @@ impl Render for ListView {
                         .left(px(24.))
                         .px_2()
                         .when_some(colors.filter_widget_bg, |d, c| d.bg(c))
-                        .child(SharedString::from(
-                            row.detail.as_deref().unwrap_or(&row.label).to_string(),
+                        .child(SharedString::new(
+                            row.detail.as_ref().unwrap_or(&row.label).clone(),
                         ))
                         .into_any_element(),
                 );

@@ -493,7 +493,7 @@ fn symbol_row(
                                 .deemphasized_fg
                                 .unwrap_or(gpui::transparent_black()),
                         )
-                        .child(SharedString::from(detail.to_string())),
+                        .child(SharedString::new(detail.clone())),
                 )
             })
             .into_any_element()
