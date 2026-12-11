@@ -160,6 +160,9 @@ impl EditorTypes {
             .iter()
             .filter(|(glob, basename, _)| matches(glob, *basename, path))
             .filter_map(|(_, _, id)| self.types.get(id));
+        let markdown_default = matches(&self.markdown, true, path)
+            .then(|| self.types.get(MARKDOWN))
+            .flatten();
         let image_default = self
             .images
             .iter()
@@ -189,19 +192,15 @@ impl EditorTypes {
         if matches!(options.presentation, Presentation::Preview) {
             associated
                 .find(|kind| matches!(kind, EditorKind::Placeholder { .. }))
-                .or_else(|| {
-                    if matches(&self.markdown, true, path) {
-                        self.types.get(MARKDOWN)
-                    } else {
-                        None
-                    }
-                })
+                .or(markdown_default)
                 .or(image_default)
                 .cloned()
                 .ok_or(Error::Unsupported)
         } else {
+            // An association overrides the built-in editor only when it matches this file.
             Ok(associated
                 .next()
+                .or(markdown_default)
                 .or(image_default)
                 .cloned()
                 .unwrap_or(EditorKind::Text))

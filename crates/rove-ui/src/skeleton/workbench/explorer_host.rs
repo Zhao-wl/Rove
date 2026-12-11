@@ -55,6 +55,8 @@ impl Workbench {
             }
         })
         .detach();
+        // 标签可以在文件树之前就绪。树装配后重新定位当前标签。
+        self.explorer_revealed = None;
         // 先订阅再读快照：订阅之前发出的事件已经在快照里，之后的事件由订阅送到。
         self.explorer.update(cx, |explorer, cx| {
             explorer.set_workspace(Some(workspace.clone()), cx)
@@ -156,11 +158,11 @@ impl Workbench {
     }
 
     /// 活动标签对应的工作区文件。
-    fn active_workspace_path(&self) -> Option<(TabId, WorkspacePath)> {
-        let tab = self.editor.active().current()?;
-        match &tab.resource {
-            Resource::Workspace(path) => Some((tab.id, path.clone())),
-            _ => None,
+    fn active_workspace_path(&self) -> Option<WorkspacePath> {
+        match &self.editor.active().current()?.resource {
+            Resource::Workspace(path) => Some(path.clone()),
+            Resource::File(path) => self.workspace_relative(path),
+            Resource::Virtual(_) => None,
         }
     }
 
@@ -187,7 +189,7 @@ impl Workbench {
                 .explorer
                 .update(cx, |explorer, cx| explorer.name_command(id, window, cx)),
             registry::SHOW_ACTIVE_FILE => {
-                let Some((_, path)) = self.active_workspace_path() else {
+                let Some(path) = self.active_workspace_path() else {
                     return;
                 };
                 shell::view::run_command(self, "workbench.view.explorer", window, cx);
@@ -205,11 +207,10 @@ impl Workbench {
     pub(super) fn sync_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(windows)]
         self.sync_explorer_clipboard(cx);
-        let active = self.active_workspace_path();
-        let tab = active.as_ref().map(|(tab, _)| *tab);
+        let tab = self.editor.active().active;
         if tab != self.explorer_revealed {
             self.explorer_revealed = tab;
-            if let Some((_, path)) = active {
+            if let Some(path) = self.active_workspace_path() {
                 self.explorer
                     .update(cx, |explorer, cx| explorer.auto_reveal(&path, cx));
             }

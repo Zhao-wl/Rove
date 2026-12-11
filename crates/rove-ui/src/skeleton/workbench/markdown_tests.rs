@@ -134,7 +134,7 @@ fn focus_editor(view: &Entity<Workbench>, cx: &mut VisualTestContext) {
 /// 入口：打开 `.md` → 预览（第一次打开才创建实例）→ `ctrl+shift+v` 源码 → 再切回预览。
 #[gpui::test]
 fn opening_markdown_shows_preview_and_toggles_to_source(cx: &mut TestAppContext) {
-    let fx = Fixture::new("{}");
+    let fx = Fixture::new(r#"{"workbench.editorAssociations": {"*.txt": "default"}}"#);
     let (view, cx) = fx.open(cx);
     // 冷启动后、第一次打开预览之前，进程里没有实例。
     view.read_with(cx, |v, _| {
@@ -332,7 +332,7 @@ fn open_from_quick_access(view: &Entity<Workbench>, input: &str, cx: &mut Visual
 
 #[gpui::test]
 fn quick_open_uses_markdown_preview_unless_a_position_is_requested(cx: &mut TestAppContext) {
-    let fx = Fixture::new("{}");
+    let fx = Fixture::new(r#"{"workbench.editorAssociations": {}}"#);
     let (view, cx) = fx.open(cx);
 
     open_from_quick_access(&view, "README.md", cx);
@@ -348,6 +348,68 @@ fn quick_open_uses_markdown_preview_unless_a_position_is_requested(cx: &mut Test
     view.read_with(cx, |v, _| {
         let cursor = v.editor.active().current().unwrap().view.cursor;
         assert_eq!(cursor, pos(0, 1));
+    });
+}
+
+#[gpui::test]
+fn switching_to_markdown_preview_reveals_its_workspace_file(cx: &mut TestAppContext) {
+    let fx = Fixture::new("{}");
+    let (view, cx) = fx.open(cx);
+    view.update(cx, |v, cx| {
+        v.open_documents()
+            .open(
+                Resource::File(fx.folder.path().join("Other.md")),
+                OpenOptions {
+                    preview_tab: false,
+                    ..Default::default()
+                },
+                Cancellation::default(),
+            )
+            .unwrap();
+        cx.notify();
+    });
+    settle(cx);
+    let (group, preview) = view.read_with(cx, |v, _| {
+        let tab = v.editor.active().current().unwrap();
+        assert!(is_markdown_preview(&tab.kind));
+        (v.editor.focused, tab.id)
+    });
+    open(&view, "README.md", explorer(), cx);
+    let selected =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.explorer.read(cx).selected(cx));
+    assert_eq!(selected(cx), ["README.md"]);
+
+    let selector = format!("editor-tab-{}-{preview}", group.0);
+    let tab = cx
+        .update(|window, _| window.debug_painted_bounds(&selector))
+        .unwrap();
+    cx.simulate_click(tab.center(), Modifiers::default());
+    settle(cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.editor.active().active, Some(preview));
+        assert!(v.markdown_snapshot().visible);
+    });
+    assert_eq!(selected(cx), ["Other.md"]);
+}
+
+#[gpui::test]
+fn a_markdown_preview_opened_before_the_file_tree_is_revealed_when_it_attaches(
+    cx: &mut TestAppContext,
+) {
+    let fx = Fixture::new("{}");
+    let (view, cx) = fx.open(cx);
+    let workspace = view.update(cx, |v, cx| {
+        v.explorer
+            .update(cx, |tree, cx| tree.set_workspace(None, cx));
+        v.workspace.clone().unwrap()
+    });
+    open(&view, "README.md", explorer(), cx);
+    assert_eq!(active_kind(&view, cx), ("README.md".into(), true));
+    view.update(cx, |v, cx| v.show_workspace(&workspace, cx));
+    settle(cx);
+
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.explorer.read(cx).selected(cx), ["README.md"]);
     });
 }
 
