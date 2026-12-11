@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import classify as c  # noqa: E402
-from gen_compat_docs import EXTRA_BINDINGS, ROVE_COMMANDS  # noqa: E402
+from gen_compat_docs import EXTRA_BINDINGS, REPLACED_EDITOR_TAB_BINDINGS, ROVE_COMMANDS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "crates" / "rove-commands" / "data" / "default-keybindings.json"
@@ -31,7 +31,7 @@ def entries():
     rows, _ = c.classify_commands()
     out = []
     for b, cls in rows:
-        if not cls or cls[0] != "impl":
+        if not cls or cls[0] != "impl" or (b["key"], b["command"]) in REPLACED_EDITOR_TAB_BINDINGS:
             continue
         e = {"key": b["key"], "command": b["command"]}
         if b.get("when"):

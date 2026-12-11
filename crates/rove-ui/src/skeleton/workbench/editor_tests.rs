@@ -208,6 +208,9 @@ fn open_preview_keep_split_pin_and_restore_use_the_real_window(cx: &mut TestAppC
     view.read_with(cx, |v, _| assert_eq!(v.editor.maximized, None));
     cx.simulate_keystrokes("ctrl-1");
     cx.run_until_parked();
+    view.read_with(cx, |v, _| assert_eq!(v.editor.focused, right));
+    cx.simulate_keystrokes("ctrl-alt-1");
+    cx.run_until_parked();
     view.read_with(cx, |v, _| assert_eq!(v.editor.focused, left));
     cx.simulate_keystrokes("alt-1");
     cx.run_until_parked();
@@ -474,6 +477,58 @@ fn unseen_alias_of_an_open_file_reuses_its_tab(cx: &mut TestAppContext) {
         );
         assert!(v.editor.find(&alias).is_some());
     });
+}
+
+#[gpui::test]
+fn editor_tab_shortcuts_cycle_and_select_by_position(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let names = ["A.txt", "B.txt", "C.txt", "D.txt"];
+    for name in names {
+        std::fs::write(folder.path().join(name), name).unwrap();
+    }
+    let (view, cx) = window(cx, folder.path().into());
+    for name in names {
+        cx.update(|_, app| {
+            view.update(app, |v, cx| {
+                v.open_documents()
+                    .open(
+                        resource(name),
+                        OpenOptions {
+                            preview_tab: false,
+                            ..Default::default()
+                        },
+                        Cancellation::default(),
+                    )
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+    }
+
+    for (key, expected) in [
+        ("ctrl-1", "A.txt"),
+        ("ctrl-4", "D.txt"),
+        ("ctrl-tab", "A.txt"),
+        ("ctrl-tab", "B.txt"),
+        ("ctrl-shift-tab", "A.txt"),
+        ("ctrl-shift-tab", "D.txt"),
+        ("ctrl-2", "B.txt"),
+        ("ctrl-9", "B.txt"), // An out-of-range position leaves the active tab selected.
+        ("ctrl-3", "C.txt"),
+        ("ctrl-1", "A.txt"),
+        ("ctrl-alt-9", "D.txt"),
+    ] {
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.editor.active().current().unwrap().resource,
+                resource(expected),
+                "{key}"
+            );
+        });
+    }
 }
 
 #[gpui::test]

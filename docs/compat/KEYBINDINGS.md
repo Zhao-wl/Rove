@@ -4,7 +4,7 @@
 
 ## 1. 说明
 
-- Rove 与 VS Code 共用 `keybindings.json`（D4），命令 ID 一律沿用 VS Code。下表中“实现”的条目，Rove 必须以**相同的命令 ID、相同的默认键位、相同的 `when` 条件**提供。
+- Rove 与 VS Code 共用 `keybindings.json`（D4），命令 ID 一律沿用 VS Code。下表中“实现”的条目，Rove 必须以**相同的命令 ID、相同的默认键位、相同的 `when` 条件**提供。Rove 的页签导航默认键位以「人工补充的键位」为准（#417）。
 - 判定依据是 `FEATURES.md` 与 `UX_SPEC.md`。对判定有异议时，修改 `rules.py` 后重新生成，不要直接改本文件。
 - 导出文件中出现的 `oem_2`、`oem_5` 等是 Windows 虚拟键码名（与键盘布局有关）。Rove 按 VS Code 的 `keyboard.dispatch` 规则解析，保持一致。
 - 用户安装的扩展（GitLens、C# Dev Kit 等）贡献的键位不属于 VS Code 默认，已排除。
@@ -13,12 +13,12 @@
 
 | 判定 | 条数 |
 |---|---|
-| 实现 P0 | 424 |
+| 实现 P0 | 413 |
 | 实现 P1 | 93 |
 | 实现 P2 | 75 |
 | 不做 | 617 |
 | 扩展贡献（排除） | 60 |
-| **合计** | 1269 |
+| **合计** | 1258 |
 
 另外，导出文件末尾还列出了 3450 个没有默认键位的命令。它们不影响键位兼容；实现某个功能时，相应命令的 ID 同样沿用 VS Code。
 
@@ -127,7 +127,7 @@
 | P2 | `ctrl+k up` | `views.moveViewUp` | `focusedView != ''` |
 | P2 | `ctrl+alt+b` | `workbench.action.toggleAuxiliaryBar` |  |
 
-### 快速访问（63）
+### 快速访问（61）
 
 | 优先级 | 键 | 命令 | when |
 |---|---|---|---|
@@ -177,7 +177,6 @@
 | P0 | `alt+left` | `workbench.action.quickInputBack` | `inQuickOpen` |
 | P0 | `ctrl+e` | `workbench.action.quickOpen` |  |
 | P0 | `ctrl+p` | `workbench.action.quickOpen` |  |
-| P0 | `ctrl+shift+tab` | `workbench.action.quickOpenLeastRecentlyUsedEditorInGroup` | `!activeEditorGroupEmpty` |
 | P0 | `ctrl+tab` | `workbench.action.quickOpenNavigateNextInEditorPicker` | `inEditorsPicker && inQuickOpen` |
 | P0 | `ctrl+e` | `workbench.action.quickOpenNavigateNextInFilePicker` | `inFilesPicker && inQuickOpen` |
 | P0 | `ctrl+p` | `workbench.action.quickOpenNavigateNextInFilePicker` | `inFilesPicker && inQuickOpen` |
@@ -188,7 +187,6 @@
 | P0 | `ctrl+shift+p` | `workbench.action.quickOpenNavigatePreviousInFilePicker` | `inFilesPicker && inQuickOpen` |
 | P0 | `ctrl+shift+r` | `workbench.action.quickOpenNavigatePreviousInRecentFilesPicker` | `inQuickOpen && inRecentFilesPicker` |
 | P0 | `ctrl+shift+q` | `workbench.action.quickOpenNavigatePreviousInViewPicker` | `inQuickOpen && inViewsPicker` |
-| P0 | `ctrl+tab` | `workbench.action.quickOpenPreviousRecentlyUsedEditorInGroup` | `!activeEditorGroupEmpty` |
 | P0 | `ctrl+q` | `workbench.action.quickOpenView` |  |
 | P0 | `ctrl+k ctrl+p` | `workbench.action.showAllEditors` |  |
 | P0 | `ctrl+shift+p` | `workbench.action.showCommands` |  |
@@ -329,7 +327,7 @@
 | P0 | `ctrl+shift+oem_minus` | `workbench.action.zoomOut` |  |
 | P0 | `ctrl+numpad0` | `workbench.action.zoomReset` |  |
 
-### 编辑器组（65）
+### 编辑器组（56）
 
 | 优先级 | 键 | 命令 | when |
 |---|---|---|---|
@@ -348,20 +346,11 @@
 | P0 | `ctrl+k m` | `workbench.action.editor.changeLanguageMode` | `!notebookEditorFocused` |
 | P0 | `ctrl+k ctrl+up` | `workbench.action.focusAboveGroup` |  |
 | P0 | `ctrl+k ctrl+down` | `workbench.action.focusBelowGroup` |  |
-| P0 | `ctrl+8` | `workbench.action.focusEighthEditorGroup` |  |
-| P0 | `ctrl+5` | `workbench.action.focusFifthEditorGroup` |  |
-| P0 | `ctrl+1` | `workbench.action.focusFirstEditorGroup` |  |
-| P0 | `ctrl+4` | `workbench.action.focusFourthEditorGroup` |  |
 | P0 | `ctrl+k ctrl+left` | `workbench.action.focusLeftGroup` |  |
 | P0 | `ctrl+k ctrl+right` | `workbench.action.focusRightGroup` |  |
-| P0 | `ctrl+2` | `workbench.action.focusSecondEditorGroup` |  |
-| P0 | `ctrl+7` | `workbench.action.focusSeventhEditorGroup` |  |
-| P0 | `ctrl+6` | `workbench.action.focusSixthEditorGroup` |  |
-| P0 | `ctrl+3` | `workbench.action.focusThirdEditorGroup` |  |
 | P0 | `ctrl+k ctrl+shift+oem_5` | `workbench.action.joinEditorInGroup` | `sideBySideEditorActive` |
 | P0 | `ctrl+k enter` | `workbench.action.keepEditor` |  |
 | P0 | `alt+0` | `workbench.action.lastEditorInGroup` |  |
-| P0 | `ctrl+9` | `workbench.action.lastEditorInGroup` |  |
 | P0 | `ctrl+k down` | `workbench.action.moveActiveEditorGroupDown` |  |
 | P0 | `ctrl+k left` | `workbench.action.moveActiveEditorGroupLeft` |  |
 | P0 | `ctrl+k right` | `workbench.action.moveActiveEditorGroupRight` |  |
@@ -761,6 +750,26 @@
 | 优先级 | 键 | 命令 | when | 原因 |
 |---|---|---|---|---|
 | P0 | `ctrl+shift+m` | `workbench.actions.view.problems` | `!workbench.panel.markers.view.active` | 导出中只有“问题视图已激活时”这一条；UX_SPEC §1.4 要求面板隐藏时也能用 Ctrl+Shift+M 打开问题视图 |
+| P0 | `ctrl+tab` | `workbench.action.nextEditorInGroup` | `!activeEditorGroupEmpty && !inQuickOpen` | 切到当前组右侧页签 |
+| P0 | `ctrl+shift+tab` | `workbench.action.previousEditorInGroup` | `!activeEditorGroupEmpty && !inQuickOpen` | 切到当前组左侧页签 |
+| P0 | `ctrl+alt+1` | `workbench.action.focusFirstEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+2` | `workbench.action.focusSecondEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+3` | `workbench.action.focusThirdEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+4` | `workbench.action.focusFourthEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+5` | `workbench.action.focusFifthEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+6` | `workbench.action.focusSixthEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+7` | `workbench.action.focusSeventhEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+8` | `workbench.action.focusEighthEditorGroup` | `` | 聚焦对应的分屏编辑器组 |
+| P0 | `ctrl+alt+9` | `workbench.action.lastEditorInGroup` | `` | 切到当前组最后一个页签 |
+| P0 | `ctrl+1` | `workbench.action.openEditorAtIndex1` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+2` | `workbench.action.openEditorAtIndex2` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+3` | `workbench.action.openEditorAtIndex3` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+4` | `workbench.action.openEditorAtIndex4` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+5` | `workbench.action.openEditorAtIndex5` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+6` | `workbench.action.openEditorAtIndex6` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+7` | `workbench.action.openEditorAtIndex7` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+8` | `workbench.action.openEditorAtIndex8` | `` | 按位置选择当前组的页签 |
+| P0 | `ctrl+9` | `workbench.action.openEditorAtIndex9` | `` | 按位置选择当前组的页签 |
 
 ## 5. Rove 专有命令
 
@@ -787,7 +796,7 @@
 
 以下是“需要实现的键位”中引用到的上下文键（按引用次数排序）。Rove 必须实现这些上下文键；不认识的上下文键一律视为 false（FEATURES §13 规则 7）。
 
-`editorTextFocus`（72）, `inQuickInput`（64）, `quickInputType`（60）, `textInputFocus`（59）, `inputFocus`（58）, `editorFocus`（39）, `listFocus`（36）, `treestickyScrollFocused`（36）, `editorReadonly`（23）, `foldingEnabled`（22）, `searchViewletVisible`（17）, `foldersViewVisible`（16）, `inSearchEditor`（15）, `filesExplorerFocus`（15）, `breadcrumbsVisible`（14）, `notificationFocus`（13）, `inQuickOpen`（13）, `accessibilityModeEnabled`（12）, `editorHoverFocused`（12）, `breadcrumbsActive`（12）, `inKeybindings`（12）, `inReferenceSearchEditor`（11）, `referenceSearchVisible`（11）, `activeEditor`（11）, `focusedView`（10）, `navigableContainerFocused`（10）, `notificationToastsVisible`（9）, `accessibilityHelpIsShown`（9）, `suggestWidgetVisible`（9）, `inSettingsEditor`（8）, `listScrollAtBoundary`（8）, `findWidgetVisible`（7）, `statusBarFocused`（7）, `editorColumnSelection`（6）, `accessibleViewIsShown`（6）, `accessibleViewContainsCodeBlocks`（6）, `accessibleViewCurrentProviderId`（6）, `searchViewletFocus`（6）, `replaceActive`（6）, `isInEmbeddedEditor`（5）, `editorHasDefinitionProvider`（5）, `inSettingsSearch`（5）, `fileMatchOrMatchFocus`（5）, `keybindingFocus`（5）, `isNotebookMultiSelect`（5）, `isEditableItem`（5）, `isSessionsWindow`（5）, `editorHasSelection`（4）, `editorHasMultipleSelections`（4）, `stickyScrollFocused`（4）, `isWindows`（4）, `callHierarchyVisible`（4）, `typeHierarchyVisible`（4）, `historyNavigationWidgetFocus`（4）, `whenFocus`（4）, `notebookMultiSelectCursorState`（4）, `inputBoxFocus`（4）, `searchInputBoxFocus`（4）, `activeEditorGroupEmpty`（4）, `accessibleViewGoToSymbolSupported`（4）, `explorerViewletCompressedFocus`（4）, `cursorAtEndOfQuickInputBox`（4）, `inFilesPicker`（4）, `treeElementCanCollapse`（3）, `treeElementCanExpand`（3）, `explorerResourceIsFolder`（3）, `inKeybindingsSearch`（3）, `listSupportsMultiselect`（3）, `problemFocus`（3）, `hasSearchResult`（3）, `settingRowFocus`（3）, `notebookEditorFocused`（3）, `openFolderWorkspaceSupport`（3）, `explorerResourceReadonly`（3）, `explorerResourceIsRoot`（3）, `editorTabMovesFocus`（2）, `inChatInput`（2）, `editorHoverVisible`（2）, `editorIsOpen`（2）, `selectionAnchorSet`（2）, `editorHasDocumentFormattingProvider`（2）, `editorHasImplementationProvider`（2）, `editorHasReferenceProvider`（2）, `findInputFocussed`（2）, `isWeb`（2）, `webviewFindWidgetFocused`（2）, `hasWordHighlights`（2）, `dropWidgetVisible`（2）, `pasteWidgetVisible`（2）, `hasSymbols`（2）, `textCompareEditorActive`（2）, `quickDiffDecorationCount`（2）, `markersNavigationVisible`（2）, `LinkedEditingInputVisible`（2）, `breadcrumbsPossible`（2）, `accessibleViewVerbosityEnabled`（2）, `accessibleViewSupportsNavigation`（2）, `editorHasCallHierarchyProvider`（2）, `callHierarchyDirection`（2）, `typeHierarchyDirection`（2）, `historyNavigationForwardsEnabled`（2）, `historyNavigationBackwardsEnabled`（2）, `listSupportsFind`（2）, `problemsFilterFocus`（2）, `fileMatchFocus`（2）, `folderMatchFocus`（2）, `workbenchState`（2）, `multipleEditorGroups`（2）, `textCompareEditorVisible`（2）, `canNavigateBack`（2）, `canNavigateForward`（2）, `activeEditorIsPinned`（2）, `auxiliaryBarMaximized`（2）, `view`（2）, `explorerResourceMoveableToTrash`（2）, `explorerViewletCompressedFirstFocus`（2）, `explorerViewletCompressedLastFocus`（2）, `inEditorsPicker`（2）, `inRecentFilesPicker`（2）, `inViewsPicker`（2）, `reference-list.hasResult`（2）, `references-view.canNavigate`（2）, `terminalFocus`（2）, `inZenMode`（1）, `chatSessionCurrentlyEditing`（1）, `chatSessionCurrentlyEditingInput`（1）, `inCompositeEditor`（1）, `editorHasDocumentSelectionFormattingProvider`（1）, `editorHasRenameProvider`（1）, `webviewFindWidgetVisible`（1）, `webviewFindWidgetEnabled`（1）, `cancellableOperation`（1）, `inWelcome`（1）, `replaceInputFocussed`（1）, `messageVisible`（1）, `replaceInputBoxFocus`（1）, `accessibleViewHasAssignedKeybindings`（1）, `accessibleViewHasUnassignedKeybindings`（1）, `resource`（1）, `chatInputHasFocus`（1）, `notebookEditable`（1）, `explorerViewletFocus`（1）, `keybindingsSearchHasValue`（1）, `listHasSelectionOrFocus`（1）, `treeFindOpen`（1）, `treeElementHasParent`（1）, `treeElementHasChild`（1）, `problemsVisibility`（1）, `relatedInformationFocus`（1）, `searchState`（1）, `fileMatchOrFolderMatchWithResourceFocus`（1）, `firstMatchFocus`（1）, `matchFocus`（1）, `folderMatchWithResourceFocus`（1）, `inSettingsJSONEditor`（1）, `settingsTocRowFocus`（1）, `emptyWorkspaceSupport`（1）, `inDiffEditor`（1）, `isMacNative`（1）, `remoteFileDialogVisible`（1）, `sideBySideEditorActive`（1）, `activeEditorCanSplitInGroup`（1）, `isIOS`（1）, `editorPartMaximizedEditorGroup`（1）, `editorPartMultipleEditorGroups`（1）, `isAuxiliaryWindowFocusedContext`（1）, `workbench.panel.markers.view.active`（1）, `workbench.explorer.openEditorsView.active`（1）, `viewContainer.workbench.view.explorer.enabled`（1）, `workbench.view.search.active`（1）, `neverMatch`（1）, `settingFirstRowFocus`（1）, `explorerResourceCut`（1）, `notificationCenterVisible`（1）, `isDevelopment`（1）, `editorLangId`（1）, `activeCustomEditorId`（1）, `resourceLangId`（1）, `comparingMovedCode`（1）
+`editorTextFocus`（72）, `inQuickInput`（64）, `quickInputType`（60）, `textInputFocus`（59）, `inputFocus`（58）, `editorFocus`（39）, `listFocus`（36）, `treestickyScrollFocused`（36）, `editorReadonly`（23）, `foldingEnabled`（22）, `searchViewletVisible`（17）, `foldersViewVisible`（16）, `inSearchEditor`（15）, `filesExplorerFocus`（15）, `breadcrumbsVisible`（14）, `notificationFocus`（13）, `inQuickOpen`（13）, `accessibilityModeEnabled`（12）, `editorHoverFocused`（12）, `breadcrumbsActive`（12）, `inKeybindings`（12）, `inReferenceSearchEditor`（11）, `referenceSearchVisible`（11）, `activeEditor`（11）, `focusedView`（10）, `navigableContainerFocused`（10）, `notificationToastsVisible`（9）, `accessibilityHelpIsShown`（9）, `suggestWidgetVisible`（9）, `inSettingsEditor`（8）, `listScrollAtBoundary`（8）, `findWidgetVisible`（7）, `statusBarFocused`（7）, `editorColumnSelection`（6）, `accessibleViewIsShown`（6）, `accessibleViewContainsCodeBlocks`（6）, `accessibleViewCurrentProviderId`（6）, `searchViewletFocus`（6）, `replaceActive`（6）, `isInEmbeddedEditor`（5）, `editorHasDefinitionProvider`（5）, `inSettingsSearch`（5）, `fileMatchOrMatchFocus`（5）, `keybindingFocus`（5）, `isNotebookMultiSelect`（5）, `isEditableItem`（5）, `isSessionsWindow`（5）, `editorHasSelection`（4）, `editorHasMultipleSelections`（4）, `stickyScrollFocused`（4）, `isWindows`（4）, `callHierarchyVisible`（4）, `typeHierarchyVisible`（4）, `historyNavigationWidgetFocus`（4）, `whenFocus`（4）, `notebookMultiSelectCursorState`（4）, `inputBoxFocus`（4）, `searchInputBoxFocus`（4）, `accessibleViewGoToSymbolSupported`（4）, `explorerViewletCompressedFocus`（4）, `cursorAtEndOfQuickInputBox`（4）, `inFilesPicker`（4）, `treeElementCanCollapse`（3）, `treeElementCanExpand`（3）, `explorerResourceIsFolder`（3）, `inKeybindingsSearch`（3）, `listSupportsMultiselect`（3）, `problemFocus`（3）, `hasSearchResult`（3）, `settingRowFocus`（3）, `notebookEditorFocused`（3）, `openFolderWorkspaceSupport`（3）, `explorerResourceReadonly`（3）, `explorerResourceIsRoot`（3）, `editorTabMovesFocus`（2）, `inChatInput`（2）, `editorHoverVisible`（2）, `editorIsOpen`（2）, `selectionAnchorSet`（2）, `editorHasDocumentFormattingProvider`（2）, `editorHasImplementationProvider`（2）, `editorHasReferenceProvider`（2）, `findInputFocussed`（2）, `isWeb`（2）, `webviewFindWidgetFocused`（2）, `hasWordHighlights`（2）, `dropWidgetVisible`（2）, `pasteWidgetVisible`（2）, `hasSymbols`（2）, `textCompareEditorActive`（2）, `quickDiffDecorationCount`（2）, `markersNavigationVisible`（2）, `LinkedEditingInputVisible`（2）, `breadcrumbsPossible`（2）, `accessibleViewVerbosityEnabled`（2）, `accessibleViewSupportsNavigation`（2）, `editorHasCallHierarchyProvider`（2）, `callHierarchyDirection`（2）, `typeHierarchyDirection`（2）, `historyNavigationForwardsEnabled`（2）, `historyNavigationBackwardsEnabled`（2）, `listSupportsFind`（2）, `problemsFilterFocus`（2）, `fileMatchFocus`（2）, `folderMatchFocus`（2）, `workbenchState`（2）, `activeEditorGroupEmpty`（2）, `multipleEditorGroups`（2）, `textCompareEditorVisible`（2）, `canNavigateBack`（2）, `canNavigateForward`（2）, `activeEditorIsPinned`（2）, `auxiliaryBarMaximized`（2）, `view`（2）, `explorerResourceMoveableToTrash`（2）, `explorerViewletCompressedFirstFocus`（2）, `explorerViewletCompressedLastFocus`（2）, `inEditorsPicker`（2）, `inRecentFilesPicker`（2）, `inViewsPicker`（2）, `reference-list.hasResult`（2）, `references-view.canNavigate`（2）, `terminalFocus`（2）, `inZenMode`（1）, `chatSessionCurrentlyEditing`（1）, `chatSessionCurrentlyEditingInput`（1）, `inCompositeEditor`（1）, `editorHasDocumentSelectionFormattingProvider`（1）, `editorHasRenameProvider`（1）, `webviewFindWidgetVisible`（1）, `webviewFindWidgetEnabled`（1）, `cancellableOperation`（1）, `inWelcome`（1）, `replaceInputFocussed`（1）, `messageVisible`（1）, `replaceInputBoxFocus`（1）, `accessibleViewHasAssignedKeybindings`（1）, `accessibleViewHasUnassignedKeybindings`（1）, `resource`（1）, `chatInputHasFocus`（1）, `notebookEditable`（1）, `explorerViewletFocus`（1）, `keybindingsSearchHasValue`（1）, `listHasSelectionOrFocus`（1）, `treeFindOpen`（1）, `treeElementHasParent`（1）, `treeElementHasChild`（1）, `problemsVisibility`（1）, `relatedInformationFocus`（1）, `searchState`（1）, `fileMatchOrFolderMatchWithResourceFocus`（1）, `firstMatchFocus`（1）, `matchFocus`（1）, `folderMatchWithResourceFocus`（1）, `inSettingsJSONEditor`（1）, `settingsTocRowFocus`（1）, `emptyWorkspaceSupport`（1）, `inDiffEditor`（1）, `isMacNative`（1）, `remoteFileDialogVisible`（1）, `sideBySideEditorActive`（1）, `activeEditorCanSplitInGroup`（1）, `isIOS`（1）, `editorPartMaximizedEditorGroup`（1）, `editorPartMultipleEditorGroups`（1）, `isAuxiliaryWindowFocusedContext`（1）, `workbench.panel.markers.view.active`（1）, `workbench.explorer.openEditorsView.active`（1）, `viewContainer.workbench.view.explorer.enabled`（1）, `workbench.view.search.active`（1）, `neverMatch`（1）, `settingFirstRowFocus`（1）, `explorerResourceCut`（1）, `notificationCenterVisible`（1）, `isDevelopment`（1）, `editorLangId`（1）, `activeCustomEditorId`（1）, `resourceLangId`（1）, `comparingMovedCode`（1）
 
 ## 7. 附录：没有默认键位、但需要实现的 VS Code 命令
 
