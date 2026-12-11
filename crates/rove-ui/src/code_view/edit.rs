@@ -493,6 +493,7 @@ impl CodeView {
     ) {
         self.smart_selection = None;
         self.text = Some(after);
+        self.update_git_diff_text(cx);
         // #53：任何编辑都让“这对括号是编辑器补的”失效（自动闭合自己在编辑之后重新记）。
         self.auto_closed.clear();
         let mut lines_moved = false;

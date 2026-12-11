@@ -149,7 +149,17 @@ impl ExplorerView {
         self.rebuild_branch_tree(cx);
     }
 
+    pub(super) fn leave_branch_mode(&mut self) {
+        let filter = &mut self.branch_filter;
+        filter.enabled = false;
+        filter.generation = filter.generation.wrapping_add(1);
+        filter.busy = false;
+        filter.picker = None;
+        self.render.borrow_mut().changes.clear();
+    }
+
     fn toggle_branch(&mut self, cx: &mut Context<Self>) {
+        self.worktree_only = false;
         let filter = &mut self.branch_filter;
         filter.enabled = !filter.enabled;
         if filter.enabled {

@@ -41,7 +41,7 @@ pub(super) struct Branch {
     net: Changes,
 }
 
-pub(super) fn workspace_repository(root: &Path) -> Result<(Repository, PathBuf), git2::Error> {
+pub(crate) fn workspace_repository(root: &Path) -> Result<(Repository, PathBuf), git2::Error> {
     let repo = Repository::discover(root)?;
     let workdir = repo
         .workdir()

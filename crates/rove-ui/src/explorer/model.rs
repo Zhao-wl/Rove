@@ -324,7 +324,7 @@ pub struct ExplorerSource {
     settings: ExplorerSettings,
     strings: Arc<dyn Strings>,
     shared: Mutex<Shared>,
-    branch_entries: Option<BranchEntries>,
+    branch_entries: Option<Arc<BranchEntries>>,
 }
 
 impl ExplorerSource {
@@ -342,7 +342,7 @@ impl ExplorerSource {
         }
     }
 
-    pub(super) fn with_branch_entries(mut self, entries: Option<BranchEntries>) -> Self {
+    pub(super) fn with_branch_entries(mut self, entries: Option<Arc<BranchEntries>>) -> Self {
         self.branch_entries = entries;
         self
     }

@@ -593,7 +593,14 @@ impl CodeView {
                 let h = (((rows.end - rows.start) as f64 * row_height) as f32).max(2.0);
                 let rect = Bounds::new(
                     point(panel.bounds.origin.x, panel.bounds.origin.y + px(y)),
-                    size(panel.bounds.size.width, px(h)),
+                    size(
+                        if kind.git_gutter().is_some() {
+                            px(3.)
+                        } else {
+                            panel.bounds.size.width
+                        },
+                        px(h),
+                    ),
                 );
                 window.paint_quad(fill(rect, hsla(color)));
             }
@@ -659,7 +666,7 @@ impl CodeView {
         (o.columns as f32).min((width * 0.23).floor())
     }
 
-    fn minimap_color(&self, key: &str) -> Option<Color> {
+    pub(super) fn minimap_color(&self, key: &str) -> Option<Color> {
         self.services.theme.color(key).ok().flatten()
     }
 
