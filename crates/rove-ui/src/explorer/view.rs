@@ -37,9 +37,12 @@ use rove_config::Settings;
 use rove_i18n::{Message, Strings};
 use rove_theme::{file_icons::IconTarget, Theme, ThemeKind};
 use rove_workspace::{FileEvent, Workspace};
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
-use super::branch_history::{Change, Changes};
+use super::{
+    branch_history::{Change, Changes},
+    worktree_status::{self, Statuses},
+};
 #[path = "branch_view.rs"]
 mod branch_view;
 mod file_menu;
@@ -110,11 +113,24 @@ struct RenderState {
     name_edit: Option<name_edit::NameEdit>,
     cut_paths: std::collections::BTreeSet<String>,
     changes: Changes,
+    worktree_statuses: Arc<Statuses>,
+    showing_branch: bool,
     providers: Vec<Arc<dyn DecorationProvider>>,
     badges: bool,
     colors: bool,
     /// 紧凑文件夹行当前聚焦的段：(行 ID, 段下标)。
     segment: Option<(Arc<str>, usize)>,
+}
+
+impl RenderState {
+    fn worktree_status(&self, path: &str) -> Option<worktree_status::Status> {
+        if self.showing_branch || self.worktree_statuses.is_empty() {
+            return None;
+        }
+        self.worktree_statuses
+            .get(&rove_workspace::fold_key(path))
+            .copied()
+    }
 }
 
 pub struct ExplorerView {
@@ -136,6 +152,7 @@ pub struct ExplorerView {
     render: Rc<RefCell<RenderState>>,
     source: Option<Arc<ExplorerSource>>,
     workspace: Option<Arc<dyn Workspace>>,
+    worktree_task: Option<gpui::Task<()>>,
     settings: ExplorerSettings,
     strings: Arc<dyn Strings>,
     problems: Arc<ProblemDecorations>,
@@ -219,6 +236,9 @@ fn row_renderer(state: Rc<RefCell<RenderState>>, theme: Arc<dyn Theme>) -> RowRe
             .last()
             .and_then(|p| WorkspacePath::new(p).ok())
             .and_then(|p| decorate(&state.providers, &p, is_dir));
+        let worktree_status = (!is_dir)
+            .then(|| state.worktree_status(&row.id.0))
+            .flatten();
         let cut_color = paths
             .iter()
             .any(|path| state.cut_paths.contains(&rove_workspace::fold_key(path)))
@@ -237,6 +257,11 @@ fn row_renderer(state: Rc<RefCell<RenderState>>, theme: Arc<dyn Theme>) -> RowRe
                     },
                 )
             });
+        let name_color = name_color.or_else(|| {
+            worktree_status
+                .filter(|_| state.colors)
+                .and_then(|status| color_of(&*theme, status.color_key()))
+        });
         let mut left = div()
             .flex()
             .items_center()
@@ -355,8 +380,56 @@ fn row_renderer(state: Rc<RefCell<RenderState>>, theme: Arc<dyn Theme>) -> RowRe
                     .child(change.badge()),
             );
         }
+        if let Some(status) = worktree_status.filter(|_| state.badges) {
+            let text = ctx
+                .strings
+                .text(&Message::key(status.message_key()))
+                .unwrap_or_default();
+            let background = color_of(&*theme, "editorWidget.background");
+            let foreground = color_of(&*theme, "editorWidget.foreground");
+            let border = color_of(&*theme, "editorWidget.border");
+            el = el.child(
+                div()
+                    .id("git-worktree-status")
+                    .pl(px(6.))
+                    .flex_shrink_0()
+                    .text_color(color_of(&*theme, status.color_key()).unwrap_or_else(gpui::white))
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| GitStatusTooltip {
+                            text: text.clone().into(),
+                            background,
+                            foreground,
+                            border,
+                        })
+                        .into()
+                    })
+                    .child(status.badge()),
+            );
+        }
         el.into_any_element()
     })
+}
+
+struct GitStatusTooltip {
+    text: SharedString,
+    background: Option<Hsla>,
+    foreground: Option<Hsla>,
+    border: Option<Hsla>,
+}
+
+impl Render for GitStatusTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .bg(self.background.unwrap_or_else(gpui::black))
+            .text_color(self.foreground.unwrap_or_else(gpui::white))
+            .when_some(self.border, |div, border| {
+                div.border_1().border_color(border)
+            })
+            .child(self.text.clone())
+    }
 }
 
 impl ExplorerView {
@@ -371,6 +444,8 @@ impl ExplorerView {
             name_edit: None,
             cut_paths: std::collections::BTreeSet::new(),
             changes: Changes::new(),
+            worktree_statuses: Arc::default(),
+            showing_branch: false,
             file_icons: FileIcons::default(),
             theme_kind: ThemeKind::Dark,
             providers: Vec::new(),
@@ -427,6 +502,7 @@ impl ExplorerView {
             render,
             source: None,
             workspace: None,
+            worktree_task: None,
             settings: explorer,
             strings,
             problems: Arc::new(ProblemDecorations::default()),
@@ -488,6 +564,15 @@ impl ExplorerView {
     /// 展开状态、选中与焦点按路径保留。
     pub fn set_workspace(&mut self, workspace: Option<Arc<dyn Workspace>>, cx: &mut Context<Self>) {
         let expanded = self.expanded_paths(cx);
+        let workspace_changed = match (&self.workspace, &workspace) {
+            (Some(current), Some(next)) => !Arc::ptr_eq(current, next),
+            (None, None) => false,
+            _ => true,
+        };
+        if workspace_changed {
+            self.restart_worktree_status(workspace.clone(), cx);
+        }
+        self.render.borrow_mut().showing_branch = self.branch_filter.enabled;
         let Some(workspace) = workspace else {
             self.source = None;
             self.workspace = None;
@@ -540,6 +625,69 @@ impl ExplorerView {
             cx.notify();
         });
         cx.notify();
+    }
+
+    fn restart_worktree_status(
+        &mut self,
+        workspace: Option<Arc<dyn Workspace>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.worktree_task = None;
+        self.render.borrow_mut().worktree_statuses = Arc::default();
+        let (Some(workspace), Some(folder)) = (workspace, self.operations_folder.as_ref()) else {
+            return;
+        };
+        let root = folder.root().to_owned();
+        let executor = cx.background_executor().clone();
+        let timer = executor.clone();
+        let (send, receive) = async_channel::bounded(1);
+        let worker = executor.spawn(async move {
+            let Ok(mut reader) = worktree_status::Reader::open(root) else {
+                return;
+            };
+            let mut published = Arc::new(Statuses::new());
+            loop {
+                if let Ok(Some(statuses)) = reader.refresh(&*workspace) {
+                    if *published != statuses {
+                        published = Arc::new(statuses);
+                        if send.send(published.clone()).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+                // Git metadata lives outside the workspace file watcher (including linked worktrees).
+                timer.timer(Duration::from_secs(1)).await;
+            }
+        });
+        self.worktree_task = Some(cx.spawn(async move |this, cx| {
+            let _worker = worker;
+            while let Ok(statuses) = receive.recv().await {
+                if this
+                    .update(cx, |view, cx| {
+                        let showing_branch = {
+                            let mut state = view.render.borrow_mut();
+                            state.worktree_statuses = statuses;
+                            state.showing_branch
+                        };
+                        if !showing_branch {
+                            view.list.update(cx, |_, cx| cx.notify());
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn worktree_badge(&self, path: &str) -> Option<(&'static str, &'static str)> {
+        let state = self.render.borrow();
+        state
+            .worktree_status(path)
+            .filter(|_| state.badges)
+            .map(|status| (status.badge(), status.message_key()))
     }
 
     /// 设置变化：排序、紧凑文件夹等影响数据的设置重建树，徽标与颜色只影响绘制。

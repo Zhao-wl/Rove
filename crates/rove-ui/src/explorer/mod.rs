@@ -34,3 +34,4 @@ pub mod view;
 
 #[cfg(test)]
 mod tests;
+mod worktree_status;
