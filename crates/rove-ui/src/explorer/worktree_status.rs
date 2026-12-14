@@ -34,17 +34,12 @@ impl Status {
         if self.deleted {
             return "D";
         }
-        match (self.staged, self.modified) {
-            (None, false) => "U",
-            (None, true) => "M",
-            (Some(change), _) => change.badge(),
-        }
+        self.staged.unwrap_or(Change::Modified).badge()
     }
 
     pub fn message_key(self) -> &'static str {
         match (self.staged, self.modified) {
-            (None, false) => "explorer.git.untracked",
-            (None, true) => "explorer.git.modified",
+            (None, _) => "explorer.git.modified",
             (Some(_), false) => "explorer.git.staged",
             (Some(_), true) => "explorer.git.stagedAndModified",
         }
@@ -54,9 +49,9 @@ impl Status {
         if self.deleted {
             return "list.errorForeground";
         }
-        match (self.staged, self.modified) {
-            (Some(Change::Deleted), _) => "list.errorForeground",
-            (Some(Change::Modified), _) | (None, true) => "list.warningForeground",
+        match self.staged {
+            Some(Change::Deleted) => "list.errorForeground",
+            Some(Change::Modified) | None => "list.warningForeground",
             _ => "list.highlightForeground",
         }
     }
@@ -155,8 +150,6 @@ impl Reader {
             }
         }
 
-        // Use the workspace's file snapshot for untracked entries. libgit2 workdir status
-        // would walk the filesystem and consult Git's ignore rules.
         let files = workspace
             .files(0..usize::MAX)
             .map_err(|_| git2::Error::from_str("cannot get workspace files"))?;
@@ -175,19 +168,13 @@ impl Reader {
             let path = self.prefix.join(name);
             visible.insert(key.clone());
             let staged = staged.get(&key).map(|(_, change)| *change);
-            let Some(entry) = index.get_path(&path, 0) else {
-                statuses.insert(
-                    file.path.clone(),
-                    Status {
-                        staged,
-                        modified: false,
-                        deleted: false,
-                    },
-                );
-                continue;
-            };
-            // Gitlinks and symlinks have their own index representation.
-            if !matches!(entry.mode, 0o100644 | 0o100755) {
+            // Without Git ignore rules we cannot distinguish a new file from ignored
+            // output. Keep explicit index changes (including staged deletions), but
+            // compare worktree contents only for regular tracked files.
+            let Some(entry) = index
+                .get_path(&path, 0)
+                .filter(|entry| matches!(entry.mode, 0o100644 | 0o100755))
+            else {
                 if staged.is_some() {
                     statuses.insert(
                         file.path.clone(),
@@ -199,7 +186,7 @@ impl Reader {
                     );
                 }
                 continue;
-            }
+            };
             let absolute = self.root.join(name);
             let modified = match FileStamp::read(&absolute) {
                 Ok(stamp)

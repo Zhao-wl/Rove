@@ -107,6 +107,7 @@ fn check_branch_menu_filters(cx: &mut TestAppContext, base_branch: &str) {
         ],
     );
     std::fs::write(fixture.path("working.txt"), "untracked").unwrap();
+    std::fs::write(fixture.path("modified.txt"), "local edit").unwrap();
     let (view, cx) = fixture.open(cx);
     let click = |cx: &mut VisualTestContext, selector: &'static str| {
         cx.update(|window, _| window.refresh());
@@ -124,10 +125,10 @@ fn check_branch_menu_filters(cx: &mut TestAppContext, base_branch: &str) {
     );
     let local_badge = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, cx| {
-            view.explorer.read(cx).worktree_badge("working.txt")
+            view.explorer.read(cx).worktree_badge("modified.txt")
         })
     };
-    assert_eq!(local_badge(cx), Some(("U", "explorer.git.untracked")));
+    assert_eq!(local_badge(cx), Some(("M", "explorer.git.modified")));
     click(cx, "explorer-branch-filter");
     click(cx, "explorer-branch-toggle");
     assert_eq!(
@@ -200,10 +201,8 @@ fn explorer_worktree_status_tracks_the_index_and_worktree_separately(cx: &mut Te
     };
     refresh(cx);
     assert_eq!(badge(cx, "file.txt"), Some(("M", "explorer.git.modified")));
-    assert_eq!(
-        badge(cx, "ignored.txt"),
-        Some(("U", "explorer.git.untracked"))
-    );
+    assert!(rows(&view, cx).iter().any(|name| name == "ignored.txt"));
+    assert_eq!(badge(cx, "ignored.txt"), None);
     assert_eq!(badge(cx, "hidden.txt"), None);
     assert_eq!(badge(cx, "tracked-crlf.txt"), None);
 
@@ -381,6 +380,61 @@ fn explorer_local_changes_mark_ancestors_and_editor_lines(cx: &mut TestAppContex
     }
 }
 
+#[gpui::test]
+fn explorer_worktree_subfolder_marks_only_indexed_changes(cx: &mut TestAppContext) {
+    let fixture = Fixture::new(
+        "{}",
+        &[
+            "client/Cache/Nested/temp.txt",
+            "client/new.txt",
+            "client/clean.txt",
+        ],
+    );
+    let repo = git2::Repository::init(fixture.folder.path()).unwrap();
+    branch_commit(
+        &repo,
+        "Alice",
+        "base",
+        &[
+            ("client/clean.txt", Some("clean")),
+            (".gitignore", Some("client/Cache/\n")),
+        ],
+    );
+    let (view, cx) = fixture.open_at(fixture.path("client"), cx);
+    let refresh = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+    };
+    let badge = |cx: &mut VisualTestContext, path| {
+        view.read_with(cx, |view, cx| view.explorer.read(cx).worktree_badge(path))
+    };
+    let cache_marked = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            view.explorer.read(cx).worktree_folder_marked("Cache")
+        })
+    };
+    refresh(cx);
+    assert!(rows(&view, cx).iter().any(|name| name == "new.txt"));
+    assert_eq!(badge(cx, "new.txt"), None);
+    assert_eq!(badge(cx, "Cache/Nested/temp.txt"), None);
+    assert!(!cache_marked(cx));
+
+    let mut index = repo.index().unwrap();
+    index
+        .add_path(std::path::Path::new("client/new.txt"))
+        .unwrap();
+    index.write().unwrap();
+    refresh(cx);
+    assert_eq!(badge(cx, "new.txt"), Some(("A", "explorer.git.staged")));
+    assert!(!cache_marked(cx));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let filter = cx.debug_bounds("explorer-local-changes").unwrap();
+    cx.simulate_click(filter.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(rows(&view, cx), ["new.txt"]);
+}
+
 struct Fixture {
     user: tempfile::TempDir,
     folder: tempfile::TempDir,
@@ -414,7 +468,14 @@ impl Fixture {
         &self,
         cx: &'a mut TestAppContext,
     ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
-        let root: PathBuf = self.folder.path().into();
+        self.open_at(self.folder.path().into(), cx)
+    }
+
+    fn open_at<'a>(
+        &self,
+        root: PathBuf,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
         let settings: Arc<dyn Settings> = self.service.clone();
         let (view, cx) = cx.add_window_view(|_, cx| {
             Workbench::with_settings(root, Instant::now(), LayoutStore::disabled(), settings, cx)
