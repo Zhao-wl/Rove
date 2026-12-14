@@ -1204,6 +1204,7 @@ impl CodeView {
                             None => self.paint_placeholder(entry, left, y, &xs, text, window),
                         }
                         self.paint_whitespace(l, entry, &xs, left, y, window);
+                        self.paint_unicode(l, entry, &xs, left, y, window);
                         if l.fold == Some(true) {
                             self.paint_fold_placeholder(&xs, left, y, window);
                         }
@@ -1622,6 +1623,52 @@ impl CodeView {
                 top + lh * 0.5
             };
             window.paint_quad(fill(dpi::hline(x, hy, to - x, 1.0, scale), hsla(color)));
+        }
+    }
+
+    fn paint_unicode(
+        &self,
+        l: &PaintLine,
+        entry: &LineEntry,
+        xs: &[f32],
+        left: Pixels,
+        y: Pixels,
+        window: &mut Window,
+    ) {
+        let opts = self.options.unicode_highlight;
+        if !opts.enabled() {
+            return;
+        }
+        let Some(border) = self.palette.unicode_border else {
+            return;
+        };
+        let text = self.layout.text;
+        let min = f32::from(text.origin.x - left);
+        let max = min + f32::from(text.size.width);
+        let scale = window.scale_factor();
+        let top = f32::from(y);
+        let height = self.font.line_height;
+        let stops = entry.display.stops();
+        for i in unicode_range(&entry.display, xs, &l.disp, min, max) {
+            let Some(cluster) = entry
+                .source
+                .get(stops[i].src as usize..stops[i + 1].src as usize)
+            else {
+                continue;
+            };
+            if opts.first(cluster).is_none() {
+                continue;
+            }
+            let x = f32::from(left) + xs[i];
+            let width = (xs[i + 1] - xs[i]).max(self.font.cell_width * 0.5);
+            for edge in [
+                dpi::hline(x, top, width, 1., scale),
+                dpi::hline(x, top + height - dpi::hairline(scale), width, 1., scale),
+                dpi::vline(x, top, height, scale),
+                dpi::vline(x + width, top, height, scale),
+            ] {
+                window.paint_quad(fill(edge, hsla(border)));
+            }
         }
     }
 
@@ -2314,5 +2361,76 @@ mod tests {
         map.set_folds(FoldMap::new([(0, 2)], 12));
         assert_eq!(map.to_doc(first), (2, 0));
         assert!(!recorded.matches_start(first, map.to_doc(first), y));
+    }
+}
+
+/// 先按屏幕范围二分，再取软换行分段的交集。左侧保留一个跨界字素。
+fn unicode_range(
+    display: &DisplayLine,
+    xs: &[f32],
+    disp: &std::ops::Range<u32>,
+    min: f32,
+    max: f32,
+) -> std::ops::Range<usize> {
+    let stops = display.stops();
+    let start = xs
+        .partition_point(|x| *x < min)
+        .saturating_sub(1)
+        .max(stops.partition_point(|s| s.disp < disp.start));
+    let end = xs
+        .partition_point(|x| *x < max)
+        .min(stops.partition_point(|s| s.disp < disp.end))
+        .min(stops.len().min(xs.len()).saturating_sub(1));
+    start.min(end)..end
+}
+
+#[cfg(test)]
+mod unicode_tests {
+    use super::*;
+    #[test]
+    fn unicode_long_line_is_clipped_to_visible_wrap_segment() {
+        let text = "a".repeat(500_000);
+        let display = DisplayLine::build(&text, 4, None);
+        let xs = display.monospace_xs(8., 0.);
+        let range = unicode_range(&display, &xs, &(0..u32::MAX), 3_200_000., 3_200_800.);
+        assert_eq!(range, 399999..400100);
+        // 对照同一行逐簇分类与按屏幕裁剪后分类，不用计时结果作断言。
+        let opts = rove_syntax::unicode_highlight::Options {
+            invisible: true,
+            ambiguous: true,
+            terminators: true,
+        };
+        let stops = display.stops();
+        let count = |indices: std::ops::Range<usize>| {
+            indices
+                .filter(|&i| {
+                    let cluster = &text[stops[i].src as usize..stops[i + 1].src as usize];
+                    opts.first(std::hint::black_box(cluster)).is_some()
+                })
+                .count()
+        };
+        let start = Instant::now();
+        let full = count(0..stops.len() - 1);
+        let elapsed = start.elapsed();
+        let start = Instant::now();
+        let visible = count(unicode_range(
+            &display,
+            &xs,
+            &(0..u32::MAX),
+            3_200_000.,
+            3_200_800.,
+        ));
+        let clipped = start.elapsed();
+        assert_eq!((full, visible), (0, 0));
+        eprintln!(
+            "unicode viewport: full={} {elapsed:?}, clipped={} {clipped:?}",
+            stops.len() - 1,
+            range.len()
+        );
+        assert_eq!(
+            unicode_range(&display, &xs, &(400050..400070), 3_200_000., 3_200_800.),
+            400050..400070
+        );
+        assert!(unicode_range(&display, &xs, &(10..30), 3_200_000., 3_200_800.).is_empty());
     }
 }

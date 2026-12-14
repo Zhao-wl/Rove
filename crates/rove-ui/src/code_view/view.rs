@@ -2032,6 +2032,26 @@ impl CodeView {
             .unwrap_or(self.options.stop_rendering_line_after)
     }
 
+    /// 只检查已缓存的光标字素，不能在状态栏绘制时读取 mmap 或重新获取整行。
+    pub(crate) fn unicode_at(
+        &self,
+        p: Position,
+    ) -> Option<(char, rove_syntax::unicode_highlight::Kind)> {
+        let opts = self.options.unicode_highlight;
+        if !opts.enabled() {
+            return None;
+        }
+        let entry = self.lines.peek(&p.line.0)?;
+        let stops = entry.display.stops();
+        let column = u32::try_from(p.column.0).ok()?;
+        let i = entry.display.stop_index_for_source(column);
+        let end = stops.get(i + 1)?.src;
+        if column >= end {
+            return None;
+        }
+        opts.first(entry.source.get(stops[i].src as usize..end as usize)?)
+    }
+
     /// 已准备（可绘制）的某行源文本；行尚未进入缓存时为 `None`。供测试与 #20 断言使用。
     pub fn painted_text(&self, line: u64) -> Option<Arc<str>> {
         self.lines.peek(&line).map(|e| e.source.clone())
