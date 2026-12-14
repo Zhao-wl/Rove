@@ -115,6 +115,16 @@ const COMMANDS: &[(&str, &str, Option<&str>)] = &[
         Some("view"),
     ),
     (
+        "workbench.action.toggleAuxiliaryBar",
+        "切换辅助侧边栏可见性",
+        Some("view"),
+    ),
+    (
+        "workbench.action.focusAuxiliaryBar",
+        "聚焦到辅助侧边栏",
+        Some("view"),
+    ),
+    (
         "workbench.action.focusSideBar",
         "聚焦到主侧边栏",
         Some("view"),
@@ -564,6 +574,13 @@ const MENU_ITEMS: &[(MenuId, &str, i32, &str, &str)] = &[
         10,
         "workbench.action.toggleSidebarVisibility",
         "menu.toggleSidebar",
+    ),
+    (
+        MenuId::View,
+        "4_appearance",
+        15,
+        "workbench.action.toggleAuxiliaryBar",
+        "menu.toggleAuxiliary",
     ),
     (
         MenuId::View,
@@ -1211,6 +1228,8 @@ const STRINGS: &[(&str, &str)] = &[
     ("menu.search", "搜索"),
     ("menu.problems", "问题"),
     ("menu.toggleSidebar", "主侧边栏"),
+    ("menu.toggleAuxiliary", "辅助侧边栏"),
+    ("layout.toggleAuxiliary", "切换辅助侧边栏 ({key})"),
     ("menu.toggleSidebarPosition", "切换主侧边栏位置"),
     ("menu.toggleStatusBar", "状态栏"),
     ("menu.togglePanel", "面板"),

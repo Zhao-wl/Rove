@@ -1037,7 +1037,9 @@ impl Workbench {
             }
             reg::OUTLINE_FOCUS => {
                 self.shell.layout.collapsed_sections.remove(OUTLINE_VIEW);
-                if !self.shell.layout.sidebar_visible {
+                if !self.shell.layout.sidebar_visible
+                    && self.shell.auxiliary_width(window).is_none()
+                {
                     shell::view::run_command(
                         self,
                         "workbench.action.toggleSidebarVisibility",

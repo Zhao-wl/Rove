@@ -104,6 +104,7 @@ impl Shell {
             tabs,
         });
         self.layout.sidebar_visible = false;
+        self.layout.auxiliary_visible = false;
         self.layout.panel_visible = false;
         self.feedback
             .set_zen_silent(self.setting_bool("zenMode.silentNotifications"));
