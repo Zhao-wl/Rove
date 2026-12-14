@@ -257,13 +257,13 @@ impl Workbench {
         let message = if overwrites > 0 {
             "explorer.paste.replace"
         } else if drop {
-            if count == 1 {
+            if self.locale == crate::skeleton::locale::Locale::English && count == 1 {
                 "explorer.drop.confirm.single"
             } else {
                 "explorer.drop.confirm"
             }
         } else {
-            if count == 1 {
+            if self.locale == crate::skeleton::locale::Locale::English && count == 1 {
                 "explorer.paste.native.single"
             } else {
                 "explorer.paste.native"
