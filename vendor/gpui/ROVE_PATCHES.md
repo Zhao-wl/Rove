@@ -282,3 +282,14 @@ platform reports mouse leave, so a tooltip can dismiss without a GPUI mouse move
 `src/platform/windows/directx_renderer.rs` 根据 DXGI 软件标志或 Microsoft Basic Render Driver 的设备 ID 选择双缓冲。硬件适配器使用三缓冲。
 窗口改变尺寸时保留创建时的缓冲数，窗口交换链和 DirectComposition 交换链都使用同一规则。
 升级 GPUI 后复核两条创建路径及窗口缩放，并用默认尺寸重跑空窗口工作集预算。
+
+## Windows Debug 着色器脱离源码目录运行（#364）
+
+Debug 在构建时通过 `include_str!` 嵌入 `shaders.hlsl`、`color_text_raster.hlsl` 和公共的
+`alpha_correction.hlsl`。启动时展开公共 include，用 `D3DCompile` 在内存中编译，保留调试信息和禁用优化标志。
+修改 HLSL 后重新运行 Cargo 构建，再启动程序。新增 include 时也要嵌入其内容并显式展开，编译器没有文件查找回调。
+Release 仍由 `build.rs` 调用 fxc 生成 `OUT_DIR/shaders_bytes.rs`，运行时直接加载字节码。
+
+升级后用独立临时源码副本 A 编译 `cargo test -p rove-ui --test minimize_restore --no-run`，
+目标目录放在 A 外。把 A 临时改名，在无源码的目录直接执行生成的测试程序，确认真实隐藏 HWND 收到
+两次最小化、还原与绘制消息并请求下一帧。恢复 A 后再跑常规测试。切勿对正在使用的工作树改名。
