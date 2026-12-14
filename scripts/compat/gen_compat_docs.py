@@ -35,7 +35,6 @@ ROVE_COMMANDS = [
 ]
 
 ROVE_SETTINGS = [
-    ("rove.locale", '"auto"', "P1", "显示语言：`auto`（只读共用用户目录的 argv.json 中的 locale，未指定时跟随系统）、`zh-cn`（简体中文）、`en`（英文）"),
     ("rove.explorer.hideMetaFiles", "true", "P0", "在资源管理器中隐藏扩展名为 `.meta` 的文件。关闭此项可显示这些文件。"),
     ("rove.largeFile.threshold", "67108864", "P0", "超大文件（只读、内存映射）的阈值，单位字节，默认 64 MB（UX_SPEC §3.1）"),
     ("rove.files.extraExclude", "{\"**/Library\": true, \"**/Temp\": true, \"**/obj\": true, \"**/Logs\": true}", "P0", "附加的排除规则，与 `files.exclude` 合并生效（FEATURES §13 规则 5）"),
@@ -47,7 +46,7 @@ ROVE_SETTINGS = [
     ("rove.markdown.allowRemoteResources", "false", "P0", "旧版兼容键，预览始终拦截远程资源（UX_SPEC §4.3）"),
     ("rove.contextBasket.referenceTemplate", "\"@{path} (lines {start}-{end})\"", "P1", "“复制为引用”的格式（UX_SPEC §5.3）"),
     ("rove.contextBasket.contextLines", "3", "P1", "从速览或搜索结果加入时，额外带上的前后行数（UX_SPEC §5.1）"),
-    ("rove.locale", "\"auto\"", "P1", "界面语言：`auto`（跟随系统）、`zh-cn`、`en`。只读参考共用用户目录下 `argv.json` 的 `locale`，从不写入它"),
+    ("rove.locale", "\"auto\"", "P1", "界面语言：`auto`（先只读参考共用用户目录下 `argv.json` 的 `locale`，再跟随系统）、`zh-cn`（简体中文）、`en`（英文）"),
     ("rove.contextBasket.clearAfterCopy", "false", "P1", "复制后是否清空篮子（UX_SPEC §5.3）"),
     ("rove.update.mode", "\"default\"", "P0", "自动更新：`none`（从不联网）/ `manual`（只在「检查更新」命令时检查）/ `start`（启动时检查一次，确认后下载）/ `default`（启动后延迟检查、之后每 6 小时一次、有新版本时后台下载）。键名带 `rove.` 前缀，避免与共用 settings.json 中 VS Code 的 `update.mode` 冲突；这是全程序唯一的网络出口（PROJECT_CHARTER §2.1）"),
 ]
