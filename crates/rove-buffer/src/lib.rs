@@ -46,3 +46,6 @@ pub mod save;
 
 // #50 热退出与崩溃恢复：持续备份、启动恢复、退出标记与本地崩溃日志。
 pub mod hotexit;
+
+// #432 只读行比较与两侧坐标映射。
+pub mod diff;
