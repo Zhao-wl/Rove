@@ -514,6 +514,13 @@ impl Workbench {
         let mut header = div()
             .id(id("editor-tab", group, tab_id))
             .debug_selector(move || format!("editor-tab-{}-{tab_id}", group.0))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |v, _, _, cx| {
+                    v.close_tab_checked(group, tab_id, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .flex()
             .items_center()
             .gap_1()
