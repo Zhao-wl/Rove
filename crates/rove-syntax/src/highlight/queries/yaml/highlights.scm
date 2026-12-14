@@ -41,3 +41,6 @@
 "}" @punctuation.definition.mapping.end.yaml
 (flow_mapping "," @punctuation.separator.mapping.yaml)
 (flow_sequence "," @punctuation.separator.sequence.yaml)
+
+; 外层解析失败时，只保留解析器仍能辨认的序列项。
+(ERROR (block_sequence_item) @meta.block.sequence.yaml)
