@@ -17,6 +17,7 @@ use std::sync::Arc;
 pub const EXPLORER: &str = "workbench.view.explorer";
 pub const SEARCH: &str = "workbench.view.search";
 pub const FILE_VIEW: &str = "workbench.explorer.fileView";
+pub const BOOKMARKS: &str = "rove.view.bookmarks";
 pub const PROBLEMS: &str = "workbench.panel.markers";
 pub const STATUS_PROBLEMS: &str = "status.problems";
 pub const STATUS_NOTIFICATIONS: &str = "status.notifications";
@@ -67,6 +68,15 @@ pub fn register_contributions(r: &mut ContributionRegistry) -> Result<()> {
             Some("warning"),
             Some("workbench.actions.view.problems"),
             PROBLEMS,
+        ),
+        (
+            BOOKMARKS,
+            "bookmarks.title",
+            Placement::Panel,
+            40,
+            None,
+            Some("rove.bookmarks.show"),
+            BOOKMARKS,
         ),
         (
             STATUS_PROBLEMS,
@@ -189,6 +199,10 @@ const COMMANDS: &[(&str, &str, Option<&str>)] = &[
     ),
     ("workbench.view.explorer", "显示资源管理器", Some("view")),
     ("workbench.view.search", "显示搜索", Some("view")),
+    ("rove.bookmarks.toggle", "切换行书签", Some("view")),
+    ("rove.bookmarks.next", "转到下一条书签", Some("view")),
+    ("rove.bookmarks.previous", "转到上一条书签", Some("view")),
+    ("rove.bookmarks.show", "显示书签与分组", Some("view")),
     ("workbench.action.findInFiles", "在文件中查找", Some("view")),
     ("workbench.action.zoomIn", "放大", Some("view")),
     ("workbench.action.zoomOut", "缩小", Some("view")),
@@ -1222,6 +1236,28 @@ const STRINGS: &[(&str, &str)] = &[
     ("view.explorer", "资源管理器"),
     ("view.search", "搜索"),
     ("view.folders", "文件夹"),
+    ("bookmarks.title", "书签"),
+    ("bookmarks.loading", "正在恢复书签…"),
+    ("bookmarks.noTarget", "没有可跳转的书签。"),
+    ("bookmarks.added", "已添加行书签。"),
+    ("bookmarks.removed", "已删除行书签。"),
+    ("bookmarks.group", "分组名称"),
+    ("bookmarks.default", "未分组"),
+    ("bookmarks.toggle", "切换当前行书签"),
+    ("bookmarks.assign", "移入分组"),
+    ("bookmarks.remove", "删除"),
+    ("bookmarks.next", "下一条"),
+    ("bookmarks.previous", "上一条"),
+    (
+        "bookmarks.empty",
+        "在编辑器中定位到一行，再选择“切换当前行书签”。",
+    ),
+    ("bookmarks.missing", "文件已删除"),
+    ("bookmarks.detached", "原行已删除"),
+    ("bookmarks.moved", "已移动"),
+    ("bookmarks.location", "{path} · 第 {line} 行"),
+    ("bookmarks.noFile", "请先打开工作区中的文本文件。"),
+    ("bookmarks.failed", "书签读写失败，请检查工作区状态目录。"),
     ("view.problems", "问题"),
     ("view.empty", "此视图中没有内容。"),
     ("problems.empty", "未在工作区检测到问题。"),
