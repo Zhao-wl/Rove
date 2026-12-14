@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 pub const EXPLORER: &str = "workbench.view.explorer";
 pub const SEARCH: &str = "workbench.view.search";
+pub const OPEN_EDITORS: &str = "workbench.explorer.openEditorsView";
 pub const FILE_VIEW: &str = "workbench.explorer.fileView";
 pub const PROBLEMS: &str = "workbench.panel.markers";
 pub const STATUS_PROBLEMS: &str = "status.problems";
@@ -47,7 +48,18 @@ pub fn register_contributions(r: &mut ContributionRegistry) -> Result<()> {
             Some("workbench.view.search"),
             CONTAINER_FACTORY,
         ),
-        // 资源管理器的小节顺序：打开的编辑器（P2）0、文件夹 10、大纲 20（UX_SPEC §1.3）。
+        // 资源管理器的小节顺序：打开的编辑器 0、文件夹 10、大纲 20（UX_SPEC §1.3）。
+        (
+            OPEN_EDITORS,
+            "view.openEditors",
+            Placement::Sidebar {
+                container: EXPLORER.into(),
+            },
+            0,
+            None,
+            None,
+            OPEN_EDITORS,
+        ),
         (
             FILE_VIEW,
             "view.folders",
@@ -1222,6 +1234,9 @@ const STRINGS: &[(&str, &str)] = &[
     ("view.explorer", "资源管理器"),
     ("view.search", "搜索"),
     ("view.folders", "文件夹"),
+    ("view.openEditors", "打开的编辑器"),
+    ("view.openEditors.group", "组 {index}"),
+    ("view.openEditors.preview", "预览"),
     ("view.problems", "问题"),
     ("view.empty", "此视图中没有内容。"),
     ("problems.empty", "未在工作区检测到问题。"),

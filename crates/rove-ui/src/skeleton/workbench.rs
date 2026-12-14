@@ -60,6 +60,19 @@ mod edit_host;
 #[cfg(test)]
 mod edit_tests;
 mod editor_panes;
+mod open_editors;
+
+#[cfg(test)]
+fn tree_row(cx: &mut gpui::VisualTestContext, i: usize) -> gpui::Point<gpui::Pixels> {
+    let tree = cx.debug_bounds("explorer-tree").expect("visible file tree");
+    tree.origin + point(px(80.), px(12. + 24. * i as f32))
+}
+
+#[cfg(test)]
+fn click_tree_row(cx: &mut gpui::VisualTestContext, i: usize) {
+    let position = tree_row(cx, i);
+    cx.simulate_click(position, gpui::Modifiers::default());
+}
 mod hotexit_host;
 #[cfg(test)]
 mod hotexit_tests;
@@ -1689,6 +1702,7 @@ impl Workbench {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .debug_selector(|| "explorer-tree".into())
             .child(self.explorer.clone())
             .into_any_element()
     }
@@ -1986,7 +2000,8 @@ impl Workbench {
 }
 
 /// 骨架装配的工厂：视图容器与状态栏条目由工作台通用绘制，文件夹小节是骨架文件树，问题面板是空状态。
-const KNOWN_FACTORIES: [&str; 11] = [
+const KNOWN_FACTORIES: [&str; 12] = [
+    crate::shell::catalog::OPEN_EDITORS,
     CONTAINER_FACTORY,
     STATUS_FACTORY,
     FILE_VIEW,
@@ -2038,6 +2053,7 @@ impl ShellHost for Workbench {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         match factory_key {
+            crate::shell::catalog::OPEN_EDITORS => Some(self.render_open_editors(cx)),
             FILE_VIEW => Some(self.render_file_tree(cx)),
             crate::context_basket::registry::SECTION => Some(self.render_basket(window, cx)),
             PROBLEMS => Some(self.render_structured_problems(cx)),
@@ -2646,7 +2662,7 @@ mod tests {
         view.read_with(cx, |v, cx| {
             assert_eq!(v.explorer.read(cx).rows(cx).len(), 1)
         });
-        cx.simulate_click(point(px(128.0), px(104.0)), Modifiers::default());
+        click_tree_row(cx, 0);
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.refresh();
@@ -2704,11 +2720,11 @@ mod tests {
         let (view, cx) =
             cx.add_window_view(|_, cx| Workbench::new(folder.path().into(), Instant::now(), cx));
         cx.run_until_parked();
-        cx.simulate_click(point(px(128.0), px(104.0)), Modifiers::default());
+        click_tree_row(cx, 0);
         view.read_with(cx, |v, cx| {
             assert_eq!(v.explorer.read(cx).rows(cx).len(), 3)
         });
-        cx.simulate_click(point(px(128.0), px(128.0)), Modifiers::default());
+        click_tree_row(cx, 1);
         cx.run_until_parked();
         view.read_with(cx, |v, _| {
             assert_eq!(
@@ -2738,7 +2754,7 @@ mod tests {
         });
         cx.run_until_parked();
         code.read_with(cx, |c, _| assert_eq!(c.viewport().unwrap().first_line, 20));
-        cx.simulate_click(point(px(128.0), px(152.0)), Modifiers::default());
+        click_tree_row(cx, 2);
         cx.run_until_parked();
         view.read_with(cx, |v, _| {
             assert_eq!(
