@@ -30,15 +30,31 @@ pub const ACTIVE_CUSTOM_EDITOR_ID: &str = "activeCustomEditorId";
 
 /// (命令 ID, 标题字符串 key, 中文标题)
 pub const COMMANDS: &[(&str, &str, &str)] = &[
-    (TOGGLE_PREVIEW, "markdown.command.togglePreview", "切换预览"),
-    (SHOW_PREVIEW, "markdown.command.showPreview", "打开预览"),
+    (
+        TOGGLE_PREVIEW,
+        "markdown.command.togglePreview",
+        rove_i18n::zh_cn::MARKDOWN_COMMAND_TOGGLE_PREVIEW,
+    ),
+    (
+        SHOW_PREVIEW,
+        "markdown.command.showPreview",
+        rove_i18n::zh_cn::MARKDOWN_COMMAND_SHOW_PREVIEW,
+    ),
     (
         SHOW_PREVIEW_TO_SIDE,
         "markdown.command.showPreviewToSide",
-        "打开侧边预览",
+        rove_i18n::zh_cn::MARKDOWN_COMMAND_SHOW_PREVIEW_TO_SIDE,
     ),
-    (SHOW_SOURCE, "markdown.command.showSource", "显示源"),
-    (REFRESH, "markdown.command.refresh", "刷新预览"),
+    (
+        SHOW_SOURCE,
+        "markdown.command.showSource",
+        rove_i18n::zh_cn::MARKDOWN_COMMAND_SHOW_SOURCE,
+    ),
+    (
+        REFRESH,
+        "markdown.command.refresh",
+        rove_i18n::zh_cn::MARKDOWN_COMMAND_REFRESH,
+    ),
 ];
 
 /// 命令分类（命令面板里显示为“Markdown: …”）。
@@ -60,33 +76,57 @@ pub const WEBVIEW2_DOWNLOAD_PAGE: &str = "https://developer.microsoft.com/micros
 /// 其余界面字符串。
 pub const STRINGS: &[(&str, &str)] = &[
     ("markdown.category", "Markdown"),
-    ("markdown.title.showSource", "显示源码"),
-    ("markdown.title.showPreview", "显示预览"),
+    (
+        "markdown.title.showSource",
+        rove_i18n::zh_cn::MARKDOWN_TITLE_SHOW_SOURCE,
+    ),
+    (
+        "markdown.title.showPreview",
+        rove_i18n::zh_cn::MARKDOWN_TITLE_SHOW_PREVIEW,
+    ),
     ("markdown.title.showSource.icon", "$(go-to-file)"),
     ("markdown.title.showPreview.icon", "$(open-preview)"),
-    ("markdown.loading", "正在加载预览…"),
+    ("markdown.loading", rove_i18n::zh_cn::MARKDOWN_LOADING),
     (
         "markdown.otherGroup",
-        "预览正显示在另一个编辑器组中。单击此处在这里显示。",
+        rove_i18n::zh_cn::MARKDOWN_OTHER_GROUP,
     ),
-    ("markdown.remoteBlocked", "已阻止 {count} 个远程资源。"),
+    (
+        "markdown.remoteBlocked",
+        rove_i18n::zh_cn::MARKDOWN_REMOTE_BLOCKED,
+    ),
     (
         "markdown.webviewMissing",
-        "无法显示 Markdown 预览：此计算机没有安装 Microsoft Edge WebView2 运行时，Markdown 文件已改为以源码打开。安装运行时后重新启动 Rove 即可使用预览。",
+        rove_i18n::zh_cn::MARKDOWN_WEBVIEW_MISSING,
     ),
-    ("markdown.openDownloadPage", "打开下载页"),
+    (
+        "markdown.openDownloadPage",
+        rove_i18n::zh_cn::MARKDOWN_OPEN_DOWNLOAD_PAGE,
+    ),
     (
         "markdown.webviewFailed",
-        "无法创建 Markdown 预览（{error}），Markdown 文件已改为以源码打开。",
+        rove_i18n::zh_cn::MARKDOWN_WEBVIEW_FAILED,
     ),
-    ("markdown.openExternal", "是否要打开外部网站？{url}"),
-    ("markdown.open", "打开"),
-    ("markdown.cancel", "取消"),
-    ("markdown.alert.note", "备注"),
-    ("markdown.alert.tip", "提示"),
-    ("markdown.alert.important", "重要"),
-    ("markdown.alert.warning", "警告"),
-    ("markdown.alert.caution", "注意"),
+    (
+        "markdown.openExternal",
+        rove_i18n::zh_cn::MARKDOWN_OPEN_EXTERNAL,
+    ),
+    ("markdown.open", rove_i18n::zh_cn::EXPLORER_COMMAND_OPEN),
+    ("markdown.cancel", rove_i18n::zh_cn::COMMON_CANCEL),
+    ("markdown.alert.note", rove_i18n::zh_cn::CONTEXT_BASKET_NOTE),
+    ("markdown.alert.tip", rove_i18n::zh_cn::MARKDOWN_ALERT_TIP),
+    (
+        "markdown.alert.important",
+        rove_i18n::zh_cn::MARKDOWN_ALERT_IMPORTANT,
+    ),
+    (
+        "markdown.alert.warning",
+        rove_i18n::zh_cn::MARKDOWN_ALERT_WARNING,
+    ),
+    (
+        "markdown.alert.caution",
+        rove_i18n::zh_cn::MARKDOWN_ALERT_CAUTION,
+    ),
 ];
 
 /// 编辑器标题栏按钮的工厂 key（由编辑器组绘制）。

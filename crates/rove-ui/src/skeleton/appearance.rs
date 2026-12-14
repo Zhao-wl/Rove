@@ -7,53 +7,62 @@ pub fn strings() -> Result<StringTable> {
     let mut t = chinese()?;
     for (k, v) in [
         ("app.title", "Rove"),
+        ("app.noUserDir", rove_i18n::zh_cn::APP_NO_USER_DIR),
+        ("app.failed", rove_i18n::zh_cn::APP_FAILED),
+        ("workbench.explorer", rove_i18n::zh_cn::MENU_EXPLORER),
         (
-            "app.noUserDir",
-            "找不到 VS Code 用户目录，请用 --vscode-user-dir 指定。",
+            "workbench.scanFailed",
+            rove_i18n::zh_cn::WORKBENCH_SCAN_FAILED,
         ),
-        ("app.failed", "无法启动 Rove，请查看日志。"),
-        ("workbench.explorer", "资源管理器"),
-        ("workbench.scanFailed", "无法扫描文件夹，请检查路径和权限。"),
         ("tree.open", "▾ {name}"),
         ("tree.closed", "▸ {name}"),
-        ("editors.tip.splitRight", "向右拆分编辑器"),
-        ("editors.tip.splitDown", "向下拆分编辑器"),
-        ("editors.tip.maximize", "最大化编辑器组"),
-        ("editors.tip.restore", "还原编辑器组"),
-        ("editors.tip.unlock", "编辑器组已锁定，点击解锁"),
+        (
+            "editors.tip.splitRight",
+            rove_i18n::zh_cn::EDITORS_TIP_SPLIT_RIGHT,
+        ),
+        (
+            "editors.tip.splitDown",
+            rove_i18n::zh_cn::EDITORS_TIP_SPLIT_DOWN,
+        ),
+        (
+            "editors.tip.maximize",
+            rove_i18n::zh_cn::EDITORS_TIP_MAXIMIZE,
+        ),
+        ("editors.tip.restore", rove_i18n::zh_cn::EDITORS_TIP_RESTORE),
+        ("editors.tip.unlock", rove_i18n::zh_cn::EDITORS_TIP_UNLOCK),
         ("editors.closeTab", "×"),
         ("editors.pinned", "◆"),
         ("editors.dirty", "●"),
         ("editors.errorBadge", "!"),
         ("editors.index", "{index}"),
-        ("editors.markdown", "Markdown 预览"),
-        ("editors.fileMissing", "无法打开编辑器：找不到文件。"),
-        ("editors.fileDenied", "无法打开编辑器：没有读取权限。"),
+        ("editors.markdown", rove_i18n::zh_cn::EDITORS_MARKDOWN),
+        (
+            "editors.fileMissing",
+            rove_i18n::zh_cn::EDITORS_FILE_MISSING,
+        ),
+        ("editors.fileDenied", rove_i18n::zh_cn::EDITORS_FILE_DENIED),
         (
             "editors.fileUnsupported",
-            "无法打开编辑器：文件格式或编码不受支持。",
+            rove_i18n::zh_cn::EDITORS_FILE_UNSUPPORTED,
         ),
         (
             "editors.invalidLocation",
-            "无法定位：指定的行或列不在文件中。",
+            rove_i18n::zh_cn::EDITORS_INVALID_LOCATION,
         ),
         (
             "editors.fileUnavailable",
-            "无法打开编辑器：文件可能正被占用，或路径无效。",
+            rove_i18n::zh_cn::EDITORS_FILE_UNAVAILABLE,
         ),
         (
             "editors.sharedFileUnavailable",
-            "无法打开用户配置文件 {path}（{reason}）",
+            rove_i18n::zh_cn::EDITORS_SHARED_FILE_UNAVAILABLE,
         ),
-        ("editors.retry", "重试"),
-        ("editors.reveal", "在资源管理器中显示"),
+        ("editors.retry", rove_i18n::zh_cn::COMMON_RETRY),
+        ("editors.reveal", rove_i18n::zh_cn::EDITORS_REVEAL),
         // #209：二进制 / 不支持的文本编码（UX_SPEC §3.5）。文案与操作都登记在这里，
         // 错误页不写死；`editors.fileUnsupported` 留给虚拟资源等其他「不受支持」。
-        (
-            "editors.fileBinary",
-            "此文件是二进制文件或使用了不支持的文本编码。",
-        ),
-        ("editors.openAnyway", "仍然打开"),
+        ("editors.fileBinary", rove_i18n::zh_cn::EDITORS_FILE_BINARY),
+        ("editors.openAnyway", rove_i18n::zh_cn::EDITORS_OPEN_ANYWAY),
     ] {
         t.register(k, Arc::from(v))?;
     }
@@ -104,7 +113,45 @@ pub fn strings() -> Result<StringTable> {
     crate::image_preview::registry::register_strings(&mut t)?;
     crate::settings_ui::registry::register_strings(&mut t)?;
     crate::follow_tail::register_strings(&mut t)?;
-    Ok(t)
+    // Singular forms reuse the Chinese source text.
+    for (key, text) in [
+        (
+            "explorer.branch.files.single",
+            rove_i18n::zh_cn::EXPLORER_BRANCH_FILES,
+        ),
+        (
+            "explorer.delete.permanent.single",
+            rove_i18n::zh_cn::EXPLORER_DELETE_PERMANENT,
+        ),
+        (
+            "explorer.delete.recycle.single",
+            rove_i18n::zh_cn::EXPLORER_DELETE_RECYCLE,
+        ),
+        (
+            "explorer.drop.confirm.single",
+            rove_i18n::zh_cn::EXPLORER_DROP_CONFIRM,
+        ),
+        (
+            "explorer.paste.native.single",
+            rove_i18n::zh_cn::EXPLORER_PASTE_NATIVE,
+        ),
+        ("index.time.days.single", rove_i18n::zh_cn::INDEX_TIME_DAYS),
+        (
+            "peek.referenceCount.single",
+            rove_i18n::zh_cn::PEEK_REFERENCE_COUNT,
+        ),
+        (
+            "status.notifications.some.single",
+            rove_i18n::zh_cn::STATUS_NOTIFICATIONS_SOME,
+        ),
+        (
+            "search.summary.one.single",
+            rove_i18n::zh_cn::SEARCH_SUMMARY_ONE,
+        ),
+    ] {
+        t.register(key, Arc::from(text))?;
+    }
+    super::locale::translate(t)
 }
 pub fn message(t: &dyn Strings, key: &str, args: &[(&str, String)]) -> String {
     let m = Message {

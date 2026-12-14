@@ -43,14 +43,20 @@ pub const LIMIT: usize = 256;
 pub const COMMANDS: &[(&str, &str, &str)] = &[(
     SHOW_ALL_SYMBOLS,
     "workspaceSymbols.command.showAllSymbols",
-    "转到工作区中的符号...",
+    rove_i18n::zh_cn::MENU_GOTO_SYMBOL_IN_WORKSPACE,
 )];
 
 pub const STRINGS: &[(&str, &str)] = &[
     // UX_SPEC §2.2：近似结果永远要标明，但标注要克制——一行，且只在列表顶部。
-    ("workspaceSymbols.approximate", "近似结果：语义索引构建中"),
+    (
+        "workspaceSymbols.approximate",
+        rove_i18n::zh_cn::WORKSPACE_SYMBOLS_APPROXIMATE,
+    ),
     // UX_SPEC §6.3：先说发生了什么，不加“错误：”前缀。工作区里没有 C# 代码时走的也是这一条。
-    ("workspaceSymbols.noResults", "未找到匹配的符号"),
+    (
+        "workspaceSymbols.noResults",
+        rove_i18n::zh_cn::WORKSPACE_SYMBOLS_NO_RESULTS,
+    ),
     ("workspaceSymbols.detail", "{container} · {path}"),
     ("workspaceSymbols.detail.path", "{path}"),
 ];

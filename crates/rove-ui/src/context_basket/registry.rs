@@ -29,64 +29,118 @@ pub fn register_settings(registry: &mut rove_config::SettingRegistry) -> Result<
 
 pub fn register_strings(table: &mut StringTable) -> Result<()> {
     for (key, text) in [
-        ("contextBasket.title", "上下文篮子"),
-        ("contextBasket.introduction", "说明（可选）"),
-        ("contextBasket.note", "备注"),
-        ("contextBasket.editNote", "编辑备注"),
-        ("contextBasket.remove", "删除"),
+        (
+            "contextBasket.title",
+            rove_i18n::zh_cn::CONTEXT_BASKET_TITLE,
+        ),
+        (
+            "contextBasket.introduction",
+            rove_i18n::zh_cn::CONTEXT_BASKET_INTRODUCTION,
+        ),
+        ("contextBasket.note", rove_i18n::zh_cn::CONTEXT_BASKET_NOTE),
+        (
+            "contextBasket.editNote",
+            rove_i18n::zh_cn::CONTEXT_BASKET_EDIT_NOTE,
+        ),
+        (
+            "contextBasket.remove",
+            rove_i18n::zh_cn::CONTEXT_BASKET_REMOVE,
+        ),
         (
             "contextBasket.empty",
-            "选中代码后，右键选择“添加到上下文篮子”，或者使用快捷键。",
+            rove_i18n::zh_cn::CONTEXT_BASKET_EMPTY,
         ),
         (
             "contextBasket.stats",
-            "{lines} 行 · {chars} 字符 · 约 {tokens} tokens",
+            rove_i18n::zh_cn::CONTEXT_BASKET_STATS,
         ),
-        ("contextBasket.stale", "可能已过期"),
-        ("contextBasket.missing", "文件已删除"),
-        ("contextBasket.reselect", "请在文件中重新选择要收集的范围。"),
-        ("contextBasket.copyMarkdown", "复制为 Markdown"),
-        ("contextBasket.copyReferences", "复制为引用"),
-        ("contextBasket.clear", "清空"),
-        ("contextBasket.loading", "正在恢复上下文篮子。"),
+        (
+            "contextBasket.stale",
+            rove_i18n::zh_cn::CONTEXT_BASKET_STALE,
+        ),
+        (
+            "contextBasket.missing",
+            rove_i18n::zh_cn::CONTEXT_BASKET_MISSING,
+        ),
+        (
+            "contextBasket.reselect",
+            rove_i18n::zh_cn::CONTEXT_BASKET_RESELECT,
+        ),
+        (
+            "contextBasket.copyMarkdown",
+            rove_i18n::zh_cn::CONTEXT_BASKET_COPY_MARKDOWN,
+        ),
+        (
+            "contextBasket.copyReferences",
+            rove_i18n::zh_cn::CONTEXT_BASKET_COPY_REFERENCES,
+        ),
+        (
+            "contextBasket.clear",
+            rove_i18n::zh_cn::CONTEXT_BASKET_CLEAR,
+        ),
+        (
+            "contextBasket.loading",
+            rove_i18n::zh_cn::CONTEXT_BASKET_LOADING,
+        ),
         (
             "contextBasket.saveFailed",
-            "无法保存上下文篮子。修改仍保留在当前窗口，关闭窗口时会再尝试保存。",
+            rove_i18n::zh_cn::CONTEXT_BASKET_SAVE_FAILED,
         ),
         (
             "contextBasket.closeSaveFailed",
-            "无法保存上下文篮子。可以取消关闭并稍后重试，或者关闭窗口并放弃篮子中未保存的修改。",
+            rove_i18n::zh_cn::CONTEXT_BASKET_CLOSE_SAVE_FAILED,
         ),
-        ("contextBasket.discardOnClose", "放弃篮子修改并关闭"),
-        ("contextBasket.noFile", "请先打开工作区里的文本文件。"),
+        (
+            "contextBasket.discardOnClose",
+            rove_i18n::zh_cn::CONTEXT_BASKET_DISCARD_ON_CLOSE,
+        ),
+        (
+            "contextBasket.noFile",
+            rove_i18n::zh_cn::CONTEXT_BASKET_NO_FILE,
+        ),
         (
             "contextBasket.sourceUnavailable",
-            "无法读取所选文件或代码范围。",
+            rove_i18n::zh_cn::CONTEXT_BASKET_SOURCE_UNAVAILABLE,
         ),
-        ("contextBasket.addWholeFile", "将整个文件加入上下文篮子"),
+        (
+            "contextBasket.addWholeFile",
+            rove_i18n::zh_cn::CONTEXT_BASKET_ADD_WHOLE_FILE,
+        ),
         (
             "contextBasket.selectionRequired",
-            "超大文件只能加入选中的代码。",
+            rove_i18n::zh_cn::CONTEXT_BASKET_SELECTION_REQUIRED,
         ),
-        ("contextBasket.tooLong", "每段最多 10,000 行。"),
-        ("contextBasket.noExportableEntries", "没有可复制的代码段。"),
-        ("contextBasket.cleared", "已清空上下文篮子。"),
+        (
+            "contextBasket.tooLong",
+            rove_i18n::zh_cn::CONTEXT_BASKET_TOO_LONG,
+        ),
+        (
+            "contextBasket.noExportableEntries",
+            rove_i18n::zh_cn::CONTEXT_BASKET_NO_EXPORTABLE_ENTRIES,
+        ),
+        (
+            "contextBasket.cleared",
+            rove_i18n::zh_cn::CONTEXT_BASKET_CLEARED,
+        ),
         (
             "contextBasket.changedInOtherWindow",
-            "上下文篮子已在另一个窗口更新，请重试。",
+            rove_i18n::zh_cn::CONTEXT_BASKET_CHANGED_IN_OTHER_WINDOW,
         ),
         (
             "contextBasket.copied",
-            "已复制 {count} 段内容（约 {tokens} tokens）",
+            rove_i18n::zh_cn::CONTEXT_BASKET_COPIED,
         ),
         (
             "contextBasket.copiedFallback",
-            "引用模板无效，已使用默认格式复制 {count} 段内容（约 {tokens} tokens）",
+            rove_i18n::zh_cn::CONTEXT_BASKET_COPIED_FALLBACK,
         ),
-        ("contextBasket.added", "已添加到上下文篮子（共 {count} 段）"),
+        (
+            "contextBasket.added",
+            rove_i18n::zh_cn::CONTEXT_BASKET_ADDED,
+        ),
         (
             "contextBasket.addedCurrentLine",
-            "未找到所在符号，已加入当前行（共 {count} 段）",
+            rove_i18n::zh_cn::CONTEXT_BASKET_ADDED_CURRENT_LINE,
         ),
     ] {
         table.register(key, Arc::from(text))?;

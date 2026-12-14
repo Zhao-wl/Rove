@@ -569,9 +569,17 @@ impl Workbench {
         let message = if plan.fallback {
             "explorer.delete.fallback"
         } else if recyclable_only {
-            "explorer.delete.recycle"
+            if count == 1 {
+                "explorer.delete.recycle.single"
+            } else {
+                "explorer.delete.recycle"
+            }
         } else {
-            "explorer.delete.permanent"
+            if permanent == 1 {
+                "explorer.delete.permanent.single"
+            } else {
+                "explorer.delete.permanent"
+            }
         };
         let mut actions = vec![
             button(

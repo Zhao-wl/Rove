@@ -166,7 +166,14 @@ impl Workbench {
                             declaration: count.declaration,
                             symbol: count.symbol,
                             label: view
-                                .label("peek.referenceCount", &[("count", count.count.to_string())])
+                                .label(
+                                    if count.count == 1 {
+                                        "peek.referenceCount.single"
+                                    } else {
+                                        "peek.referenceCount"
+                                    },
+                                    &[("count", count.count.to_string())],
+                                )
                                 .into(),
                         })
                         .collect();

@@ -13,15 +13,30 @@ pub(crate) const ASSOCIATIONS: &[&str] = &["*.png", "*.jpg", "*.jpeg", "*.gif", 
 
 pub(crate) fn register_strings(table: &mut StringTable) -> Result<()> {
     for (key, text) in [
-        (LABEL, "图片预览"),
-        ("imagePreview.invalid", "图片损坏或内容与扩展名不符"),
-        ("imagePreview.unavailable", "无法读取图片文件"),
-        ("imagePreview.rendering", "无法为图片分配显示资源"),
-        ("imagePreview.tooLarge", "图片尺寸或解码数据超过预览上限"),
-        ("imagePreview.blocked", "已阻止 {count} 个远程资源"),
-        ("imagePreview.size", "图片尺寸"),
-        ("imagePreview.fit", "适应窗口"),
-        ("imagePreview.zoom", "切换图片缩放"),
+        (LABEL, rove_i18n::zh_cn::IMAGE_PREVIEW_TITLE),
+        (
+            "imagePreview.invalid",
+            rove_i18n::zh_cn::IMAGE_PREVIEW_INVALID,
+        ),
+        (
+            "imagePreview.unavailable",
+            rove_i18n::zh_cn::IMAGE_PREVIEW_UNAVAILABLE,
+        ),
+        (
+            "imagePreview.rendering",
+            rove_i18n::zh_cn::IMAGE_PREVIEW_RENDERING,
+        ),
+        (
+            "imagePreview.tooLarge",
+            rove_i18n::zh_cn::IMAGE_PREVIEW_TOO_LARGE,
+        ),
+        (
+            "imagePreview.blocked",
+            rove_i18n::zh_cn::IMAGE_PREVIEW_BLOCKED,
+        ),
+        ("imagePreview.size", rove_i18n::zh_cn::IMAGE_PREVIEW_SIZE),
+        ("imagePreview.fit", rove_i18n::zh_cn::IMAGE_PREVIEW_FIT),
+        ("imagePreview.zoom", rove_i18n::zh_cn::IMAGE_PREVIEW_ZOOM),
     ] {
         table.register(key, Arc::from(text))?;
     }

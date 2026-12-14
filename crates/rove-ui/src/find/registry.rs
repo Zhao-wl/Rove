@@ -46,51 +46,87 @@ pub mod context {
 
 /// (命令 ID, 标题字符串 key, 中文标题)。
 pub const COMMANDS: &[(&str, &str, &str)] = &[
-    (FIND, "find.command.find", "查找"),
+    (
+        FIND,
+        "find.command.find",
+        rove_i18n::zh_cn::COMMAND_LIST_FIND,
+    ),
     (
         FIND_WITH_SELECTION,
         "find.command.findWithSelection",
-        "用选中内容查找",
+        rove_i18n::zh_cn::FIND_COMMAND_FIND_WITH_SELECTION,
     ),
-    (CLOSE, "find.command.close", "关闭查找小组件"),
-    (NEXT, "find.command.next", "查找下一个"),
-    (PREVIOUS, "find.command.previous", "查找上一个"),
+    (
+        CLOSE,
+        "find.command.close",
+        rove_i18n::zh_cn::FIND_COMMAND_CLOSE,
+    ),
+    (
+        NEXT,
+        "find.command.next",
+        rove_i18n::zh_cn::FIND_COMMAND_NEXT,
+    ),
+    (
+        PREVIOUS,
+        "find.command.previous",
+        rove_i18n::zh_cn::FIND_COMMAND_PREVIOUS,
+    ),
     (
         NEXT_SELECTION,
         "find.command.nextSelection",
-        "查找下一个选择",
+        rove_i18n::zh_cn::FIND_COMMAND_NEXT_SELECTION,
     ),
     (
         PREVIOUS_SELECTION,
         "find.command.previousSelection",
-        "查找上一个选择",
+        rove_i18n::zh_cn::FIND_COMMAND_PREVIOUS_SELECTION,
     ),
-    (TOGGLE_CASE, "find.command.toggleCase", "切换区分大小写"),
-    (TOGGLE_REGEX, "find.command.toggleRegex", "切换正则表达式"),
+    (
+        TOGGLE_CASE,
+        "find.command.toggleCase",
+        rove_i18n::zh_cn::FIND_COMMAND_TOGGLE_CASE,
+    ),
+    (
+        TOGGLE_REGEX,
+        "find.command.toggleRegex",
+        rove_i18n::zh_cn::FIND_COMMAND_TOGGLE_REGEX,
+    ),
     (
         TOGGLE_WHOLE_WORD,
         "find.command.toggleWholeWord",
-        "切换全字匹配",
+        rove_i18n::zh_cn::FIND_COMMAND_TOGGLE_WHOLE_WORD,
     ),
     (
         TOGGLE_IN_SELECTION,
         "find.command.toggleInSelection",
-        "切换在选定内容中查找",
+        rove_i18n::zh_cn::FIND_COMMAND_TOGGLE_IN_SELECTION,
     ),
     // #48：替换。
-    (START_REPLACE, "find.command.startReplace", "替换"),
-    (REPLACE_ONE, "find.command.replaceOne", "替换当前匹配项"),
-    (REPLACE_ALL, "find.command.replaceAll", "全部替换"),
+    (
+        START_REPLACE,
+        "find.command.startReplace",
+        rove_i18n::zh_cn::FIND_BUTTON_REPLACE,
+    ),
+    (
+        REPLACE_ONE,
+        "find.command.replaceOne",
+        rove_i18n::zh_cn::FIND_COMMAND_REPLACE_ONE,
+    ),
+    (
+        REPLACE_ALL,
+        "find.command.replaceAll",
+        rove_i18n::zh_cn::FIND_BUTTON_REPLACE_ALL,
+    ),
     (
         TOGGLE_PRESERVE_CASE,
         "find.command.togglePreserveCase",
-        "切换保留大小写",
+        rove_i18n::zh_cn::FIND_COMMAND_TOGGLE_PRESERVE_CASE,
     ),
     // #52：选中全部匹配（`alt+enter`）。
     (
         SELECT_ALL_MATCHES,
         "find.command.selectAllMatches",
-        "选择所有匹配项",
+        rove_i18n::zh_cn::FIND_COMMAND_SELECT_ALL_MATCHES,
     ),
 ];
 
@@ -99,33 +135,57 @@ pub const CATEGORY_KEY: &str = "codeView.category";
 
 /// 其余界面字符串。
 pub const STRINGS: &[(&str, &str)] = &[
-    ("find.placeholder", "查找"),
-    ("find.toggle.case", "区分大小写"),
-    ("find.toggle.wholeWord", "全字匹配"),
-    ("find.toggle.regex", "使用正则表达式"),
-    ("find.toggle.inSelection", "在选定内容中查找"),
-    ("find.button.previous", "上一个匹配项"),
-    ("find.button.next", "下一个匹配项"),
-    ("find.button.close", "关闭"),
-    ("find.count.none", "无结果"),
-    ("find.count.of", "第 {index} 项，共 {total} 项"),
-    ("find.count.total", "共 {total} 项"),
-    ("find.count.overLimit", "超过 {limit} 项结果"),
-    ("find.count.found", "已找到 {found} 处"),
+    ("find.placeholder", rove_i18n::zh_cn::COMMAND_LIST_FIND),
+    ("find.toggle.case", rove_i18n::zh_cn::FIND_TOGGLE_CASE),
+    (
+        "find.toggle.wholeWord",
+        rove_i18n::zh_cn::FIND_TOGGLE_WHOLE_WORD,
+    ),
+    ("find.toggle.regex", rove_i18n::zh_cn::FIND_TOGGLE_REGEX),
+    (
+        "find.toggle.inSelection",
+        rove_i18n::zh_cn::FIND_TOGGLE_IN_SELECTION,
+    ),
+    (
+        "find.button.previous",
+        rove_i18n::zh_cn::FIND_BUTTON_PREVIOUS,
+    ),
+    ("find.button.next", rove_i18n::zh_cn::FIND_BUTTON_NEXT),
+    ("find.button.close", rove_i18n::zh_cn::ABOUT_CLOSE),
+    ("find.count.none", rove_i18n::zh_cn::FIND_COUNT_NONE),
+    ("find.count.of", rove_i18n::zh_cn::FIND_COUNT_OF),
+    ("find.count.total", rove_i18n::zh_cn::FIND_COUNT_TOTAL),
+    (
+        "find.count.overLimit",
+        rove_i18n::zh_cn::FIND_COUNT_OVER_LIMIT,
+    ),
+    ("find.count.found", rove_i18n::zh_cn::FIND_COUNT_FOUND),
     (
         "find.count.searching",
-        "已找到 {found} 处 · 已搜索 {percent}%",
+        rove_i18n::zh_cn::FIND_COUNT_SEARCHING,
     ),
     // #48：替换行。
-    ("find.replace.placeholder", "替换"),
-    ("find.toggle.preserveCase", "保留大小写"),
-    ("find.button.replace", "替换"),
-    ("find.button.replaceAll", "全部替换"),
-    ("find.button.toggleReplace", "切换替换"),
-    ("find.error.regex", "正则表达式无效：{reason}"),
+    (
+        "find.replace.placeholder",
+        rove_i18n::zh_cn::FIND_BUTTON_REPLACE,
+    ),
+    (
+        "find.toggle.preserveCase",
+        rove_i18n::zh_cn::FIND_TOGGLE_PRESERVE_CASE,
+    ),
+    ("find.button.replace", rove_i18n::zh_cn::FIND_BUTTON_REPLACE),
+    (
+        "find.button.replaceAll",
+        rove_i18n::zh_cn::FIND_BUTTON_REPLACE_ALL,
+    ),
+    (
+        "find.button.toggleReplace",
+        rove_i18n::zh_cn::FIND_BUTTON_TOGGLE_REPLACE,
+    ),
+    ("find.error.regex", rove_i18n::zh_cn::FIND_ERROR_REGEX),
     (
         "find.error.tooLarge",
-        "文件太大，无法用跨行正则表达式查找。",
+        rove_i18n::zh_cn::FIND_ERROR_TOO_LARGE,
     ),
     ("find.tooltip.withKey", "{label} ({key})"),
 ];

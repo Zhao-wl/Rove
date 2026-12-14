@@ -34,85 +34,202 @@ pub mod context {
 /// `list.*` command IDs (KEYBINDINGS.md 通用列表) plus `list.triggerTypeNavigation`, which has no
 /// default key but is required by `workbench.list.typeNavigationMode = trigger`.
 pub const LIST_COMMANDS: &[(&str, &str)] = &[
-    ("list.clear", "清除选择"),
-    ("list.closeFind", "关闭查找"),
-    ("list.collapse", "折叠"),
-    ("list.collapseAll", "全部折叠"),
-    ("list.expand", "展开"),
-    ("list.expandSelectionDown", "向下扩展选择"),
-    ("list.expandSelectionUp", "向上扩展选择"),
-    ("list.find", "查找"),
-    ("list.focusAnyDown", "聚焦下一项（不打开）"),
-    ("list.focusAnyFirst", "聚焦第一项（不打开）"),
-    ("list.focusAnyLast", "聚焦最后一项（不打开）"),
-    ("list.focusAnyUp", "聚焦上一项（不打开）"),
-    ("list.focusDown", "聚焦下一项"),
-    ("list.focusFirst", "聚焦第一项"),
-    ("list.focusLast", "聚焦最后一项"),
-    ("list.focusPageDown", "向下翻页聚焦"),
-    ("list.focusPageUp", "向上翻页聚焦"),
-    ("list.focusUp", "聚焦上一项"),
-    ("list.scrollDown", "向下滚动"),
-    ("list.scrollUp", "向上滚动"),
-    ("list.select", "选择"),
-    ("list.selectAll", "全选"),
-    ("list.showHover", "显示悬停"),
-    ("list.stickyScroll.collapse", "折叠粘性项"),
-    ("list.stickyScrollselect", "选择粘性项"),
-    ("list.stickyScrolltoggleExpand", "切换粘性项展开"),
-    ("list.toggleExpand", "切换展开"),
-    ("list.toggleSelection", "切换选择"),
-    ("list.triggerTypeNavigation", "触发键入导航"),
-    ("rove.list.contextMenu", "显示上下文菜单"),
+    ("list.clear", rove_i18n::zh_cn::COMMAND_LIST_CLEAR),
+    ("list.closeFind", rove_i18n::zh_cn::COMMAND_LIST_CLOSE_FIND),
+    ("list.collapse", rove_i18n::zh_cn::CODE_VIEW_COMMAND_FOLD),
+    (
+        "list.collapseAll",
+        rove_i18n::zh_cn::CODE_VIEW_COMMAND_FOLD_ALL,
+    ),
+    ("list.expand", rove_i18n::zh_cn::CODE_VIEW_COMMAND_UNFOLD),
+    (
+        "list.expandSelectionDown",
+        rove_i18n::zh_cn::CODE_VIEW_COMMAND_CURSOR_DOWN_SELECT,
+    ),
+    (
+        "list.expandSelectionUp",
+        rove_i18n::zh_cn::CODE_VIEW_COMMAND_CURSOR_UP_SELECT,
+    ),
+    ("list.find", rove_i18n::zh_cn::COMMAND_LIST_FIND),
+    (
+        "list.focusAnyDown",
+        rove_i18n::zh_cn::COMMAND_LIST_FOCUS_ANY_DOWN,
+    ),
+    (
+        "list.focusAnyFirst",
+        rove_i18n::zh_cn::COMMAND_LIST_FOCUS_ANY_FIRST,
+    ),
+    (
+        "list.focusAnyLast",
+        rove_i18n::zh_cn::COMMAND_LIST_FOCUS_ANY_LAST,
+    ),
+    (
+        "list.focusAnyUp",
+        rove_i18n::zh_cn::COMMAND_LIST_FOCUS_ANY_UP,
+    ),
+    ("list.focusDown", rove_i18n::zh_cn::COMMAND_LIST_FOCUS_DOWN),
+    (
+        "list.focusFirst",
+        rove_i18n::zh_cn::COMMAND_LIST_FOCUS_FIRST,
+    ),
+    ("list.focusLast", rove_i18n::zh_cn::COMMAND_LIST_FOCUS_LAST),
+    (
+        "list.focusPageDown",
+        rove_i18n::zh_cn::COMMAND_LIST_FOCUS_PAGE_DOWN,
+    ),
+    (
+        "list.focusPageUp",
+        rove_i18n::zh_cn::COMMAND_LIST_FOCUS_PAGE_UP,
+    ),
+    ("list.focusUp", rove_i18n::zh_cn::COMMAND_LIST_FOCUS_UP),
+    (
+        "list.scrollDown",
+        rove_i18n::zh_cn::COMMAND_LIST_SCROLL_DOWN,
+    ),
+    ("list.scrollUp", rove_i18n::zh_cn::COMMAND_LIST_SCROLL_UP),
+    ("list.select", rove_i18n::zh_cn::COMMAND_LIST_SELECT),
+    (
+        "list.selectAll",
+        rove_i18n::zh_cn::CODE_VIEW_COMMAND_SELECT_ALL,
+    ),
+    ("list.showHover", rove_i18n::zh_cn::COMMAND_LIST_SHOW_HOVER),
+    (
+        "list.stickyScroll.collapse",
+        rove_i18n::zh_cn::COMMAND_LIST_STICKY_SCROLL_COLLAPSE,
+    ),
+    (
+        "list.stickyScrollselect",
+        rove_i18n::zh_cn::COMMAND_LIST_STICKY_SCROLLSELECT,
+    ),
+    (
+        "list.stickyScrolltoggleExpand",
+        rove_i18n::zh_cn::COMMAND_LIST_STICKY_SCROLLTOGGLE_EXPAND,
+    ),
+    (
+        "list.toggleExpand",
+        rove_i18n::zh_cn::COMMAND_LIST_TOGGLE_EXPAND,
+    ),
+    (
+        "list.toggleSelection",
+        rove_i18n::zh_cn::COMMAND_LIST_TOGGLE_SELECTION,
+    ),
+    (
+        "list.triggerTypeNavigation",
+        rove_i18n::zh_cn::COMMAND_LIST_TRIGGER_TYPE_NAVIGATION,
+    ),
+    (
+        "rove.list.contextMenu",
+        rove_i18n::zh_cn::COMMAND_ROVE_LIST_CONTEXT_MENU,
+    ),
 ];
 
 /// `quickInput.*` IDs (KEYBINDINGS.md 快速访问).
 pub const QUICK_INPUT_COMMANDS: &[(&str, &str)] = &[
-    ("quickInput.accept", "接受"),
-    ("quickInput.acceptInBackground", "在后台接受"),
-    ("quickInput.first", "第一项"),
-    ("quickInput.hide", "隐藏"),
-    ("quickInput.last", "最后一项"),
-    ("quickInput.next", "下一项"),
-    ("quickInput.nextSeparator", "下一组"),
+    (
+        "quickInput.accept",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_ACCEPT,
+    ),
+    (
+        "quickInput.acceptInBackground",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_ACCEPT_IN_BACKGROUND,
+    ),
+    (
+        "quickInput.first",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_FIRST,
+    ),
+    (
+        "quickInput.hide",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_HIDE,
+    ),
+    (
+        "quickInput.last",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_LAST,
+    ),
+    (
+        "quickInput.next",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_NEXT,
+    ),
+    (
+        "quickInput.nextSeparator",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_NEXT_SEPARATOR,
+    ),
     (
         "quickInput.nextSeparatorWithQuickAccessFallback",
-        "下一组（快速访问回退）",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_NEXT_SEPARATOR_WITH_QUICK_ACCESS_FALLBACK,
     ),
-    ("quickInput.pageNext", "下一页"),
-    ("quickInput.pagePrevious", "上一页"),
-    ("quickInput.previous", "上一项"),
-    ("quickInput.previousSeparator", "上一组"),
+    (
+        "quickInput.pageNext",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_PAGE_NEXT,
+    ),
+    (
+        "quickInput.pagePrevious",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_PAGE_PREVIOUS,
+    ),
+    (
+        "quickInput.previous",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_PREVIOUS,
+    ),
+    (
+        "quickInput.previousSeparator",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_PREVIOUS_SEPARATOR,
+    ),
     (
         "quickInput.previousSeparatorWithQuickAccessFallback",
-        "上一组（快速访问回退）",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_PREVIOUS_SEPARATOR_WITH_QUICK_ACCESS_FALLBACK,
     ),
-    ("quickInput.toggleCheckbox", "切换复选框"),
-    ("quickInput.toggleHover", "切换悬停"),
+    (
+        "quickInput.toggleCheckbox",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_TOGGLE_CHECKBOX,
+    ),
+    (
+        "quickInput.toggleHover",
+        rove_i18n::zh_cn::COMMAND_QUICK_INPUT_TOGGLE_HOVER,
+    ),
 ];
 
 /// Input history navigation shared by quick input, find widget (#21) and search (#25).
 pub const HISTORY_COMMANDS: &[(&str, &str)] = &[
-    ("history.showNext", "下一条历史记录"),
-    ("history.showPrevious", "上一条历史记录"),
+    (
+        "history.showNext",
+        rove_i18n::zh_cn::COMMAND_HISTORY_SHOW_NEXT,
+    ),
+    (
+        "history.showPrevious",
+        rove_i18n::zh_cn::COMMAND_HISTORY_SHOW_PREVIOUS,
+    ),
 ];
 
 /// Fixed UI wording used by the components. View-specific text (empty states, loading rows) is
 /// supplied by each view as a `Message`.
 pub const STRINGS: &[(&str, &str)] = &[
-    ("list.find.placeholder", "查找"),
-    ("list.find.filterPlaceholder", "筛选"),
-    ("list.find.noResults", "无结果"),
-    ("list.find.toggleFilter", "筛选"),
-    ("list.find.toggleFuzzy", "模糊匹配"),
-    ("list.find.close", "关闭"),
+    ("list.find.placeholder", rove_i18n::zh_cn::COMMAND_LIST_FIND),
+    (
+        "list.find.filterPlaceholder",
+        rove_i18n::zh_cn::LIST_FIND_FILTER_PLACEHOLDER,
+    ),
+    ("list.find.noResults", rove_i18n::zh_cn::FIND_COUNT_NONE),
+    (
+        "list.find.toggleFilter",
+        rove_i18n::zh_cn::LIST_FIND_FILTER_PLACEHOLDER,
+    ),
+    (
+        "list.find.toggleFuzzy",
+        rove_i18n::zh_cn::LIST_FIND_TOGGLE_FUZZY,
+    ),
+    ("list.find.close", rove_i18n::zh_cn::ABOUT_CLOSE),
     ("list.twistie.expanded", "▾"),
     ("list.twistie.collapsed", "▸"),
     ("list.checkbox.checked", "☑"),
     ("list.checkbox.unchecked", "☐"),
-    ("quickInput.noResults", "没有匹配的结果"),
-    ("quickInput.countSelected", "已选 {count} 项"),
-    ("quickInput.ok", "确定"),
+    (
+        "quickInput.noResults",
+        rove_i18n::zh_cn::QUICK_INPUT_NO_RESULTS,
+    ),
+    (
+        "quickInput.countSelected",
+        rove_i18n::zh_cn::QUICK_INPUT_COUNT_SELECTED,
+    ),
+    ("quickInput.ok", rove_i18n::zh_cn::QUICK_INPUT_OK),
 ];
 
 fn title_key(id: &str) -> String {

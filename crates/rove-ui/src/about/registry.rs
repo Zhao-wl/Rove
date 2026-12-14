@@ -20,45 +20,55 @@ pub const ACTION_NOTICES: &str = "notices";
 pub const ACTION_CLOSE: &str = "close";
 
 /// (命令 ID, 标题 key, 中文标题)
-pub const COMMANDS: &[(&str, &str, &str)] = &[(SHOW_ABOUT, "about.command.show", "关于 Rove")];
+pub const COMMANDS: &[(&str, &str, &str)] = &[(
+    SHOW_ABOUT,
+    "about.command.show",
+    rove_i18n::zh_cn::ABOUT_COMMAND_SHOW,
+)];
 
 pub const STRINGS: &[(&str, &str)] = &[
-    ("about.title", "关于 Rove"),
+    ("about.title", rove_i18n::zh_cn::ABOUT_COMMAND_SHOW),
     ("about.product", "Rove"),
-    ("about.tagline", "高性能代码阅读编辑器"),
-    ("about.label.version", "版本"),
-    ("about.label.commit", "提交"),
-    ("about.label.date", "构建日期"),
-    ("about.label.channel", "通道"),
+    ("about.tagline", rove_i18n::zh_cn::ABOUT_TAGLINE),
+    ("about.label.version", rove_i18n::zh_cn::ABOUT_LABEL_VERSION),
+    ("about.label.commit", rove_i18n::zh_cn::ABOUT_LABEL_COMMIT),
+    ("about.label.date", rove_i18n::zh_cn::ABOUT_LABEL_DATE),
+    ("about.label.channel", rove_i18n::zh_cn::ABOUT_LABEL_CHANNEL),
     ("about.label.gpui", "gpui"),
-    ("about.label.indexer", "C# 索引组件"),
-    ("about.label.executable", "可执行文件"),
-    ("about.indexer.installed", "已安装 {version}"),
+    ("about.label.indexer", rove_i18n::zh_cn::ABOUT_LABEL_INDEXER),
+    (
+        "about.label.executable",
+        rove_i18n::zh_cn::ABOUT_LABEL_EXECUTABLE,
+    ),
+    (
+        "about.indexer.installed",
+        rove_i18n::zh_cn::ABOUT_INDEXER_INSTALLED,
+    ),
     (
         "about.indexer.installedUnknown",
-        "已安装（开发覆盖，无版本清单）",
+        rove_i18n::zh_cn::ABOUT_INDEXER_INSTALLED_UNKNOWN,
     ),
     (
         "about.indexer.notInstalled",
-        "未安装（C# 导航降级为声明索引）",
+        rove_i18n::zh_cn::ABOUT_INDEXER_NOT_INSTALLED,
     ),
     (
         "about.indexer.componentTooOld",
-        "不兼容 {version}：组件比 Rove 旧，请更新组件",
+        rove_i18n::zh_cn::ABOUT_INDEXER_COMPONENT_TOO_OLD,
     ),
     (
         "about.indexer.componentTooNew",
-        "不兼容 {version}：组件比 Rove 新，请更新 Rove",
+        rove_i18n::zh_cn::ABOUT_INDEXER_COMPONENT_TOO_NEW,
     ),
-    ("about.unknown", "未知"),
-    ("about.copy", "复制"),
-    ("about.copied", "已复制版本信息"),
-    ("about.notices", "第三方声明"),
+    ("about.unknown", rove_i18n::zh_cn::ABOUT_UNKNOWN),
+    ("about.copy", rove_i18n::zh_cn::ABOUT_COPY),
+    ("about.copied", rove_i18n::zh_cn::ABOUT_COPIED),
+    ("about.notices", rove_i18n::zh_cn::ABOUT_NOTICES),
     (
         "about.noticesMissing",
-        "找不到随包的 THIRD_PARTY_NOTICES.md。",
+        rove_i18n::zh_cn::ABOUT_NOTICES_MISSING,
     ),
-    ("about.close", "关闭"),
+    ("about.close", rove_i18n::zh_cn::ABOUT_CLOSE),
 ];
 
 /// 浮层用到的颜色键（全是 `THEME_COLORS` 里已有的键，**不新造**；默认值取 #10 的 VS Code 颜色表）。
@@ -73,7 +83,7 @@ pub const COLORS: &[&str] = &[
 
 const MENU_ITEMS: &[(&str, i32, &str, &str)] = &[("3_help", 10, SHOW_ABOUT, "about.menu.about")];
 
-const MENU_STRINGS: &[(&str, &str)] = &[("about.menu.about", "关于")];
+const MENU_STRINGS: &[(&str, &str)] = &[("about.menu.about", rove_i18n::zh_cn::ABOUT_MENU_ABOUT)];
 
 pub fn register_commands(registry: &mut CommandRegistry) -> Result<()> {
     for (id, title, _) in COMMANDS {

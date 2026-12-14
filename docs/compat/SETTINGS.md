@@ -41,6 +41,7 @@
 
 | 优先级 | 设置项 | 默认值 | 说明 |
 |---|---|---|---|
+| P1 | `rove.locale` | `"auto"` | 显示语言：`auto`（只读共用用户目录的 argv.json 中的 locale，未指定时跟随系统）、`zh-cn`（简体中文）、`en`（英文） |
 | P0 | `rove.explorer.hideMetaFiles` | `true` | 在资源管理器中隐藏扩展名为 `.meta` 的文件。关闭此项可显示这些文件。 |
 | P0 | `rove.largeFile.threshold` | `67108864` | 超大文件（只读、内存映射）的阈值，单位字节，默认 64 MB（UX_SPEC §3.1） |
 | P0 | `rove.files.extraExclude` | `{"**/Library": true, "**/Temp": true, "**/obj": true, "**/Logs": true}` | 附加的排除规则，与 `files.exclude` 合并生效（FEATURES §13 规则 5） |

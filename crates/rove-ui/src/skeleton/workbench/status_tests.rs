@@ -1003,3 +1003,59 @@ fn status_encoding_on_a_real_unity_source_file(cx: &mut TestAppContext) {
     assert_eq!(text_of(&view, cx, ids::ENCODING), encoding);
     assert_eq!(document_text(&view, cx), original);
 }
+
+#[gpui::test]
+fn locale_command_switches_an_empty_window_and_preserves_user_files(cx: &mut TestAppContext) {
+    let fx = Fixture::new("{\n    // untouched\n    \"editor.fontSize\": 14\n}\n");
+    let argv = fx._user.path().join("argv.json");
+    std::fs::write(&argv, r#"{"locale":"zh-cn"}"#).unwrap();
+    let before = std::fs::metadata(&argv).unwrap().modified().unwrap();
+    let (view, cx) = fx.open(cx);
+    view.update(cx, |v, cx| {
+        v.status_command(ids::CONFIGURE_LOCALE, &Value::Null, cx)
+    });
+    refresh(cx);
+    pick(&view, cx, "English");
+    refresh(cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.label("workbench.explorer", &[])),
+        "Explorer"
+    );
+    view.read_with(cx, |v, _| {
+        for (key, label) in [
+            ("menu.problems", "Problems"),
+            ("save.action.overwrite", "Overwrite"),
+            ("view.outline", "Outline"),
+            ("notifications.center", "Notifications"),
+            ("index.status.ready", "$(check) C#"),
+            ("view.search", "Search"),
+        ] {
+            assert_eq!(v.label(key, &[]), label);
+        }
+        assert_eq!(
+            v.label("search.summary.one.single", &[("matches", "1".to_owned())]),
+            "1 result in 1 file"
+        );
+        assert_eq!(
+            v.label(
+                "search.summary",
+                &[("matches", "3".to_owned()), ("files", "2".to_owned())]
+            ),
+            "3 results in 2 files"
+        );
+    });
+    let settings = std::fs::read_to_string(fx._user.path().join("settings.json")).unwrap();
+    assert!(
+        settings.contains("    // untouched\n    \"editor.fontSize\": 14"),
+        "{settings}"
+    );
+    assert!(settings.contains("\"rove.locale\"") && settings.contains("\"en\""));
+    assert_eq!(
+        std::fs::read_to_string(&argv).unwrap(),
+        r#"{"locale":"zh-cn"}"#
+    );
+    assert_eq!(
+        std::fs::metadata(&argv).unwrap().modified().unwrap(),
+        before
+    );
+}

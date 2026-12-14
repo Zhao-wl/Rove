@@ -127,7 +127,9 @@ impl Workbench {
                 let removed =
                     crate::update::component::cleanup(&roots, keep.as_deref(), pending.as_deref());
                 if removed > 0 {
-                    log.line(&format!("component cleanup: 删掉 {removed} 个旧版本目录"));
+                    log.line(&format!(
+                        "component cleanup: removed {removed} old version directories"
+                    ));
                 }
             })
             .detach();

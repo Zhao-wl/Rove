@@ -108,175 +108,356 @@ pub mod context {
 /// (命令 ID, 标题字符串 key, 中文标题)
 pub const COMMANDS: &[(&str, &str, &str)] = &[
     #[cfg(windows)]
-    (COPY_FILES, "explorer.command.copyFiles", "复制"),
+    (
+        COPY_FILES,
+        "explorer.command.copyFiles",
+        rove_i18n::zh_cn::ABOUT_COPY,
+    ),
     #[cfg(windows)]
-    (CUT_FILES, "explorer.command.cutFiles", "剪切"),
+    (
+        CUT_FILES,
+        "explorer.command.cutFiles",
+        rove_i18n::zh_cn::CODE_VIEW_COMMAND_CUT,
+    ),
     #[cfg(windows)]
-    (PASTE_FILES, "explorer.command.pasteFiles", "粘贴"),
+    (
+        PASTE_FILES,
+        "explorer.command.pasteFiles",
+        rove_i18n::zh_cn::CODE_VIEW_COMMAND_PASTE,
+    ),
     #[cfg(windows)]
-    (CANCEL_CUT, "explorer.command.cancelCut", "取消剪切"),
-    (DELETE_FILE, "explorer.command.delete", "永久删除"),
-    (MOVE_TO_TRASH, "explorer.command.trash", "移到回收站"),
-    (NEW_FILE, "explorer.command.newFile", "新建文件"),
-    (NEW_FOLDER, "explorer.command.newFolder", "新建文件夹"),
+    (
+        CANCEL_CUT,
+        "explorer.command.cancelCut",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_CANCEL_CUT,
+    ),
+    (
+        DELETE_FILE,
+        "explorer.command.delete",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_DELETE,
+    ),
+    (
+        MOVE_TO_TRASH,
+        "explorer.command.trash",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_TRASH,
+    ),
+    (
+        NEW_FILE,
+        "explorer.command.newFile",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_NEW_FILE,
+    ),
+    (
+        NEW_FOLDER,
+        "explorer.command.newFolder",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_NEW_FOLDER,
+    ),
     (
         CREATE_FILE,
         "explorer.command.createFile",
-        "在资源管理器中新建文件",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_CREATE_FILE,
     ),
     (
         CREATE_FOLDER,
         "explorer.command.createFolder",
-        "在资源管理器中新建文件夹",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_CREATE_FOLDER,
     ),
-    (RENAME_FILE, "explorer.command.rename", "重命名"),
-    (REFRESH_FILES, "explorer.command.refresh", "刷新资源管理器"),
-    (COPY_PATH, "explorer.command.copyPath", "复制路径"),
+    (
+        RENAME_FILE,
+        "explorer.command.rename",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_RENAME,
+    ),
+    (
+        REFRESH_FILES,
+        "explorer.command.refresh",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_REFRESH,
+    ),
+    (
+        COPY_PATH,
+        "explorer.command.copyPath",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_COPY_PATH,
+    ),
     (
         COPY_RELATIVE_PATH,
         "explorer.command.copyRelativePath",
-        "复制相对路径",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_COPY_RELATIVE_PATH,
     ),
     (
         COPY_ACTIVE_PATH,
         "explorer.command.copyActivePath",
-        "复制活动文件的路径",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_COPY_ACTIVE_PATH,
     ),
     (
         REVEAL_PATH,
         "explorer.command.revealInOs",
-        "在系统资源管理器中显示",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_REVEAL_IN_OS,
     ),
     (
         REVEAL_ACTIVE_PATH,
         "explorer.command.revealActiveInOs",
-        "在系统资源管理器中显示活动文件",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_REVEAL_ACTIVE_IN_OS,
     ),
-    (OPEN_AND_PASS_FOCUS, "explorer.command.open", "打开"),
-    (OPEN_TO_SIDE, "explorer.command.openToSide", "在侧边打开"),
+    (
+        OPEN_AND_PASS_FOCUS,
+        "explorer.command.open",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_OPEN,
+    ),
+    (
+        OPEN_TO_SIDE,
+        "explorer.command.openToSide",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_OPEN_TO_SIDE,
+    ),
     (
         OPEN_PRESERVE_FOCUS,
         "explorer.command.openPreserveFocus",
-        "打开文件并保持焦点",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_OPEN_PRESERVE_FOCUS,
     ),
     (
         FIRST_COMPRESSED,
         "explorer.command.firstCompressed",
-        "转到紧凑文件夹中的第一个文件夹",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_FIRST_COMPRESSED,
     ),
     (
         LAST_COMPRESSED,
         "explorer.command.lastCompressed",
-        "转到紧凑文件夹中的最后一个文件夹",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_LAST_COMPRESSED,
     ),
     (
         NEXT_COMPRESSED,
         "explorer.command.nextCompressed",
-        "转到紧凑文件夹中的下一个文件夹",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_NEXT_COMPRESSED,
     ),
     (
         PREVIOUS_COMPRESSED,
         "explorer.command.previousCompressed",
-        "转到紧凑文件夹中的上一个文件夹",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_PREVIOUS_COMPRESSED,
     ),
     (
         SHOW_ACTIVE_FILE,
         "explorer.command.showActiveFile",
-        "在资源管理器中显示活动文件",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_SHOW_ACTIVE_FILE,
     ),
 ];
 
 /// 界面字符串。
 pub const STRINGS: &[(&str, &str)] = &[
-    ("explorer.paste.native", "将系统剪贴板里的 {count} 个项目粘贴到当前目录吗？"),
-    ("explorer.paste.replace", "此操作将移动或粘贴 {count} 个项目，并替换其中 {replace} 个同名项目。原项目会进入回收站。继续吗？"),
-    ("explorer.drop.confirm", "将 {count} 个项目移动到所选目录吗？"),
-    ("explorer.operation.continue", "继续"),
-    ("explorer.delete.recycle", "确定将 {count} 个项目移到回收站吗？"),
-    ("explorer.delete.permanent", "确定永久删除 {permanent} 个项目吗？此操作无法撤销。"),
-    ("explorer.delete.fallback", "所选 {count} 个项目中有 {permanent} 个无法移到回收站。确认后将永久删除这些项目，且无法撤销。"),
-    ("explorer.delete.recycleButton", "移到回收站"),
-    ("explorer.delete.permanentButton", "永久删除"),
-    ("explorer.operation.cancel", "取消"),
-    ("explorer.operation.neverAsk", "不再询问"),
-    ("explorer.operation.targetOpen", "目标位置还有打开的标签页。请关闭相关标签页后重试。"),
-    ("explorer.operation.sourceChanged", "源项目在确认期间变更。请重新选择项目后再试。"),
-    ("explorer.operation.retry", "重试"),
-    ("explorer.operation.failed", "未能完成文件操作。请检查路径、文件占用及权限后重试。"),
-    ("explorer.operation.busy", "所选文件的保存正在进行。请等待保存结束后重试。"),
-    ("explorer.operation.locked", "项目正被其他程序占用。请关闭占用它的程序后重试。"),
-    ("explorer.operation.long", "项目的路径太长。请缩短名称或移动到更短的路径后重试。"),
-    ("explorer.operation.denied", "没有权限更改所选项目。请检查访问权限后重试。"),
-    ("explorer.operation.sourceRetained", "项目已复制。原位置还有未能移除的项目，请检查剩余内容。"),
-    ("explorer.undo.restore", "撤销上一次资源管理器文件操作吗？"),
-    ("explorer.undo.restoreButton", "还原"),
-    ("explorer.name.empty", "请输入文件或文件夹名称。"),
+    (
+        "explorer.paste.native",
+        rove_i18n::zh_cn::EXPLORER_PASTE_NATIVE,
+    ),
+    (
+        "explorer.paste.replace",
+        rove_i18n::zh_cn::EXPLORER_PASTE_REPLACE,
+    ),
+    (
+        "explorer.drop.confirm",
+        rove_i18n::zh_cn::EXPLORER_DROP_CONFIRM,
+    ),
+    (
+        "explorer.operation.continue",
+        rove_i18n::zh_cn::EXPLORER_OPERATION_CONTINUE,
+    ),
+    (
+        "explorer.delete.recycle",
+        rove_i18n::zh_cn::EXPLORER_DELETE_RECYCLE,
+    ),
+    (
+        "explorer.delete.permanent",
+        rove_i18n::zh_cn::EXPLORER_DELETE_PERMANENT,
+    ),
+    (
+        "explorer.delete.fallback",
+        rove_i18n::zh_cn::EXPLORER_DELETE_FALLBACK,
+    ),
+    (
+        "explorer.delete.recycleButton",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_TRASH,
+    ),
+    (
+        "explorer.delete.permanentButton",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_DELETE,
+    ),
+    ("explorer.operation.cancel", rove_i18n::zh_cn::COMMON_CANCEL),
+    (
+        "explorer.operation.neverAsk",
+        rove_i18n::zh_cn::EXPLORER_OPERATION_NEVER_ASK,
+    ),
+    (
+        "explorer.operation.targetOpen",
+        rove_i18n::zh_cn::EXPLORER_OPERATION_TARGET_OPEN,
+    ),
+    (
+        "explorer.operation.sourceChanged",
+        rove_i18n::zh_cn::EXPLORER_OPERATION_SOURCE_CHANGED,
+    ),
+    ("explorer.operation.retry", rove_i18n::zh_cn::COMMON_RETRY),
+    (
+        "explorer.operation.failed",
+        rove_i18n::zh_cn::EXPLORER_OPERATION_FAILED,
+    ),
+    (
+        "explorer.operation.busy",
+        rove_i18n::zh_cn::EXPLORER_OPERATION_BUSY,
+    ),
+    (
+        "explorer.operation.locked",
+        rove_i18n::zh_cn::EXPLORER_OPERATION_LOCKED,
+    ),
+    (
+        "explorer.operation.long",
+        rove_i18n::zh_cn::EXPLORER_OPERATION_LONG,
+    ),
+    (
+        "explorer.operation.denied",
+        rove_i18n::zh_cn::EXPLORER_OPERATION_DENIED,
+    ),
+    (
+        "explorer.operation.sourceRetained",
+        rove_i18n::zh_cn::EXPLORER_OPERATION_SOURCE_RETAINED,
+    ),
+    (
+        "explorer.undo.restore",
+        rove_i18n::zh_cn::EXPLORER_UNDO_RESTORE,
+    ),
+    (
+        "explorer.undo.restoreButton",
+        rove_i18n::zh_cn::EXPLORER_UNDO_RESTORE_BUTTON,
+    ),
+    ("explorer.name.empty", rove_i18n::zh_cn::EXPLORER_NAME_EMPTY),
     (
         "explorer.name.device",
-        "此名称是 Windows 保留的设备名。请换一个名称。",
+        rove_i18n::zh_cn::EXPLORER_NAME_DEVICE,
     ),
-    ("explorer.name.invalid", "名称包含不允许的字符或路径段。"),
-    ("explorer.name.exists", "同名项目已存在。请换一个名称。"),
+    (
+        "explorer.name.invalid",
+        rove_i18n::zh_cn::EXPLORER_NAME_INVALID,
+    ),
+    (
+        "explorer.name.exists",
+        rove_i18n::zh_cn::EXPLORER_NAME_EXISTS,
+    ),
     (
         "explorer.name.denied",
-        "当前目录没有写入权限。检查权限后按 Enter 重试。",
+        rove_i18n::zh_cn::EXPLORER_NAME_DENIED,
     ),
-    ("explorer.name.readonly", "该路径受工作区只读规则保护。"),
+    (
+        "explorer.name.readonly",
+        rove_i18n::zh_cn::EXPLORER_NAME_READONLY,
+    ),
     (
         "explorer.name.locked",
-        "项目正在被其他程序使用。关闭它后按 Enter 重试。",
+        rove_i18n::zh_cn::EXPLORER_NAME_LOCKED,
     ),
-    ("explorer.name.long", "文件名或路径太长。请缩短后重试。"),
-    (
-        "explorer.name.other",
-        "操作失败。请检查该位置，或按 Enter 重试。",
-    ),
+    ("explorer.name.long", rove_i18n::zh_cn::EXPLORER_NAME_LONG),
+    ("explorer.name.other", rove_i18n::zh_cn::EXPLORER_NAME_OTHER),
     (
         "explorer.name.recovery",
-        "原项目仍在同一目录的临时名称下。请检查目录。",
+        rove_i18n::zh_cn::EXPLORER_NAME_RECOVERY,
     ),
+    (REVEAL_FAILED, rove_i18n::zh_cn::EXPLORER_REVEAL_FAILED),
+    ("explorer.empty", rove_i18n::zh_cn::EXPLORER_EMPTY),
     (
-        REVEAL_FAILED,
-        "无法在系统资源管理器中显示此文件。请检查该路径是否仍然可用。",
+        "explorer.openFolder",
+        rove_i18n::zh_cn::EXPLORER_OPEN_FOLDER,
     ),
-    ("explorer.empty", "尚未打开文件夹。"),
-    ("explorer.openFolder", "打开文件夹"),
-    ("explorer.loading", "正在加载…"),
-    ("explorer.readFailed.permission", "没有权限读取此文件夹。"),
+    ("explorer.loading", rove_i18n::zh_cn::COMMON_LOADING),
+    (
+        "explorer.readFailed.permission",
+        rove_i18n::zh_cn::EXPLORER_READ_FAILED_PERMISSION,
+    ),
     (
         "explorer.readFailed.missing",
-        "此文件夹已不存在或无法读取。",
+        rove_i18n::zh_cn::EXPLORER_READ_FAILED_MISSING,
     ),
     (
         "explorer.readFailed.tooLong",
-        "路径太长，无法读取此文件夹。",
+        rove_i18n::zh_cn::EXPLORER_READ_FAILED_TOO_LONG,
     ),
-    ("explorer.readFailed.other", "无法读取此文件夹。"),
-    ("explorer.badge.readonly", "只读"),
-    ("explorer.branch.title", "分支筛选"),
-    ("explorer.branch.only", "只看分支变更"),
-    ("explorer.branch.author", "提交者"),
-    ("explorer.branch.commit", "分支提交"),
-    ("explorer.branch.allAuthors", "全部提交者"),
-    ("explorer.branch.whole", "整个分支"),
-    ("explorer.branch.parent", "相对父提交"),
-    ("explorer.branch.base", "相对基准分支的分叉点 · 仅已提交"),
-    ("explorer.branch.clear", "清除"),
-    ("explorer.branch.files", "个文件"),
-    ("explorer.branch.empty", "没有匹配的文件。"),
+    (
+        "explorer.readFailed.other",
+        rove_i18n::zh_cn::EXPLORER_READ_FAILED_OTHER,
+    ),
+    (
+        "explorer.badge.readonly",
+        rove_i18n::zh_cn::CODE_VIEW_READONLY_LOCK,
+    ),
+    (
+        "explorer.branch.title",
+        rove_i18n::zh_cn::EXPLORER_BRANCH_TITLE,
+    ),
+    (
+        "explorer.branch.only",
+        rove_i18n::zh_cn::EXPLORER_BRANCH_ONLY,
+    ),
+    (
+        "explorer.branch.author",
+        rove_i18n::zh_cn::EXPLORER_BRANCH_AUTHOR,
+    ),
+    (
+        "explorer.branch.commit",
+        rove_i18n::zh_cn::EXPLORER_BRANCH_COMMIT,
+    ),
+    (
+        "explorer.branch.allAuthors",
+        rove_i18n::zh_cn::EXPLORER_BRANCH_ALL_AUTHORS,
+    ),
+    (
+        "explorer.branch.whole",
+        rove_i18n::zh_cn::EXPLORER_BRANCH_WHOLE,
+    ),
+    (
+        "explorer.branch.parent",
+        rove_i18n::zh_cn::EXPLORER_BRANCH_PARENT,
+    ),
+    (
+        "explorer.branch.base",
+        rove_i18n::zh_cn::EXPLORER_BRANCH_BASE,
+    ),
+    (
+        "explorer.branch.clear",
+        rove_i18n::zh_cn::EXPLORER_BRANCH_CLEAR,
+    ),
+    (
+        "explorer.branch.files",
+        rove_i18n::zh_cn::EXPLORER_BRANCH_FILES,
+    ),
+    (
+        "explorer.branch.empty",
+        rove_i18n::zh_cn::EXPLORER_BRANCH_EMPTY,
+    ),
     (
         "explorer.branch.unavailable",
-        "无法读取当前分支或比较基准。",
+        rove_i18n::zh_cn::EXPLORER_BRANCH_UNAVAILABLE,
     ),
-    ("explorer.branch.deleted", "该文件在所选范围内已删除。"),
-    ("explorer.git.onlyChanges", "只看本地变更"),
-    ("explorer.git.allFiles", "显示全部文件"),
-    ("explorer.git.empty", "没有本地变更。"),
-    ("explorer.git.deleted", "该文件已从工作区删除。"),
-    ("explorer.git.untracked", "Git 未跟踪"),
-    ("explorer.git.modified", "Git 未暂存的修改"),
-    ("explorer.git.staged", "Git 已暂存的改动"),
-    ("explorer.git.stagedAndModified", "Git 已暂存，另有未暂存的修改"),
+    (
+        "explorer.branch.deleted",
+        rove_i18n::zh_cn::EXPLORER_BRANCH_DELETED,
+    ),
+    (
+        "explorer.git.onlyChanges",
+        rove_i18n::zh_cn::EXPLORER_GIT_ONLY_CHANGES,
+    ),
+    (
+        "explorer.git.allFiles",
+        rove_i18n::zh_cn::EXPLORER_GIT_ALL_FILES,
+    ),
+    ("explorer.git.empty", rove_i18n::zh_cn::EXPLORER_GIT_EMPTY),
+    (
+        "explorer.git.deleted",
+        rove_i18n::zh_cn::EXPLORER_GIT_DELETED,
+    ),
+    (
+        "explorer.git.untracked",
+        rove_i18n::zh_cn::EXPLORER_GIT_UNTRACKED,
+    ),
+    (
+        "explorer.git.modified",
+        rove_i18n::zh_cn::EXPLORER_GIT_MODIFIED,
+    ),
+    ("explorer.git.staged", rove_i18n::zh_cn::EXPLORER_GIT_STAGED),
+    (
+        "explorer.git.stagedAndModified",
+        rove_i18n::zh_cn::EXPLORER_GIT_STAGED_AND_MODIFIED,
+    ),
 ];
 
 pub fn register_commands(registry: &mut CommandRegistry) -> Result<()> {

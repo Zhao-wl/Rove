@@ -136,6 +136,26 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
     };
     let rest = &args[1..];
     match command.as_str() {
+        "i18n-check" => {
+            let status = std::process::Command::new(env!("CARGO"))
+                .args([
+                    "run",
+                    "--quiet",
+                    "-p",
+                    "xtask",
+                    "--example",
+                    "i18n_check",
+                    "--",
+                ])
+                .args(rest)
+                .current_dir(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .parent()
+                        .unwrap(),
+                )
+                .status()?;
+            Ok(if status.success() { 0 } else { 1 })
+        }
         "gen-testdata" => gen_testdata::run(rest),
         "bench" => bench::run(rest),
         "startup" => startup::run(rest),

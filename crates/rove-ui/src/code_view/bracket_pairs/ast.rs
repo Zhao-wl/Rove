@@ -228,7 +228,7 @@ fn balanced(mut nodes: Vec<Node>) -> Node {
             };
             let group: Vec<Node> = rest.drain(..take).collect();
             if group.len() == 1 {
-                next.push(group.into_iter().next().expect("非空"));
+                next.push(group.into_iter().next().expect("non-empty"));
             } else {
                 next.push(make_list(group));
             }
@@ -236,7 +236,7 @@ fn balanced(mut nodes: Vec<Node>) -> Node {
         nodes = next;
     }
     if nodes.len() == 1 {
-        nodes.pop().expect("非空")
+        nodes.pop().expect("non-empty")
     } else {
         make_list(nodes)
     }
@@ -250,16 +250,16 @@ fn concat(a: Node, b: Node) -> Node {
         std::cmp::Ordering::Equal => make_list(vec![a, b]),
         std::cmp::Ordering::Greater => {
             let Node::List(list) = &a else {
-                unreachable!("高度大于 0 的只能是列表");
+                unreachable!("only a list can have positive height");
             };
             let mut kids = list.children.clone();
-            let last = kids.pop().expect("列表非空");
+            let last = kids.pop().expect("non-empty list");
             let merged = concat(last, b);
             regroup(kids, merged, list.height, true)
         }
         std::cmp::Ordering::Less => {
             let Node::List(list) = &b else {
-                unreachable!("高度大于 0 的只能是列表");
+                unreachable!("only a list can have positive height");
             };
             let mut kids = list.children.clone();
             let first = kids.remove(0);
@@ -275,7 +275,7 @@ fn regroup(mut siblings: Vec<Node>, merged: Node, height: u8, append: bool) -> N
     let merged_split = merged.height() == height;
     let parts: Vec<Node> = if merged_split {
         let Node::List(m) = &merged else {
-            unreachable!("分裂结果一定是列表");
+            unreachable!("split always produces a list");
         };
         m.children.clone()
     } else {
@@ -323,7 +323,7 @@ pub fn concat_all(items: Vec<Node>) -> Option<Node> {
         }
     }
     let mut iter = parts.into_iter();
-    let mut acc = iter.next().expect("非空");
+    let mut acc = iter.next().expect("non-empty");
     for node in iter {
         acc = concat(acc, node);
     }

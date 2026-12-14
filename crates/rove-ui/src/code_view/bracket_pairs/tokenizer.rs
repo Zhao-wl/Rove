@@ -173,7 +173,7 @@ impl<'a> Tokenizer<'a> {
             let token = self.produce();
             self.peeked = Some((token, before));
         }
-        self.peeked.expect("刚填过").0
+        self.peeked.expect("just populated").0
     }
 
     pub fn read(&mut self) -> Option<Token> {

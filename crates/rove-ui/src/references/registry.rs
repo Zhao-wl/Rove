@@ -41,72 +41,116 @@ pub const HIERARCHY: &[(&str, &str, &str)] = &[
     (
         "references-view.removeCallItem",
         "references.command.removeCallItem",
-        "从调用层级中移除",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_REMOVE_CALL_ITEM,
     ),
     (
         "references-view.removeTypeItem",
         "references.command.removeTypeItem",
-        "从类型层级中移除",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_REMOVE_TYPE_ITEM,
     ),
     (
         "references-view.showIncomingCalls",
         "references.command.showIncomingCalls",
-        "显示传入调用",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_SHOW_INCOMING_CALLS,
     ),
     (
         "references-view.showOutgoingCalls",
         "references.command.showOutgoingCalls",
-        "显示传出调用",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_SHOW_OUTGOING_CALLS,
     ),
     (
         "references-view.showSubtypes",
         "references.command.showSubtypes",
-        "显示子类型",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_SHOW_SUBTYPES,
     ),
     (
         "references-view.showSupertypes",
         "references.command.showSupertypes",
-        "显示超类型",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_SHOW_SUPERTYPES,
     ),
 ];
 
 /// 本视图实现的命令：(命令 ID, 标题字符串 key, 中文标题)。标题取 VS Code 中文语言包的措辞。
 pub const COMMANDS: &[(&str, &str, &str)] = &[
-    (VIEW, "references.command.showView", "显示引用"),
+    (
+        VIEW,
+        "references.command.showView",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_SHOW_VIEW,
+    ),
     (
         FIND_REFERENCES,
         "references.command.findReferences",
-        "在引用视图中查找所有引用",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_FIND_REFERENCES,
     ),
     (
         FIND_IMPLEMENTATIONS,
         "references.command.findImplementations",
-        "在引用视图中查找所有实现",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_FIND_IMPLEMENTATIONS,
     ),
-    (NEXT, "references.command.next", "转到下一个引用"),
-    (PREV, "references.command.prev", "转到上一个引用"),
-    (CLEAR, "references.command.clear", "清除"),
-    (CLEAR_HISTORY, "references.command.clearHistory", "清除历史"),
-    (COPY, "references.command.copy", "复制"),
-    (COPY_ALL, "references.command.copyAll", "全部复制"),
-    (COPY_PATH, "references.command.copyPath", "复制路径"),
+    (
+        NEXT,
+        "references.command.next",
+        rove_i18n::zh_cn::PEEK_COMMAND_NEXT,
+    ),
+    (
+        PREV,
+        "references.command.prev",
+        rove_i18n::zh_cn::PEEK_COMMAND_PREVIOUS,
+    ),
+    (
+        CLEAR,
+        "references.command.clear",
+        rove_i18n::zh_cn::EXPLORER_BRANCH_CLEAR,
+    ),
+    (
+        CLEAR_HISTORY,
+        "references.command.clearHistory",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_CLEAR_HISTORY,
+    ),
+    (
+        COPY,
+        "references.command.copy",
+        rove_i18n::zh_cn::ABOUT_COPY,
+    ),
+    (
+        COPY_ALL,
+        "references.command.copyAll",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_COPY_ALL,
+    ),
+    (
+        COPY_PATH,
+        "references.command.copyPath",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_COPY_PATH,
+    ),
     (
         PICK_FROM_HISTORY,
         "references.command.pickFromHistory",
-        "从历史记录中选取",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_PICK_FROM_HISTORY,
     ),
-    (REFIND, "references.command.refind", "重新运行"),
-    (REFRESH, "references.command.refresh", "刷新"),
+    (
+        REFIND,
+        "references.command.refind",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_REFIND,
+    ),
+    (
+        REFRESH,
+        "references.command.refresh",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_REFRESH,
+    ),
     (
         REMOVE_REFERENCE_ITEM,
         "references.command.removeReferenceItem",
-        "消除",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_REMOVE_REFERENCE_ITEM,
     ),
-    (TREE_FOCUS, "references.command.treeFocus", "聚焦引用视图"),
+    (
+        TREE_FOCUS,
+        "references.command.treeFocus",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_TREE_FOCUS,
+    ),
     (
         TREE_RESET_VIEW_LOCATION,
         "references.command.treeResetViewLocation",
-        "重置引用视图位置",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_TREE_RESET_VIEW_LOCATION,
     ),
 ];
 
@@ -122,29 +166,50 @@ pub mod context {
 }
 
 pub const STRINGS: &[(&str, &str)] = &[
-    ("references.view.title", "引用"),
-    ("references.title.references", "{symbol} — {count} 个引用"),
+    (
+        "references.view.title",
+        rove_i18n::zh_cn::REFERENCES_VIEW_TITLE,
+    ),
+    (
+        "references.title.references",
+        rove_i18n::zh_cn::REFERENCES_TITLE_REFERENCES,
+    ),
     (
         "references.title.implementations",
-        "{symbol} — {count} 个实现",
+        rove_i18n::zh_cn::PEEK_TITLE_IMPLEMENTATIONS,
     ),
-    ("references.marker.approximate", "近似"),
-    ("references.empty", "未找到“{symbol}”的引用"),
+    (
+        "references.marker.approximate",
+        rove_i18n::zh_cn::NAV_PEEK_APPROXIMATE,
+    ),
+    ("references.empty", rove_i18n::zh_cn::PEEK_EMPTY_REFERENCES),
     (
         "references.empty.approximate",
-        "未找到“{symbol}”的引用（语义索引构建中）",
+        rove_i18n::zh_cn::PEEK_EMPTY_REFERENCES_APPROXIMATE,
     ),
-    ("references.empty.implementations", "未找到“{symbol}”的实现"),
+    (
+        "references.empty.implementations",
+        rove_i18n::zh_cn::PEEK_EMPTY_IMPLEMENTATIONS,
+    ),
     (
         "references.empty.implementations.approximate",
-        "未找到“{symbol}”的实现（语义索引构建中）",
+        rove_i18n::zh_cn::PEEK_EMPTY_IMPLEMENTATIONS_APPROXIMATE,
     ),
-    ("references.noResult", "还没有查找过引用"),
-    ("references.loading", "正在查找…"),
+    (
+        "references.noResult",
+        rove_i18n::zh_cn::REFERENCES_NO_RESULT,
+    ),
+    ("references.loading", rove_i18n::zh_cn::REFERENCES_LOADING),
     ("references.fileCount", "{count}"),
     ("references.lineNumber", "{line}"),
-    ("references.history.title", "历史记录"),
-    ("references.history.empty", "历史记录是空的"),
+    (
+        "references.history.title",
+        rove_i18n::zh_cn::REFERENCES_HISTORY_TITLE,
+    ),
+    (
+        "references.history.empty",
+        rove_i18n::zh_cn::REFERENCES_HISTORY_EMPTY,
+    ),
     ("references.copy.item", "{path}:{line}:{column}"),
 ];
 

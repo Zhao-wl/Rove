@@ -1,0 +1,707 @@
+{
+  "codeView.command.addCommentLine": [
+    "vs/editor/contrib/comment/browser/comment",
+    "comment.line.add",
+    "Add Line Comment"
+  ],
+  "codeView.command.blockComment": [
+    "vs/editor/contrib/comment/browser/comment",
+    "comment.block",
+    "Toggle Block Comment"
+  ],
+  "codeView.command.cancelSelection": [
+    "vs/workbench/contrib/terminal/browser/terminalActions",
+    "workbench.action.terminal.clearSelection",
+    "Clear Selection"
+  ],
+  "codeView.command.cancelSelectionAnchor": [
+    "vs/editor/contrib/anchorSelect/browser/anchorSelect",
+    "cancelSelectionAnchor",
+    "Cancel Selection Anchor"
+  ],
+  "codeView.command.changeAll": [
+    "vs/editor/contrib/multicursor/browser/multicursor",
+    "changeAll.label",
+    "Change All Occurrences"
+  ],
+  "codeView.command.commentLine": [
+    "vs/editor/contrib/comment/browser/comment",
+    "comment.line",
+    "Toggle Line Comment"
+  ],
+  "codeView.command.copy": [
+    "vs/editor/contrib/clipboard/browser/clipboard",
+    "actions.clipboard.copyLabel",
+    "Copy"
+  ],
+  "codeView.command.copyLinesDown": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "lines.copyDown",
+    "Copy Line Down"
+  ],
+  "codeView.command.copyLinesUp": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "lines.copyUp",
+    "Copy Line Up"
+  ],
+  "codeView.command.cursorUndo": [
+    "vs/editor/contrib/cursorUndo/browser/cursorUndo",
+    "cursor.undo",
+    "Cursor Undo"
+  ],
+  "codeView.command.cut": [
+    "vs/editor/contrib/clipboard/browser/clipboard",
+    "actions.clipboard.cutLabel",
+    "Cut"
+  ],
+  "codeView.command.deleteAllLeft": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "lines.deleteAllLeft",
+    "Delete All Left"
+  ],
+  "codeView.command.deleteAllRight": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "lines.deleteAllRight",
+    "Delete All Right"
+  ],
+  "codeView.command.deleteLeft": [
+    "vs/workbench/contrib/notebook/browser/contrib/multicursor/notebookMulticursor",
+    "deleteLeftMultiSelection",
+    "Delete Left"
+  ],
+  "codeView.command.deleteLines": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "lines.delete",
+    "Delete Line"
+  ],
+  "codeView.command.expandLineSelection": [
+    "vs/editor/contrib/lineSelection/browser/lineSelection",
+    "expandLineSelection",
+    "Expand Line Selection"
+  ],
+  "codeView.command.fold": [
+    "vs/editor/contrib/folding/browser/folding",
+    "foldAction.label",
+    "Fold"
+  ],
+  "codeView.command.foldAll": [
+    "vs/editor/contrib/folding/browser/folding",
+    "foldAllAction.label",
+    "Fold All"
+  ],
+  "codeView.command.foldAllBlockComments": [
+    "vs/editor/contrib/folding/browser/folding",
+    "foldAllBlockComments.label",
+    "Fold All Block Comments"
+  ],
+  "codeView.command.foldAllMarkerRegions": [
+    "vs/editor/contrib/folding/browser/folding",
+    "foldAllMarkerRegions.label",
+    "Fold All Regions"
+  ],
+  "codeView.command.foldRecursively": [
+    "vs/editor/contrib/folding/browser/folding",
+    "foldRecursivelyAction.label",
+    "Fold Recursively"
+  ],
+  "codeView.command.goToFocusedStickyScrollLine": [
+    "vs/editor/contrib/stickyScroll/browser/stickyScrollActions",
+    "goToFocusedStickyScrollLine.title",
+    "Go to the focused sticky scroll line"
+  ],
+  "codeView.command.goToSelectionAnchor": [
+    "vs/editor/contrib/anchorSelect/browser/anchorSelect",
+    "goToSelectionAnchor",
+    "Go to Selection Anchor"
+  ],
+  "codeView.command.indentLines": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "lines.indent",
+    "Indent Line"
+  ],
+  "codeView.command.indentationToSpaces": [
+    "vs/editor/contrib/indentation/browser/indentation",
+    "indentationToSpaces",
+    "Convert Indentation to Spaces"
+  ],
+  "codeView.command.indentationToTabs": [
+    "vs/editor/contrib/indentation/browser/indentation",
+    "indentationToTabs",
+    "Convert Indentation to Tabs"
+  ],
+  "codeView.command.insertCursorAbove": [
+    "vs/editor/contrib/multicursor/browser/multicursor",
+    "mutlicursor.insertAbove",
+    "Add Cursor Above"
+  ],
+  "codeView.command.insertCursorAtEndOfEachLineSelected": [
+    "vs/editor/contrib/multicursor/browser/multicursor",
+    "mutlicursor.insertAtEndOfEachLineSelected",
+    "Add Cursors to Line Ends"
+  ],
+  "codeView.command.insertCursorBelow": [
+    "vs/editor/contrib/multicursor/browser/multicursor",
+    "mutlicursor.insertBelow",
+    "Add Cursor Below"
+  ],
+  "codeView.command.insertLineAfter": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "lines.insertAfter",
+    "Insert Line Below"
+  ],
+  "codeView.command.insertLineBefore": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "lines.insertBefore",
+    "Insert Line Above"
+  ],
+  "codeView.command.joinLines": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "lines.joinLines",
+    "Join Lines"
+  ],
+  "codeView.command.moveLinesDown": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "lines.moveDown",
+    "Move Line Down"
+  ],
+  "codeView.command.moveLinesUp": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "lines.moveUp",
+    "Move Line Up"
+  ],
+  "codeView.command.outdentLines": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "lines.outdent",
+    "Outdent Line"
+  ],
+  "codeView.command.paste": [
+    "vs/editor/contrib/clipboard/browser/clipboard",
+    "actions.clipboard.pasteLabel",
+    "Paste"
+  ],
+  "codeView.command.redo": [
+    "vs/editor/browser/editorExtensions",
+    "redo",
+    "Redo"
+  ],
+  "codeView.command.removeCommentLine": [
+    "vs/editor/contrib/comment/browser/comment",
+    "comment.line.remove",
+    "Remove Line Comment"
+  ],
+  "codeView.command.removeManualFoldingRanges": [
+    "vs/editor/contrib/folding/browser/folding",
+    "removeManualFoldingRanges.label",
+    "Remove Manual Folding Ranges"
+  ],
+  "codeView.command.selectAll": [
+    "vs/workbench/contrib/notebook/browser/contrib/clipboard/notebookClipboard",
+    "notebook.cell.output.selectAll",
+    "Select All"
+  ],
+  "codeView.command.selectEditor": [
+    "vs/editor/contrib/stickyScroll/browser/stickyScrollActions",
+    "selectEditor.title",
+    "Select Editor"
+  ],
+  "codeView.command.selectFromAnchorToCursor": [
+    "vs/editor/contrib/anchorSelect/browser/anchorSelect",
+    "selectFromAnchorToCursor",
+    "Select from Anchor to Cursor"
+  ],
+  "codeView.command.selectPreviousStickyScrollLine": [
+    "vs/editor/contrib/stickyScroll/browser/stickyScrollActions",
+    "selectPreviousStickyScrollLine.title",
+    "Select the previous sticky scroll line"
+  ],
+  "codeView.command.setSelectionAnchor": [
+    "vs/editor/contrib/anchorSelect/browser/anchorSelect",
+    "setSelectionAnchor",
+    "Set Selection Anchor"
+  ],
+  "codeView.command.sortLinesAscending": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "lines.sortAscending",
+    "Sort Lines Ascending"
+  ],
+  "codeView.command.sortLinesDescending": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "lines.sortDescending",
+    "Sort Lines Descending"
+  ],
+  "codeView.command.toggleFold": [
+    "vs/editor/contrib/folding/browser/folding",
+    "toggleFoldAction.label",
+    "Toggle Fold"
+  ],
+  "codeView.command.toggleFoldRecursively": [
+    "vs/editor/contrib/folding/browser/folding",
+    "toggleFoldRecursivelyAction.label",
+    "Toggle Fold Recursively"
+  ],
+  "codeView.command.transformToLowercase": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "editor.transformToLowercase",
+    "Transform to Lowercase"
+  ],
+  "codeView.command.transformToTitlecase": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "editor.transformToTitlecase",
+    "Transform to Title Case"
+  ],
+  "codeView.command.transformToUppercase": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "editor.transformToUppercase",
+    "Transform to Uppercase"
+  ],
+  "codeView.command.transpose": [
+    "vs/editor/contrib/linesOperations/browser/linesOperations",
+    "editor.transpose",
+    "Transpose Characters around the Cursor"
+  ],
+  "codeView.command.transposeLetters": [
+    "vs/editor/contrib/caretOperations/browser/transpose",
+    "transposeLetters.label",
+    "Transpose Letters"
+  ],
+  "codeView.command.undo": [
+    "vs/editor/browser/editorExtensions",
+    "undo",
+    "Undo"
+  ],
+  "codeView.command.unfold": [
+    "vs/editor/contrib/folding/browser/folding",
+    "unfoldAction.label",
+    "Unfold"
+  ],
+  "codeView.command.unfoldAll": [
+    "vs/editor/contrib/folding/browser/folding",
+    "unfoldAllAction.label",
+    "Unfold All"
+  ],
+  "codeView.command.unfoldAllExcept": [
+    "vs/editor/contrib/folding/browser/folding",
+    "unfoldAllExcept.label",
+    "Unfold All Except Selected"
+  ],
+  "codeView.command.unfoldAllMarkerRegions": [
+    "vs/editor/contrib/folding/browser/folding",
+    "unfoldAllMarkerRegions.label",
+    "Unfold All Regions"
+  ],
+  "codeView.command.unfoldRecursively": [
+    "vs/editor/contrib/folding/browser/folding",
+    "unFoldRecursivelyAction.label",
+    "Unfold Recursively"
+  ],
+  "find.button.close": [
+    "vs/base/browser/ui/tree/abstractTree",
+    "close",
+    "Close"
+  ],
+  "find.button.next": [
+    "vs/editor/contrib/find/browser/findWidget",
+    "label.nextMatchButton",
+    "Next Match"
+  ],
+  "find.button.previous": [
+    "vs/editor/contrib/find/browser/findWidget",
+    "label.previousMatchButton",
+    "Previous Match"
+  ],
+  "find.button.replace": [
+    "vs/editor/contrib/find/browser/findController",
+    "startReplace",
+    "Replace"
+  ],
+  "find.button.replaceAll": [
+    "vs/editor/contrib/find/browser/findWidget",
+    "label.replaceAllButton",
+    "Replace All"
+  ],
+  "find.button.toggleReplace": [
+    "vs/editor/contrib/find/browser/findWidget",
+    "label.toggleReplaceButton",
+    "Toggle Replace"
+  ],
+  "find.command.close": [
+    "vs/workbench/contrib/browserView/electron-browser/features/browserEditorFindFeature",
+    "browser.hideFindAction",
+    "Close Find Widget"
+  ],
+  "find.command.find": [
+    "vs/editor/contrib/find/browser/findController",
+    "startFindAction",
+    "Find"
+  ],
+  "find.command.next": [
+    "vs/editor/contrib/find/browser/findController",
+    "findNextMatchAction",
+    "Find Next"
+  ],
+  "find.command.nextSelection": [
+    "vs/editor/contrib/find/browser/findController",
+    "nextSelectionMatchFindAction",
+    "Find Next Selection"
+  ],
+  "find.command.previous": [
+    "vs/editor/contrib/find/browser/findController",
+    "findPreviousMatchAction",
+    "Find Previous"
+  ],
+  "find.command.previousSelection": [
+    "vs/editor/contrib/find/browser/findController",
+    "previousSelectionMatchFindAction",
+    "Find Previous Selection"
+  ],
+  "find.command.selectAllMatches": [
+    "vs/workbench/contrib/searchEditor/browser/searchEditor.contribution",
+    "searchEditor.action.selectAllSearchEditorMatches",
+    "Select All Matches"
+  ],
+  "find.command.toggleCase": [
+    "vs/workbench/contrib/search/browser/searchActionsNav",
+    "ToggleCaseSensitiveCommandId.label",
+    "Toggle Case Sensitive"
+  ],
+  "find.command.togglePreserveCase": [
+    "vs/workbench/contrib/search/browser/searchActionsNav",
+    "TogglePreserveCaseId.label",
+    "Toggle Preserve Case"
+  ],
+  "find.command.toggleRegex": [
+    "vs/workbench/contrib/search/browser/searchActionsNav",
+    "ToggleRegexCommandId.label",
+    "Toggle Regex"
+  ],
+  "find.command.toggleWholeWord": [
+    "vs/workbench/contrib/searchEditor/browser/searchEditor.contribution",
+    "searchEditor.action.toggleSearchEditorWholeWord",
+    "Toggle Match Whole Word"
+  ],
+  "find.toggle.case": [
+    "vs/base/browser/ui/findinput/findInputToggles",
+    "caseDescription",
+    "Match Case"
+  ],
+  "find.toggle.inSelection": [
+    "vs/editor/contrib/find/browser/findWidget",
+    "label.toggleSelectionFind",
+    "Find in Selection"
+  ],
+  "find.toggle.preserveCase": [
+    "vs/base/browser/ui/findinput/replaceInput",
+    "label.preserveCaseToggle",
+    "Preserve Case"
+  ],
+  "find.toggle.regex": [
+    "vs/base/browser/ui/findinput/findInputToggles",
+    "regexDescription",
+    "Use Regular Expression"
+  ],
+  "find.toggle.wholeWord": [
+    "vs/base/browser/ui/findinput/findInputToggles",
+    "wordsDescription",
+    "Match Whole Word"
+  ],
+  "menu.closeEditor": [
+    "vs/workbench/browser/parts/editor/editor.contribution",
+    "closeEditor",
+    "Close Editor"
+  ],
+  "menu.closeWindow": [
+    "vs/workbench/electron-browser/actions/windowActions",
+    "close",
+    "Close Window"
+  ],
+  "menu.commandPalette": [
+    "vs/workbench/contrib/quickaccess/browser/quickAccess.contribution",
+    "commandPalette",
+    "Command Palette..."
+  ],
+  "menu.explorer": [
+    "vs/sessions/contrib/files/browser/files.contribution",
+    "explore",
+    "Explorer"
+  ],
+  "menu.findInFiles": [
+    "vs/workbench/browser/parts/editor/editorGroupWatermark",
+    "watermark.findInFiles",
+    "Find in Files"
+  ],
+  "menu.gotoDeclaration": [
+    "vs/editor/contrib/gotoSymbol/browser/goToCommands",
+    "actions.goToDeclaration.label",
+    "Go to Declaration"
+  ],
+  "menu.gotoDefinition": [
+    "vs/editor/contrib/gotoSymbol/browser/goToCommands",
+    "actions.goToDecl.label",
+    "Go to Definition"
+  ],
+  "menu.gotoFile": [
+    "vs/workbench/browser/actions/quickAccessActions",
+    "quickOpen",
+    "Go to File..."
+  ],
+  "menu.gotoImplementation": [
+    "vs/editor/contrib/gotoSymbol/browser/goToCommands",
+    "actions.goToImplementation.label",
+    "Go to Implementations"
+  ],
+  "menu.gotoLine": [
+    "vs/editor/common/standaloneStrings",
+    "gotoLineActionLabel",
+    "Go to Line/Column..."
+  ],
+  "menu.gotoReferences": [
+    "vs/editor/contrib/gotoSymbol/browser/goToCommands",
+    "goToReferences.label",
+    "Go to References"
+  ],
+  "menu.gotoSymbolInEditor": [
+    "vs/workbench/contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess",
+    "gotoSymbol",
+    "Go to Symbol in Editor..."
+  ],
+  "menu.gotoSymbolInWorkspace": [
+    "vs/workbench/contrib/search/browser/searchActionsSymbol",
+    "showTriggerActions",
+    "Go to Symbol in Workspace..."
+  ],
+  "menu.gotoTypeDefinition": [
+    "vs/editor/contrib/gotoSymbol/browser/goToCommands",
+    "actions.goToTypeDefinition.label",
+    "Go to Type Definition"
+  ],
+  "menu.navigateBack": [
+    "vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted.contribution",
+    "welcome.goBack",
+    "Go Back"
+  ],
+  "menu.navigateForward": [
+    "vs/sessions/contrib/sessions/browser/sessionsActions",
+    "sessionsGoForward",
+    "Go Forward"
+  ],
+  "menu.newUntitledFile": [
+    "vs/workbench/contrib/files/browser/fileActions.contribution",
+    "newFile",
+    "New Text File"
+  ],
+  "menu.openFile": [
+    "vs/workbench/browser/actions/workspaceActions",
+    "openFile",
+    "Open File..."
+  ],
+  "menu.openFolder": [
+    "vs/workbench/browser/actions/workspaceActions",
+    "openFolder",
+    "Open Folder..."
+  ],
+  "menu.openRecent": [
+    "vs/workbench/browser/parts/editor/editorGroupWatermark",
+    "watermark.openRecent",
+    "Open Recent"
+  ],
+  "menu.revertFile": [
+    "vs/workbench/contrib/files/browser/fileActions.contribution",
+    "revert",
+    "Revert File"
+  ],
+  "menu.save": [
+    "vs/platform/accessibilitySignal/browser/accessibilitySignalService",
+    "accessibility.signals.save",
+    "Save"
+  ],
+  "menu.saveAll": [
+    "vs/workbench/contrib/files/browser/fileActions.contribution",
+    "saveAll",
+    "Save All"
+  ],
+  "menu.saveAs": [
+    "vs/workbench/contrib/chat/browser/attachments/chatAttachmentWidgets",
+    "chat.attachment.saveFileButton",
+    "Save As..."
+  ],
+  "menu.search": [
+    "vs/platform/agentHost/node/copilot/copilotToolDisplay",
+    "toolName.search",
+    "Search"
+  ],
+  "menu.togglePanel": [
+    "vs/workbench/browser/actions/layoutActions",
+    "panel",
+    "Panel"
+  ],
+  "menu.toggleSidebar": [
+    "vs/workbench/browser/actions/layoutActions",
+    "primary sidebar",
+    "Primary Side Bar"
+  ],
+  "menu.toggleStatusBar": [
+    "vs/workbench/browser/actions/layoutActions",
+    "statusBar",
+    "Status Bar"
+  ],
+  "menu.welcome": [
+    "vs/workbench/contrib/welcomeAgentSessions/browser/agentSessionsWelcomeInput",
+    "agentSessionsWelcome",
+    "Welcome"
+  ],
+  "menu.zoomIn": [
+    "vs/workbench/contrib/browserView/electron-browser/features/browserEditorZoomFeature",
+    "browser.zoomInAction",
+    "Zoom In"
+  ],
+  "menu.zoomOut": [
+    "vs/workbench/contrib/browserView/electron-browser/features/browserEditorZoomFeature",
+    "browser.zoomOutAction",
+    "Zoom Out"
+  ],
+  "menu.zoomReset": [
+    "vs/workbench/contrib/browserView/electron-browser/features/browserEditorZoomFeature",
+    "browser.resetZoomAction",
+    "Reset Zoom"
+  ],
+  "search.command.cancel": [
+    "vs/workbench/contrib/search/browser/searchActionsTopBar",
+    "CancelSearchAction.label",
+    "Cancel Search"
+  ],
+  "search.command.clear": [
+    "vs/workbench/contrib/preferences/browser/preferences.contribution",
+    "clear",
+    "Clear Search Results"
+  ],
+  "search.command.copyAll": [
+    "vs/workbench/contrib/chat/browser/actions/chatCopyActions",
+    "interactive.copyAll.label",
+    "Copy All"
+  ],
+  "search.command.copyPath": [
+    "vs/sessions/contrib/aiCustomizationTreeView/browser/aiCustomizationTreeView.contribution",
+    "copyPath",
+    "Copy Path"
+  ],
+  "search.command.openResultToSide": [
+    "vs/editor/contrib/quickAccess/browser/gotoSymbolQuickAccess",
+    "openToSide",
+    "Open to the Side"
+  ],
+  "search.command.refresh": [
+    "vs/workbench/browser/parts/views/treeView",
+    "refresh",
+    "Refresh"
+  ],
+  "search.command.remove": [
+    "vs/workbench/contrib/chat/browser/widget/chatContentParts/chatConfirmationContentPart",
+    "dismiss",
+    "Dismiss"
+  ],
+  "search.command.toggleRegex": [
+    "vs/workbench/contrib/searchEditor/browser/searchEditor.contribution",
+    "searchEditor.action.toggleSearchEditorRegex",
+    "Toggle Use Regular Expression"
+  ],
+  "search.excludes": [
+    "vs/workbench/contrib/search/browser/searchView",
+    "searchScope.excludes",
+    "files to exclude"
+  ],
+  "search.includes": [
+    "vs/workbench/contrib/search/browser/searchView",
+    "searchScope.includes",
+    "files to include"
+  ],
+  "search.noResults": [
+    "vs/editor/contrib/gotoSymbol/browser/referencesModel",
+    "aria.result.0",
+    "No results found"
+  ],
+  "search.replace.cancel": [
+    "vs/editor/contrib/rename/browser/renameWidget",
+    "cancelRenameSuggestionsButton",
+    "Cancel"
+  ],
+  "search.replace.open": [
+    "vs/workbench/contrib/search/browser/searchActionsNav",
+    "replaceInFiles",
+    "Replace in Files"
+  ],
+  "search.searching": [
+    "vs/sessions/browser/parts/mobile/mobilePickerSheet",
+    "mobilePickerSheet.searching",
+    "Searching…"
+  ],
+  "welcome.command.openKeybindings": [
+    "vs/workbench/contrib/preferences/browser/preferences.contribution",
+    "openGlobalKeybindingsFile",
+    "Open Keyboard Shortcuts (JSON)"
+  ],
+  "welcome.command.openSettings": [
+    "vs/workbench/contrib/preferences/browser/preferences.contribution",
+    "openUserSettingsJson",
+    "Open User Settings (JSON)"
+  ],
+  "welcome.command.selectIconTheme": [
+    "vs/workbench/contrib/themes/browser/themes.contribution",
+    "selectIconTheme.label",
+    "File Icon Theme"
+  ],
+  "welcome.command.selectTheme": [
+    "vs/workbench/contrib/themes/browser/themes.contribution",
+    "selectTheme.label",
+    "Color Theme"
+  ],
+  "welcome.iconTheme.none": [
+    "vs/workbench/services/themes/common/themeConfiguration",
+    "noIconThemeDesc",
+    "No file icons"
+  ],
+  "welcome.iconTheme.placeholder": [
+    "vs/workbench/contrib/extensions/browser/extensionsActions",
+    "select file icon theme",
+    "Select File Icon Theme"
+  ],
+  "welcome.menu.keybindings": [
+    "vs/workbench/contrib/extensions/browser/extensions.contribution",
+    "workbench.extensions.action.configureKeybindings",
+    "Keyboard Shortcuts"
+  ],
+  "welcome.more": [
+    "vs/workbench/browser/parts/notifications/notificationsCenter",
+    "moreSources",
+    "More…"
+  ],
+  "welcome.noFolderTitle": [
+    "vs/workbench/contrib/files/browser/views/emptyView",
+    "noWorkspace",
+    "No Folder Opened"
+  ],
+  "welcome.openFile": [
+    "vs/platform/dialogs/electron-main/dialogMainService",
+    "openFile",
+    "Open File"
+  ],
+  "welcome.openFolder": [
+    "vs/platform/dialogs/electron-main/dialogMainService",
+    "openFolder",
+    "Open Folder"
+  ],
+  "welcome.section.recent": [
+    "vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted",
+    "recent",
+    "Recent"
+  ],
+  "welcome.showOnStartup": [
+    "vs/workbench/contrib/welcomeAgentSessions/browser/agentSessionsWelcome",
+    "showOnStartup",
+    "Show welcome page on startup"
+  ],
+  "welcome.watermark.commandPalette": [
+    "vs/editor/common/standaloneStrings",
+    "quickCommandActionLabel",
+    "Command Palette"
+  ]
+}

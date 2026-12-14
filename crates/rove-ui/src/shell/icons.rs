@@ -19,7 +19,7 @@ pub fn codepoint(name: &str) -> Option<char> {
     TABLE
         .get_or_init(|| {
             let raw: BTreeMap<String, u32> =
-                serde_json::from_str(MAPPING).expect("内置 codicons 映射必须是合法 JSON");
+                serde_json::from_str(MAPPING).expect("embedded codicons must be valid JSON");
             raw.into_iter()
                 .filter_map(|(k, v)| char::from_u32(v).map(|c| (k, c)))
                 .collect()

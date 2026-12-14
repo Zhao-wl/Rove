@@ -45,37 +45,65 @@ pub mod context {
 
 /// (命令 ID, 标题字符串 key, 中文标题)。
 pub const COMMANDS: &[(&str, &str, &str)] = &[
-    (GO_TO_REFERENCES, "peek.command.goToReferences", "转到引用"),
-    (PEEK_DEFINITION, "peek.command.peekDefinition", "速览定义"),
+    (
+        GO_TO_REFERENCES,
+        "peek.command.goToReferences",
+        rove_i18n::zh_cn::MENU_GOTO_REFERENCES,
+    ),
+    (
+        PEEK_DEFINITION,
+        "peek.command.peekDefinition",
+        rove_i18n::zh_cn::PEEK_COMMAND_PEEK_DEFINITION,
+    ),
     (
         PEEK_IMPLEMENTATION,
         "peek.command.peekImplementation",
-        "速览实现",
+        rove_i18n::zh_cn::PEEK_COMMAND_PEEK_IMPLEMENTATION,
     ),
     (
         REFERENCE_SEARCH_TRIGGER,
         "peek.command.referenceSearchTrigger",
-        "速览引用",
+        rove_i18n::zh_cn::PEEK_COMMAND_REFERENCE_SEARCH_TRIGGER,
     ),
-    (CLOSE, "peek.command.close", "关闭速览窗口"),
-    (NEXT, "peek.command.next", "转到下一个引用"),
-    (PREVIOUS, "peek.command.previous", "转到上一个引用"),
+    (
+        CLOSE,
+        "peek.command.close",
+        rove_i18n::zh_cn::PEEK_COMMAND_CLOSE,
+    ),
+    (
+        NEXT,
+        "peek.command.next",
+        rove_i18n::zh_cn::PEEK_COMMAND_NEXT,
+    ),
+    (
+        PREVIOUS,
+        "peek.command.previous",
+        rove_i18n::zh_cn::PEEK_COMMAND_PREVIOUS,
+    ),
     (
         NEXT_FROM_EMBEDDED,
         "peek.command.nextFromEmbedded",
-        "转到下一个引用",
+        rove_i18n::zh_cn::PEEK_COMMAND_NEXT,
     ),
     (
         PREVIOUS_FROM_EMBEDDED,
         "peek.command.previousFromEmbedded",
-        "转到上一个引用",
+        rove_i18n::zh_cn::PEEK_COMMAND_PREVIOUS,
     ),
-    (REVEAL, "peek.command.reveal", "打开引用"),
-    (OPEN_TO_SIDE, "peek.command.openToSide", "在侧边打开引用"),
+    (
+        REVEAL,
+        "peek.command.reveal",
+        rove_i18n::zh_cn::PEEK_COMMAND_REVEAL,
+    ),
+    (
+        OPEN_TO_SIDE,
+        "peek.command.openToSide",
+        rove_i18n::zh_cn::PEEK_COMMAND_OPEN_TO_SIDE,
+    ),
     (
         TOGGLE_FOCUS,
         "peek.command.toggleFocus",
-        "在速览预览与结果列表之间切换焦点",
+        rove_i18n::zh_cn::PEEK_COMMAND_TOGGLE_FOCUS,
     ),
 ];
 
@@ -95,39 +123,66 @@ pub const EXTRA_DEFAULTS: &[(&str, &str, &str)] = &[(
 
 /// 其余界面字符串。
 pub const STRINGS: &[(&str, &str)] = &[
-    ("peek.title.references", "{symbol} — {count} 个位置"),
-    ("peek.title.definitions", "{symbol} — {count} 个定义"),
-    ("peek.title.implementations", "{symbol} — {count} 个实现"),
-    ("peek.marker.approximate", "近似"),
-    ("peek.marker.candidates", "近似 · {count} 个候选"),
-    ("peek.empty.references", "未找到“{symbol}”的引用"),
+    (
+        "peek.title.references",
+        rove_i18n::zh_cn::PEEK_TITLE_REFERENCES,
+    ),
+    (
+        "peek.title.definitions",
+        rove_i18n::zh_cn::PEEK_TITLE_DEFINITIONS,
+    ),
+    (
+        "peek.title.implementations",
+        rove_i18n::zh_cn::PEEK_TITLE_IMPLEMENTATIONS,
+    ),
+    (
+        "peek.marker.approximate",
+        rove_i18n::zh_cn::NAV_PEEK_APPROXIMATE,
+    ),
+    (
+        "peek.marker.candidates",
+        rove_i18n::zh_cn::NAV_PEEK_APPROXIMATE_CANDIDATES,
+    ),
+    (
+        "peek.empty.references",
+        rove_i18n::zh_cn::PEEK_EMPTY_REFERENCES,
+    ),
     (
         "peek.empty.references.approximate",
-        "未找到“{symbol}”的引用（语义索引构建中）",
+        rove_i18n::zh_cn::PEEK_EMPTY_REFERENCES_APPROXIMATE,
     ),
-    ("peek.empty.definitions", "未找到“{symbol}”的定义"),
+    (
+        "peek.empty.definitions",
+        rove_i18n::zh_cn::PEEK_EMPTY_DEFINITIONS,
+    ),
     (
         "peek.empty.definitions.approximate",
-        "未找到“{symbol}”的定义（语义索引构建中）",
+        rove_i18n::zh_cn::PEEK_EMPTY_DEFINITIONS_APPROXIMATE,
     ),
-    ("peek.empty.implementations", "未找到“{symbol}”的实现"),
+    (
+        "peek.empty.implementations",
+        rove_i18n::zh_cn::PEEK_EMPTY_IMPLEMENTATIONS,
+    ),
     (
         "peek.empty.implementations.approximate",
-        "未找到“{symbol}”的实现（语义索引构建中）",
+        rove_i18n::zh_cn::PEEK_EMPTY_IMPLEMENTATIONS_APPROXIMATE,
     ),
-    ("peek.unavailable.implementations", "未找到实现"),
-    ("peek.loading", "正在加载…"),
-    ("peek.external", "外部符号：{signature}"),
-    ("peek.openFailed", "无法打开“{file}”"),
+    (
+        "peek.unavailable.implementations",
+        rove_i18n::zh_cn::PEEK_UNAVAILABLE_IMPLEMENTATIONS,
+    ),
+    ("peek.loading", rove_i18n::zh_cn::COMMON_LOADING),
+    ("peek.external", rove_i18n::zh_cn::PEEK_EXTERNAL),
+    ("peek.openFailed", rove_i18n::zh_cn::PEEK_OPEN_FAILED),
     ("peek.fileCount", "{count}"),
     ("peek.lineNumber", "{line}"),
-    ("peek.close", "关闭"),
+    ("peek.close", rove_i18n::zh_cn::ABOUT_CLOSE),
+    ("peek.readOnly", rove_i18n::zh_cn::PEEK_READ_ONLY),
+    ("peek.symbolHere", rove_i18n::zh_cn::PEEK_SYMBOL_HERE),
     (
-        "peek.readOnly",
-        "速览中的代码是只读的。双击或按 Enter 在编辑器中打开。",
+        "peek.referenceCount",
+        rove_i18n::zh_cn::PEEK_REFERENCE_COUNT,
     ),
-    ("peek.symbolHere", "此处的符号"),
-    ("peek.referenceCount", "{count} 个引用"),
 ];
 
 /// 速览窗口的颜色键（THEME_COLORS.md “Peek view colors”，16 个）。粘性滚动的两个键随 R54

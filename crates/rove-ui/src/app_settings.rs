@@ -15,6 +15,16 @@ type Register = fn(&mut SettingRegistry) -> Result<()>;
 fn modules() -> &'static [(&'static str, Register)] {
     &[
         ("shell", crate::shell::catalog::register_settings),
+        ("locale", |registry| {
+            registry.register(
+                "rove.locale",
+                rove_config::Setting {
+                    default: rove_base::Value::String("auto".into()),
+                    rove_default: None,
+                    language_overridable: false,
+                },
+            )
+        }),
         ("rove-buffer", rove_buffer::settings::register),
         ("code_view", crate::code_view::options::register),
         ("minimap", crate::code_view::minimap::register_settings),

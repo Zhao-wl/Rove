@@ -268,6 +268,7 @@ pub struct Workbench {
     switch_started: Option<(TabId, Instant)>,
     theme: Arc<dyn Theme>,
     strings: StringTable,
+    locale: super::locale::Locale,
     shell: Shell,
     /// #14 command table shared with the keybinding service (`crate::keys`).
     commands: Arc<CommandCenter>,
@@ -420,6 +421,7 @@ impl Workbench {
         settings: EditorSettings,
         cx: &mut Context<Self>,
     ) -> Self {
+        let locale = super::locale::select(&*services, cx);
         let owner = cx.entity().downgrade();
         let app = cx.to_async();
         let background = cx.background_executor().clone();
@@ -569,6 +571,7 @@ impl Workbench {
             switch_started: None,
             theme,
             strings: appearance::strings().unwrap(),
+            locale,
             shell,
             commands: {
                 crate::keys::init(cx);
@@ -662,7 +665,7 @@ impl Workbench {
         for (id, c) in view.shell.contributions.entries() {
             assert!(
                 KNOWN_FACTORIES.contains(&c.factory_key.as_ref()),
-                "{id}: 未装配的工厂 {}",
+                "{id}: missing factory {}",
                 c.factory_key
             );
             view.strings
@@ -671,7 +674,7 @@ impl Workbench {
             if let Some(command) = &c.command {
                 assert!(
                     view.commands.registry().get(command).is_some(),
-                    "{id}: 未登记的命令 {command}"
+                    "{id}: unregistered command {command}"
                 );
             }
         }
@@ -734,6 +737,24 @@ impl Workbench {
     fn settings_changed(&mut self, keys: &BTreeSet<Arc<str>>, cx: &mut Context<Self>) {
         // 工作台按键现读设置，只需放弃被外部改动的本窗口临时值。
         self.shell.settings_changed(keys);
+        if keys.contains(super::locale::KEY) {
+            let locale = super::locale::select(&*self.settings, cx);
+            if locale != self.locale {
+                self.locale = locale;
+                self.strings = appearance::strings().unwrap();
+                self.find_strings = Arc::new(appearance::strings().unwrap());
+                self.status.invalidate();
+                let _ = shell::view::report(
+                    self,
+                    "locale.restart",
+                    Reason::Global(crate::feedback::Severity::Info),
+                    Message::key("locale.restart"),
+                    Arc::from([]),
+                    cx,
+                );
+                cx.notify();
+            }
+        }
         if keys.contains(rove_update::mode::SETTING_KEY) {
             self.update_mode_changed(cx);
         }
@@ -741,7 +762,9 @@ impl Workbench {
         if keys.iter().any(|k| k.starts_with("workbench.editor")) {
             match EditorSettings::read(&*self.settings) {
                 Ok(settings) => self.editor.settings = settings,
-                Err(e) => eprintln!("settings: 编辑器设置无效，沿用旧值：{e}"),
+                Err(e) => {
+                    eprintln!("settings: invalid editor settings, keeping previous values: {e}")
+                }
             }
         }
         // #29：markdown.* 变化重新渲染；编辑器设置重建后恢复“预览是否可用”。
@@ -2609,7 +2632,7 @@ fn launch_internal(
                 })
             });
             if let Err(e) = opened {
-                eprintln!("welcome: 无法打开新窗口：{e}");
+                eprintln!("welcome: cannot open window: {e}");
             }
         }
         if restoring_folders && !startup.extra_folders.is_empty() {

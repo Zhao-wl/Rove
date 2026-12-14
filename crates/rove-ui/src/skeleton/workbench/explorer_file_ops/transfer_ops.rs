@@ -257,9 +257,17 @@ impl Workbench {
         let message = if overwrites > 0 {
             "explorer.paste.replace"
         } else if drop {
-            "explorer.drop.confirm"
+            if count == 1 {
+                "explorer.drop.confirm.single"
+            } else {
+                "explorer.drop.confirm"
+            }
         } else {
-            "explorer.paste.native"
+            if count == 1 {
+                "explorer.paste.native.single"
+            } else {
+                "explorer.paste.native"
+            }
         };
         let _ = self.shell.feedback.report(
             key,

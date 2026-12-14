@@ -68,112 +68,181 @@ const REGISTERED_ONLY: &[(&str, &str)] = &[
 ];
 
 const COMMANDS: &[(&str, &str, &str)] = &[
-    (FORMAT, "structure.format", "格式化文档"),
+    (
+        FORMAT,
+        "structure.format",
+        rove_i18n::zh_cn::STRUCTURE_FORMAT,
+    ),
     (
         FORMAT_NONE,
         "structure.noFormatter",
-        "当前文档没有可用的格式化工具。",
+        rove_i18n::zh_cn::STRUCTURE_NO_FORMATTER,
     ),
     (
         FORMAT_SELECTION,
         "structure.formatSelection",
-        "格式化选中内容",
+        rove_i18n::zh_cn::STRUCTURE_FORMAT_SELECTION,
     ),
     (
         COLLAPSE_SIBLINGS,
         "structure.collapseSiblings",
-        "折叠同级节点",
+        rove_i18n::zh_cn::STRUCTURE_COLLAPSE_SIBLINGS,
     ),
-    (NEXT, "structure.next", "转到下一个问题"),
-    (PREVIOUS, "structure.previous", "转到上一个问题"),
-    (CLOSE_MARKER, "structure.closeMarker", "关闭问题速览"),
+    (NEXT, "structure.next", rove_i18n::zh_cn::STRUCTURE_NEXT),
+    (
+        PREVIOUS,
+        "structure.previous",
+        rove_i18n::zh_cn::STRUCTURE_PREVIOUS,
+    ),
+    (
+        CLOSE_MARKER,
+        "structure.closeMarker",
+        rove_i18n::zh_cn::STRUCTURE_CLOSE_MARKER,
+    ),
     (
         NEXT_FILES,
         "structure.nextAcrossFiles",
-        "转到工作区的下一个问题",
+        rove_i18n::zh_cn::STRUCTURE_NEXT_ACROSS_FILES,
     ),
     (
         PREVIOUS_FILES,
         "structure.previousAcrossFiles",
-        "转到工作区的上一个问题",
+        rove_i18n::zh_cn::STRUCTURE_PREVIOUS_ACROSS_FILES,
     ),
     (
         "problems.action.clearFilterText",
         "structure.clearProblemsFilter",
-        "清除问题筛选",
+        rove_i18n::zh_cn::STRUCTURE_CLEAR_PROBLEMS_FILTER,
     ),
-    ("problems.action.copy", "structure.copyProblem", "复制问题"),
+    (
+        "problems.action.copy",
+        "structure.copyProblem",
+        rove_i18n::zh_cn::STRUCTURE_COPY_PROBLEM,
+    ),
     (
         "problems.action.focusFilter",
         "structure.focusProblemsFilter",
-        "聚焦问题筛选",
+        rove_i18n::zh_cn::STRUCTURE_FOCUS_PROBLEMS_FILTER,
     ),
     (
         "problems.action.focusProblemsFromFilter",
         "structure.focusProblems",
-        "聚焦问题列表",
+        rove_i18n::zh_cn::STRUCTURE_FOCUS_PROBLEMS,
     ),
-    ("problems.action.open", "structure.openProblem", "打开问题"),
+    (
+        "problems.action.open",
+        "structure.openProblem",
+        rove_i18n::zh_cn::STRUCTURE_OPEN_PROBLEM,
+    ),
     (
         "problems.action.openToSide",
         "structure.openProblemBeside",
-        "在侧边打开问题",
+        rove_i18n::zh_cn::STRUCTURE_OPEN_PROBLEM_BESIDE,
     ),
-    (COPY_MESSAGE, "structure.copyProblemMessage", "复制问题消息"),
+    (
+        COPY_MESSAGE,
+        "structure.copyProblemMessage",
+        rove_i18n::zh_cn::STRUCTURE_COPY_PROBLEM_MESSAGE,
+    ),
     (
         WRAP_MESSAGE,
         "structure.wrapProblemMessage",
-        "多行显示问题消息",
+        rove_i18n::zh_cn::STRUCTURE_WRAP_PROBLEM_MESSAGE,
     ),
     (
         TRUNCATE_MESSAGE,
         "structure.truncateProblemMessage",
-        "单行显示问题消息",
+        rove_i18n::zh_cn::STRUCTURE_TRUNCATE_PROBLEM_MESSAGE,
     ),
-    (FOCUS_PANEL, "structure.focusProblemPanel", "聚焦问题面板"),
-    (SHOW_PANEL, "structure.showProblemPanel", "显示错误和警告"),
-    (FOCUS_VIEW, "structure.focusProblemView", "聚焦问题视图"),
+    (
+        FOCUS_PANEL,
+        "structure.focusProblemPanel",
+        rove_i18n::zh_cn::STRUCTURE_FOCUS_PROBLEM_PANEL,
+    ),
+    (
+        SHOW_PANEL,
+        "structure.showProblemPanel",
+        rove_i18n::zh_cn::STRUCTURE_SHOW_PROBLEM_PANEL,
+    ),
+    (
+        FOCUS_VIEW,
+        "structure.focusProblemView",
+        rove_i18n::zh_cn::STRUCTURE_FOCUS_PROBLEM_VIEW,
+    ),
     (
         RESET_CONTAINER,
         "structure.resetProblemPanel",
-        "重置问题面板位置",
+        rove_i18n::zh_cn::STRUCTURE_RESET_PROBLEM_PANEL,
     ),
-    (RESET_VIEW, "structure.resetProblemView", "重置问题视图位置"),
-    (REMOVE_VIEW, "structure.hideProblemView", "隐藏问题视图"),
-    (TOGGLE_VIEW, "structure.toggleProblemView", "切换问题视图"),
+    (
+        RESET_VIEW,
+        "structure.resetProblemView",
+        rove_i18n::zh_cn::STRUCTURE_RESET_PROBLEM_VIEW,
+    ),
+    (
+        REMOVE_VIEW,
+        "structure.hideProblemView",
+        rove_i18n::zh_cn::STRUCTURE_HIDE_PROBLEM_VIEW,
+    ),
+    (
+        TOGGLE_VIEW,
+        "structure.toggleProblemView",
+        rove_i18n::zh_cn::STRUCTURE_TOGGLE_PROBLEM_VIEW,
+    ),
 ];
 const STRINGS: &[(&str, &str)] = &[
-    ("structure.formatting", "正在格式化，按 Esc 取消。"),
-    ("structure.markerTitle", "语法问题"),
-    ("structure.problemsFilter", "筛选问题"),
-    ("structure.quickFixes", "显示快速修复"),
-    ("structure.copyRelatedProblem", "复制相关问题消息"),
+    (
+        "structure.formatting",
+        rove_i18n::zh_cn::STRUCTURE_FORMATTING,
+    ),
+    (
+        "structure.markerTitle",
+        rove_i18n::zh_cn::STRUCTURE_MARKER_TITLE,
+    ),
+    (
+        "structure.problemsFilter",
+        rove_i18n::zh_cn::STRUCTURE_PROBLEMS_FILTER,
+    ),
+    (
+        "structure.quickFixes",
+        rove_i18n::zh_cn::STRUCTURE_QUICK_FIXES,
+    ),
+    (
+        "structure.copyRelatedProblem",
+        rove_i18n::zh_cn::STRUCTURE_COPY_RELATED_PROBLEM,
+    ),
     (
         "structure.settingsProblem",
-        "无法读取设置。请检查文件语法。",
+        rove_i18n::zh_cn::STRUCTURE_SETTINGS_PROBLEM,
     ),
     (
         "structure.settingsWarning",
-        "设置值类型不匹配。请检查该项的类型。",
+        rove_i18n::zh_cn::STRUCTURE_SETTINGS_WARNING,
     ),
-    ("structure.formatInvalid", "格式化失败。请先修正语法错误。"),
+    (
+        "structure.formatInvalid",
+        rove_i18n::zh_cn::STRUCTURE_FORMAT_INVALID,
+    ),
     (
         "structure.unexpectedSyntax",
-        "无法识别这段语法。请检查标点和分隔符。",
+        rove_i18n::zh_cn::STRUCTURE_UNEXPECTED_SYNTAX,
     ),
-    ("structure.missingSyntax", "语法不完整。请补齐缺失的符号。"),
+    (
+        "structure.missingSyntax",
+        rove_i18n::zh_cn::STRUCTURE_MISSING_SYNTAX,
+    ),
     (
         "structure.jsonComment",
-        "JSON 不允许注释。请删除注释或切换到 JSONC。",
+        rove_i18n::zh_cn::STRUCTURE_JSON_COMMENT,
     ),
-    ("structure.jsonRoot", "JSON 需要一个根值。请检查文档内容。"),
+    ("structure.jsonRoot", rove_i18n::zh_cn::STRUCTURE_JSON_ROOT),
     (
         "structure.mismatchedXmlTag",
-        "XML 的结束标签与起始标签不一致。",
+        rove_i18n::zh_cn::STRUCTURE_MISMATCHED_XML_TAG,
     ),
     (
         "structure.duplicateXmlAttribute",
-        "同一 XML 元素出现了重名属性。",
+        rove_i18n::zh_cn::STRUCTURE_DUPLICATE_XML_ATTRIBUTE,
     ),
 ];
 

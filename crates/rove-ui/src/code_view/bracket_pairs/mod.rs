@@ -425,7 +425,10 @@ impl BracketPairs {
                 }
                 && entry.limit == self.limit
         }) {
-            let entry = self.recent.remove(index).expect("找到的缓存项仍在队列中");
+            let entry = self
+                .recent
+                .remove(index)
+                .expect("cached entry still queued");
             self.tree = entry.tree.clone();
             self.length = entry.length;
             self.pending = None;
@@ -450,7 +453,7 @@ impl BracketPairs {
             });
             let mut total: usize = self.recent.iter().map(|entry| entry.nodes).sum();
             while self.recent.len() > CACHED_TREES || total > CACHED_NODES {
-                let oldest = self.recent.pop_front().expect("缓存超出容量");
+                let oldest = self.recent.pop_front().expect("cache over capacity");
                 total -= oldest.nodes;
             }
         }

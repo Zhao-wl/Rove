@@ -66,6 +66,7 @@ pub(super) enum Pick {
     EncodingList,
     Eol,
     Language,
+    Locale,
 }
 
 /// 一帧的状态快照；与上一帧相同时不重算条目。
@@ -115,7 +116,6 @@ impl StatusItems {
     }
 
     /// 丢掉缓存的快照，强制下一次 [`Workbench::sync_status`] 重算全部条目（测试用）。
-    #[cfg(test)]
     pub(super) fn invalidate(&mut self) {
         self.last = None;
     }
@@ -314,6 +314,11 @@ impl Workbench {
 
     /// #27 的命令（状态栏点击、命令面板与键位都走这里）。只记下意图，浮层在下一帧打开。
     pub(super) fn status_command(&mut self, id: &str, args: &Value, cx: &mut Context<Self>) {
+        if id == ids::CONFIGURE_LOCALE {
+            self.status.pending = Some(Pick::Locale);
+            cx.notify();
+            return;
+        }
         // 带参数的 `changeEOL`（选择器选中后自己发出的那次）直接统一行尾，不再弹选择器。
         if id == ids::CHANGE_EOL && !matches!(args, Value::Null) {
             self.change_eol_command(args, cx);
@@ -363,6 +368,23 @@ impl Workbench {
     // ------------------------------------------------------------- 选择器
 
     fn open_status_pick(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        if pick == Pick::Locale {
+            let rows = [
+                ("zh-cn", "locale.zh"),
+                ("en", "locale.en"),
+                ("auto", "locale.auto"),
+            ]
+            .into_iter()
+            .map(|(id, key)| PickItem {
+                id: id.into(),
+                label: self.label(key, &[]).into(),
+                detail: None,
+                group: None,
+            })
+            .collect();
+            self.show_status_pick(pick, rows, "locale.choose", window, cx);
+            return;
+        }
         let Some(document) = self.focused_document() else {
             return;
         };
@@ -374,6 +396,7 @@ impl Workbench {
             );
         let strings = &self.strings;
         let (items, placeholder) = match pick {
+            Pick::Locale => return,
             Pick::Indent => (
                 model::indent_picks(strings, editable),
                 "status.indent.placeholder",
@@ -507,10 +530,36 @@ impl Workbench {
     }
 
     fn apply_status_pick(&mut self, pick: Pick, item: Arc<str>, cx: &mut Context<Self>) {
+        if pick == Pick::Locale {
+            let write = self.settings.write(
+                crate::skeleton::locale::KEY.into(),
+                Scope::default(),
+                Value::String(item),
+                rove_base::Cancellation::default(),
+            );
+            let task = cx.background_executor().spawn(write);
+            cx.spawn(async move |this, cx| {
+                if task.await.is_err() {
+                    let _ = this.update(cx, |v, cx| {
+                        let _ = crate::shell::view::report(
+                            v,
+                            "locale.failed",
+                            Reason::Global(crate::feedback::Severity::Error),
+                            Message::key("locale.failed"),
+                            Arc::from([]),
+                            cx,
+                        );
+                    });
+                }
+            })
+            .detach();
+            return;
+        }
         let Some(document) = self.focused_document() else {
             return;
         };
         match pick {
+            Pick::Locale => (),
             Pick::Indent => match &*item {
                 ids::INDENT_USING_SPACES => self.status.pending = Some(Pick::IndentSize(true)),
                 ids::INDENT_USING_TABS => self.status.pending = Some(Pick::IndentSize(false)),

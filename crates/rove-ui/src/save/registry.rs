@@ -34,34 +34,62 @@ pub const NEW_UNTITLED: &str = "workbench.action.files.newUntitledFile";
 
 /// (命令 ID, 标题字符串 key, 中文标题)。
 pub const COMMANDS: &[(&str, &str, &str)] = &[
-    (SAVE, "save.command.save", "保存"),
-    (SAVE_AS, "save.command.saveAs", "另存为..."),
-    (SAVE_ALL, "save.command.saveAll", "全部保存"),
-    (SAVE_ALL_SHORT, "save.command.saveAll", "全部保存"),
-    (SAVE_FILES, "save.command.saveFiles", "保存所有文件"),
+    (SAVE, "save.command.save", rove_i18n::zh_cn::MENU_SAVE),
+    (
+        SAVE_AS,
+        "save.command.saveAs",
+        rove_i18n::zh_cn::MENU_SAVE_AS,
+    ),
+    (
+        SAVE_ALL,
+        "save.command.saveAll",
+        rove_i18n::zh_cn::MENU_SAVE_ALL,
+    ),
+    (
+        SAVE_ALL_SHORT,
+        "save.command.saveAll",
+        rove_i18n::zh_cn::MENU_SAVE_ALL,
+    ),
+    (
+        SAVE_FILES,
+        "save.command.saveFiles",
+        rove_i18n::zh_cn::SAVE_COMMAND_SAVE_FILES,
+    ),
     (
         SAVE_ALL_IN_GROUP,
         "save.command.saveAllInGroup",
-        "保存组中的全部文件",
+        rove_i18n::zh_cn::SAVE_COMMAND_SAVE_ALL_IN_GROUP,
     ),
     (
         SAVE_WITHOUT_FORMATTING,
         "save.command.saveWithoutFormatting",
-        "保存但不格式化",
+        rove_i18n::zh_cn::SAVE_COMMAND_SAVE_WITHOUT_FORMATTING,
     ),
-    (REVERT, "save.command.revert", "还原文件"),
+    (
+        REVERT,
+        "save.command.revert",
+        rove_i18n::zh_cn::MENU_REVERT_FILE,
+    ),
     (
         REVERT_LOCAL_CHANGES,
         "save.command.revertLocalChanges",
-        "放弃本地修改并还原为磁盘上的内容",
+        rove_i18n::zh_cn::SAVE_COMMAND_REVERT_LOCAL_CHANGES,
     ),
     (
         ACCEPT_LOCAL_CHANGES,
         "save.command.acceptLocalChanges",
-        "使用本地修改覆盖磁盘上的内容",
+        rove_i18n::zh_cn::SAVE_COMMAND_ACCEPT_LOCAL_CHANGES,
     ),
-    (CHANGE_EOL, "save.command.changeEol", "更改行尾序列"),
-    (NEW_UNTITLED, "save.command.newUntitledFile", "新建文本文件"),
+    (
+        CHANGE_EOL,
+        "save.command.changeEol",
+        rove_i18n::zh_cn::SAVE_COMMAND_CHANGE_EOL,
+    ),
+    (
+        NEW_UNTITLED,
+        "save.command.newUntitledFile",
+        rove_i18n::zh_cn::MENU_NEW_UNTITLED_FILE,
+    ),
 ];
 
 pub const CATEGORY_KEY: &str = "category.file";
@@ -92,52 +120,64 @@ pub const ACTION_KEEP: &str = "save.keepLocal";
 
 /// 界面字符串：先说发生了什么，再说可以怎么做，不带“错误：”前缀（UX_SPEC §6）。
 pub const STRINGS: &[(&str, &str)] = &[
-    (CATEGORY_KEY, "文件"),
-    ("save.notify.busy", "无法保存 {name}：文件被其他程序占用。"),
-    ("save.notify.readOnly", "无法保存 {name}：文件是只读的。"),
+    (CATEGORY_KEY, rove_i18n::zh_cn::CATEGORY_FILE),
+    ("save.notify.busy", rove_i18n::zh_cn::SAVE_NOTIFY_BUSY),
+    (
+        "save.notify.readOnly",
+        rove_i18n::zh_cn::SAVE_NOTIFY_READ_ONLY,
+    ),
     (
         "save.notify.conflict",
-        "无法保存 {name}：磁盘上的文件已被修改。",
+        rove_i18n::zh_cn::SAVE_NOTIFY_CONFLICT,
     ),
     (
         "save.notify.accessDenied",
-        "无法保存 {name}：没有写入权限。",
+        rove_i18n::zh_cn::SAVE_NOTIFY_ACCESS_DENIED,
     ),
     (
         "save.notify.directoryMissing",
-        "无法保存 {name}：所在的文件夹不存在。",
+        rove_i18n::zh_cn::SAVE_NOTIFY_DIRECTORY_MISSING,
     ),
     (
         "save.notify.documentReadOnly",
-        "无法保存 {name}：它在编辑器中是只读的。可以另存为。",
+        rove_i18n::zh_cn::SAVE_NOTIFY_DOCUMENT_READ_ONLY,
     ),
-    ("save.notify.failed", "无法保存 {name}。"),
+    ("save.notify.failed", rove_i18n::zh_cn::SAVE_NOTIFY_FAILED),
     (
         "save.modal.unencodable",
-        "有 {count} 个字符无法用 {encoding} 保存。",
+        rove_i18n::zh_cn::SAVE_MODAL_UNENCODABLE,
     ),
+    ("save.modal.close", rove_i18n::zh_cn::SAVE_MODAL_CLOSE),
+    ("save.bar.external", rove_i18n::zh_cn::SAVE_BAR_EXTERNAL),
+    ("save.label.deleted", rove_i18n::zh_cn::SAVE_LABEL_DELETED),
+    ("save.action.retry", rove_i18n::zh_cn::COMMON_RETRY),
+    ("save.action.saveAs", rove_i18n::zh_cn::MENU_SAVE_AS),
     (
-        "save.modal.close",
-        "是否要保存对 {name} 的更改？如果不保存，更改将丢失。",
+        "save.action.overwrite",
+        rove_i18n::zh_cn::SAVE_ACTION_OVERWRITE,
     ),
-    ("save.bar.external", "{name} 在磁盘上已被修改。"),
-    ("save.label.deleted", "已删除"),
-    ("save.action.retry", "重试"),
-    ("save.action.saveAs", "另存为..."),
-    ("save.action.overwrite", "覆盖"),
-    ("save.action.compare", "比较"),
-    ("save.action.discard", "放弃本地修改"),
-    ("save.action.useUtf8", "改用 UTF-8 保存"),
-    ("save.action.replace", "仍然保存（替换为 ?）"),
-    ("save.action.cancel", "取消"),
-    ("save.action.save", "保存"),
-    ("save.action.dontSave", "不保存"),
-    ("save.action.reload", "重新加载（丢弃本地修改）"),
-    ("save.action.keep", "保留本地修改"),
-    ("save.status.saved", "已保存 {name}"),
+    ("save.action.compare", rove_i18n::zh_cn::SAVE_ACTION_COMPARE),
+    ("save.action.discard", rove_i18n::zh_cn::SAVE_ACTION_DISCARD),
+    (
+        "save.action.useUtf8",
+        rove_i18n::zh_cn::SAVE_ACTION_USE_UTF8,
+    ),
+    ("save.action.replace", rove_i18n::zh_cn::SAVE_ACTION_REPLACE),
+    ("save.action.cancel", rove_i18n::zh_cn::COMMON_CANCEL),
+    ("save.action.save", rove_i18n::zh_cn::MENU_SAVE),
+    (
+        "save.action.dontSave",
+        rove_i18n::zh_cn::SAVE_ACTION_DONT_SAVE,
+    ),
+    ("save.action.reload", rove_i18n::zh_cn::SAVE_ACTION_RELOAD),
+    ("save.action.keep", rove_i18n::zh_cn::SAVE_ACTION_KEEP),
+    ("save.status.saved", rove_i18n::zh_cn::SAVE_STATUS_SAVED),
     // #47：未命名文档的名字与标签上的“已删除”徽标说明。
     ("save.untitled.name", "Untitled-{n}"),
-    ("save.label.deletedTitle", "{name}（已删除）"),
+    (
+        "save.label.deletedTitle",
+        rove_i18n::zh_cn::SAVE_LABEL_DELETED_TITLE,
+    ),
 ];
 
 pub fn register_commands(registry: &mut CommandRegistry) -> Result<()> {

@@ -18,10 +18,13 @@ pub const KEY_QUARANTINED: &str = "hotexit.quarantined";
 
 pub const STRINGS: &[(&str, &str)] = &[
     // UX_SPEC §6.4 的原文。
-    ("hotexit.status.restored", "已恢复上次未保存的修改"),
+    (
+        "hotexit.status.restored",
+        rove_i18n::zh_cn::HOTEXIT_STATUS_RESTORED,
+    ),
     (
         "hotexit.status.quarantined",
-        "无法恢复上次未保存的修改，备份已保留在 {dir}",
+        rove_i18n::zh_cn::HOTEXIT_STATUS_QUARANTINED,
     ),
 ];
 

@@ -70,83 +70,115 @@ pub mod context {
 pub const OPEN_LINK: &str = "editor.action.openLink";
 
 pub const COMMANDS: &[(&str, &str, &str)] = &[
-    (OPEN_LINK, "editor.link.openLabel", "打开链接"),
+    (
+        OPEN_LINK,
+        "editor.link.openLabel",
+        rove_i18n::zh_cn::EDITOR_LINK_OPEN_LABEL,
+    ),
     (
         REVEAL_DEFINITION,
         "nav.command.revealDefinition",
-        "转到定义",
+        rove_i18n::zh_cn::MENU_GOTO_DEFINITION,
     ),
     (
         REVEAL_DEFINITION_ASIDE,
         "nav.command.revealDefinitionAside",
-        "打开侧边的定义",
+        rove_i18n::zh_cn::NAV_COMMAND_REVEAL_DEFINITION_ASIDE,
     ),
-    (GOTO_DECLARATION, "nav.command.goToDeclaration", "转到声明"),
+    (
+        GOTO_DECLARATION,
+        "nav.command.goToDeclaration",
+        rove_i18n::zh_cn::MENU_GOTO_DECLARATION,
+    ),
     (
         GOTO_IMPLEMENTATION,
         "nav.command.goToImplementation",
-        "转到实现",
+        rove_i18n::zh_cn::MENU_GOTO_IMPLEMENTATION,
     ),
     (
         GOTO_TYPE_DEFINITION,
         "nav.command.goToTypeDefinition",
-        "转到类型定义",
+        rove_i18n::zh_cn::MENU_GOTO_TYPE_DEFINITION,
     ),
-    (NEXT_SYMBOL, "nav.command.nextSymbol", "转到下一个符号结果"),
+    (
+        NEXT_SYMBOL,
+        "nav.command.nextSymbol",
+        rove_i18n::zh_cn::NAV_COMMAND_NEXT_SYMBOL,
+    ),
     (
         NEXT_SYMBOL_CANCEL,
         "nav.command.nextSymbolCancel",
-        "退出符号结果导航",
+        rove_i18n::zh_cn::NAV_COMMAND_NEXT_SYMBOL_CANCEL,
     ),
-    (SHOW_HOVER, "nav.command.showHover", "显示或聚焦悬停"),
-    (SCROLL_UP_HOVER, "nav.command.scrollUpHover", "向上滚动悬停"),
+    (
+        SHOW_HOVER,
+        "nav.command.showHover",
+        rove_i18n::zh_cn::NAV_COMMAND_SHOW_HOVER,
+    ),
+    (
+        SCROLL_UP_HOVER,
+        "nav.command.scrollUpHover",
+        rove_i18n::zh_cn::NAV_COMMAND_SCROLL_UP_HOVER,
+    ),
     (
         SCROLL_DOWN_HOVER,
         "nav.command.scrollDownHover",
-        "向下滚动悬停",
+        rove_i18n::zh_cn::NAV_COMMAND_SCROLL_DOWN_HOVER,
     ),
     (
         SCROLL_LEFT_HOVER,
         "nav.command.scrollLeftHover",
-        "向左滚动悬停",
+        rove_i18n::zh_cn::NAV_COMMAND_SCROLL_LEFT_HOVER,
     ),
     (
         SCROLL_RIGHT_HOVER,
         "nav.command.scrollRightHover",
-        "向右滚动悬停",
+        rove_i18n::zh_cn::NAV_COMMAND_SCROLL_RIGHT_HOVER,
     ),
-    (PAGE_UP_HOVER, "nav.command.pageUpHover", "向上翻页悬停"),
-    (PAGE_DOWN_HOVER, "nav.command.pageDownHover", "向下翻页悬停"),
-    (GOTO_TOP_HOVER, "nav.command.goToTopHover", "转到悬停顶部"),
+    (
+        PAGE_UP_HOVER,
+        "nav.command.pageUpHover",
+        rove_i18n::zh_cn::NAV_COMMAND_PAGE_UP_HOVER,
+    ),
+    (
+        PAGE_DOWN_HOVER,
+        "nav.command.pageDownHover",
+        rove_i18n::zh_cn::NAV_COMMAND_PAGE_DOWN_HOVER,
+    ),
+    (
+        GOTO_TOP_HOVER,
+        "nav.command.goToTopHover",
+        rove_i18n::zh_cn::NAV_COMMAND_GO_TO_TOP_HOVER,
+    ),
     (
         GOTO_BOTTOM_HOVER,
         "nav.command.goToBottomHover",
-        "转到悬停底部",
+        rove_i18n::zh_cn::NAV_COMMAND_GO_TO_BOTTOM_HOVER,
     ),
     (
         INCREASE_HOVER_VERBOSITY,
         "nav.command.increaseHoverVerbosity",
-        "提高悬停详细程度",
+        rove_i18n::zh_cn::NAV_COMMAND_INCREASE_HOVER_VERBOSITY,
     ),
     (
         DECREASE_HOVER_VERBOSITY,
         "nav.command.decreaseHoverVerbosity",
-        "降低悬停详细程度",
+        rove_i18n::zh_cn::NAV_COMMAND_DECREASE_HOVER_VERBOSITY,
     ),
     (
         WORD_HIGHLIGHT_NEXT,
         "nav.command.wordHighlightNext",
-        "转到下一个突出显示的符号",
+        rove_i18n::zh_cn::NAV_COMMAND_WORD_HIGHLIGHT_NEXT,
     ),
     (
         WORD_HIGHLIGHT_PREV,
         "nav.command.wordHighlightPrev",
-        "转到上一个突出显示的符号",
+        rove_i18n::zh_cn::NAV_COMMAND_WORD_HIGHLIGHT_PREV,
     ),
     (
         WORD_HIGHLIGHT_TRIGGER,
         "nav.command.wordHighlightTrigger",
-        "触发符号高亮",
+        rove_i18n::zh_cn::NAV_COMMAND_WORD_HIGHLIGHT_TRIGGER,
     ),
 ];
 
@@ -155,46 +187,73 @@ pub const CATEGORY_KEY: &str = "codeView.category";
 
 /// 其余界面字符串（UX_SPEC §2.2、§6.1–§6.3 的措辞：先说发生了什么，不加“错误：”前缀）。
 pub const STRINGS: &[(&str, &str)] = &[
-    ("editor.link.confirm", "要打开以下外部链接吗？\n{url}"),
-    ("editor.link.cancelLabel", "取消"),
-    ("editor.link.copyLabel", "复制链接地址"),
-    ("editor.link.notFound", "未找到文件 {path}"),
-    ("editor.link.followCtrl", "按 Ctrl 并单击以打开链接"),
-    ("editor.link.followAlt", "按 Alt 并单击以打开链接"),
-    ("nav.noDefinition", "未找到 `{name}` 的定义"),
+    ("editor.link.confirm", rove_i18n::zh_cn::EDITOR_LINK_CONFIRM),
+    ("editor.link.cancelLabel", rove_i18n::zh_cn::COMMON_CANCEL),
+    (
+        "editor.link.copyLabel",
+        rove_i18n::zh_cn::EDITOR_LINK_COPY_LABEL,
+    ),
+    (
+        "editor.link.notFound",
+        rove_i18n::zh_cn::EDITOR_LINK_NOT_FOUND,
+    ),
+    (
+        "editor.link.followCtrl",
+        rove_i18n::zh_cn::EDITOR_LINK_FOLLOW_CTRL,
+    ),
+    (
+        "editor.link.followAlt",
+        rove_i18n::zh_cn::EDITOR_LINK_FOLLOW_ALT,
+    ),
+    ("nav.noDefinition", rove_i18n::zh_cn::NAV_NO_DEFINITION),
     (
         "nav.noDefinition.approximate",
-        "未找到 `{name}` 的定义（语义索引构建中）",
+        rove_i18n::zh_cn::NAV_NO_DEFINITION_APPROXIMATE,
     ),
-    ("nav.noDeclaration", "未找到 `{name}` 的声明"),
+    ("nav.noDeclaration", rove_i18n::zh_cn::NAV_NO_DECLARATION),
     (
         "nav.noDeclaration.approximate",
-        "未找到 `{name}` 的声明（语义索引构建中）",
+        rove_i18n::zh_cn::NAV_NO_DECLARATION_APPROXIMATE,
     ),
-    ("nav.noTypeDefinition", "未找到 `{name}` 的类型定义"),
+    (
+        "nav.noTypeDefinition",
+        rove_i18n::zh_cn::NAV_NO_TYPE_DEFINITION,
+    ),
     (
         "nav.noTypeDefinition.approximate",
-        "未找到 `{name}` 的类型定义（语义索引构建中）",
+        rove_i18n::zh_cn::NAV_NO_TYPE_DEFINITION_APPROXIMATE,
     ),
-    ("nav.noImplementation", "未找到 `{name}` 的实现"),
+    (
+        "nav.noImplementation",
+        rove_i18n::zh_cn::NAV_NO_IMPLEMENTATION,
+    ),
     (
         "nav.noImplementation.approximate",
-        "未找到 `{name}` 的实现（语义索引构建中）",
+        rove_i18n::zh_cn::NAV_NO_IMPLEMENTATION_APPROXIMATE,
     ),
-    ("nav.approximateJump", "近似结果：语义索引未就绪"),
-    ("nav.noMetadata", "未找到 `{name}` 的元数据"),
-    ("nav.symbolPosition", "第 {index} / 共 {total} 个符号"),
-    ("nav.peek.approximateCandidates", "近似 · {count} 个候选"),
-    ("nav.peek.approximate", "近似"),
-    ("nav.hover.approximate", "近似结果"),
-    ("nav.hover.loading", "正在加载…"),
-    ("nav.hover.param", "参数 {name}：{text}"),
-    ("nav.hover.returns", "返回：{text}"),
-    ("nav.hover.exception", "异常 {name}：{text}"),
     (
-        "nav.hover.longLine",
-        "出于性能原因，未对长行进行词法分析。可以通过 `editor.maxTokenizationLineLength` 配置长行的长度。",
+        "nav.approximateJump",
+        rove_i18n::zh_cn::NAV_APPROXIMATE_JUMP,
     ),
+    ("nav.noMetadata", rove_i18n::zh_cn::NAV_NO_METADATA),
+    ("nav.symbolPosition", rove_i18n::zh_cn::NAV_SYMBOL_POSITION),
+    (
+        "nav.peek.approximateCandidates",
+        rove_i18n::zh_cn::NAV_PEEK_APPROXIMATE_CANDIDATES,
+    ),
+    (
+        "nav.peek.approximate",
+        rove_i18n::zh_cn::NAV_PEEK_APPROXIMATE,
+    ),
+    (
+        "nav.hover.approximate",
+        rove_i18n::zh_cn::NAV_HOVER_APPROXIMATE,
+    ),
+    ("nav.hover.loading", rove_i18n::zh_cn::COMMON_LOADING),
+    ("nav.hover.param", rove_i18n::zh_cn::NAV_HOVER_PARAM),
+    ("nav.hover.returns", rove_i18n::zh_cn::NAV_HOVER_RETURNS),
+    ("nav.hover.exception", rove_i18n::zh_cn::NAV_HOVER_EXCEPTION),
+    ("nav.hover.longLine", rove_i18n::zh_cn::NAV_HOVER_LONG_LINE),
 ];
 
 /// 悬停卡片与链接的颜色键（VS Code 颜色，默认值取 #10 的默认值表）。

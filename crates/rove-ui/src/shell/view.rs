@@ -155,18 +155,18 @@ type Snapshot = (
 /// `shell.contributions` / `shell.menus` 追加登记（只在装配期，不在绘制中登记）。
 pub fn default_contributions() -> ContributionRegistry {
     let mut r = ContributionRegistry::default();
-    register_contributions(&mut r).expect("工作台贡献登记");
+    register_contributions(&mut r).expect("workbench contributions");
     r
 }
 pub fn default_menus() -> MenuRegistry {
     let mut r = MenuRegistry::default();
-    register_menus(&mut r).expect("工作台菜单登记");
+    register_menus(&mut r).expect("workbench menu");
     // #28：齿轮菜单的设置、键盘快捷方式、颜色主题（命令面板由工作台登记）。
-    crate::welcome::registry::register_menus(&mut r).expect("欢迎页菜单登记");
+    crate::welcome::registry::register_menus(&mut r).expect("welcome menu");
     // #76：齿轮菜单里的「关于」。
-    crate::about::registry::register_menus(&mut r).expect("关于对话框菜单登记");
+    crate::about::registry::register_menus(&mut r).expect("about menu");
     // #149：齿轮菜单里的「检查更新」（排在「关于」前面）。
-    crate::update::registry::register_menus(&mut r).expect("自动更新菜单登记");
+    crate::update::registry::register_menus(&mut r).expect("update menu");
     r
 }
 
@@ -179,7 +179,7 @@ impl Shell {
         cx: &mut Context<T>,
     ) -> Self {
         let mut colors = ColorRegistry::default();
-        register_colors(&mut colors).expect("工作台颜色登记");
+        register_colors(&mut colors).expect("workbench colors");
         let layout = store.load();
         let global = store.load_global();
         let mut feedback = FeedbackHub::default();
@@ -320,7 +320,7 @@ impl Shell {
             .spawn(async move {
                 if let Err(e) = write.await {
                     if e != rove_base::Error::Unsupported {
-                        eprintln!("settings: 无法写入 {key}: {e}");
+                        eprintln!("settings: cannot write {key}: {e}");
                     }
                 }
             })
@@ -528,7 +528,7 @@ fn write_snapshot((layout_path, layout, global_path, global): Snapshot) {
     for (path, value) in [(layout_path, layout), (global_path, global)] {
         if let Some(path) = path {
             if let Err(e) = write_json(&path, &value) {
-                eprintln!("layout: 无法保存 {}: {e}", path.display());
+                eprintln!("layout: cannot save {}: {e}", path.display());
             }
         }
     }
@@ -925,7 +925,7 @@ pub fn run_command<T: ShellHost>(host: &mut T, id: &str, window: &mut Window, cx
                 }
             }
         }
-        _ => unreachable!("catalog 登记了但没有处理的命令：{id}"),
+        _ => unreachable!("unhandled catalog command: {id}"),
     }
     if layout_changed {
         shell.schedule_save(cx);
@@ -1430,7 +1430,11 @@ fn notification_bell<T: ShellHost>(host: &T) -> (String, String) {
             "$(bell-dot)".into(),
             label(
                 host,
-                "status.notifications.some",
+                if unread == 1 {
+                    "status.notifications.some.single"
+                } else {
+                    "status.notifications.some"
+                },
                 &[("count", unread.to_string())],
             ),
         )

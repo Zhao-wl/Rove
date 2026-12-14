@@ -72,68 +72,152 @@ pub mod context {
 
 /// (命令 ID, 标题字符串 key, 中文标题)
 pub const COMMANDS: &[(&str, &str, &str)] = &[
-    (OPEN_RESULT, "search.command.openResult", "打开结果"),
+    (
+        OPEN_RESULT,
+        "search.command.openResult",
+        rove_i18n::zh_cn::SEARCH_COMMAND_OPEN_RESULT,
+    ),
     (
         OPEN_RESULT_TO_SIDE,
         "search.command.openResultToSide",
-        "在侧边打开",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_OPEN_TO_SIDE,
     ),
-    (NEXT_RESULT, "search.command.next", "转到下一个搜索结果"),
+    (
+        NEXT_RESULT,
+        "search.command.next",
+        rove_i18n::zh_cn::SEARCH_COMMAND_NEXT,
+    ),
     (
         PREVIOUS_RESULT,
         "search.command.previous",
-        "转到上一个搜索结果",
+        rove_i18n::zh_cn::SEARCH_COMMAND_PREVIOUS,
     ),
-    (REMOVE, "search.command.remove", "消除"),
-    (COPY_MATCH, "search.command.copyMatch", "复制"),
-    (COPY_PATH, "search.command.copyPath", "复制路径"),
-    (COPY_ALL, "search.command.copyAll", "全部复制"),
+    (
+        REMOVE,
+        "search.command.remove",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_REMOVE_REFERENCE_ITEM,
+    ),
+    (
+        COPY_MATCH,
+        "search.command.copyMatch",
+        rove_i18n::zh_cn::ABOUT_COPY,
+    ),
+    (
+        COPY_PATH,
+        "search.command.copyPath",
+        rove_i18n::zh_cn::EXPLORER_COMMAND_COPY_PATH,
+    ),
+    (
+        COPY_ALL,
+        "search.command.copyAll",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_COPY_ALL,
+    ),
     (
         RESTRICT_TO_FOLDER,
         "search.command.restrictToFolder",
-        "限制搜索文件夹",
+        rove_i18n::zh_cn::SEARCH_COMMAND_RESTRICT_TO_FOLDER,
     ),
-    (CANCEL, "search.command.cancel", "取消搜索"),
-    (CLEAR, "search.command.clear", "清除搜索结果"),
-    (REFRESH, "search.command.refresh", "刷新"),
-    (COLLAPSE_ALL, "search.command.collapseAll", "全部折叠"),
-    (EXPAND_ALL, "search.command.expandAll", "全部展开"),
+    (
+        CANCEL,
+        "search.command.cancel",
+        rove_i18n::zh_cn::SEARCH_COMMAND_CANCEL,
+    ),
+    (
+        CLEAR,
+        "search.command.clear",
+        rove_i18n::zh_cn::SEARCH_COMMAND_CLEAR,
+    ),
+    (
+        REFRESH,
+        "search.command.refresh",
+        rove_i18n::zh_cn::REFERENCES_COMMAND_REFRESH,
+    ),
+    (
+        COLLAPSE_ALL,
+        "search.command.collapseAll",
+        rove_i18n::zh_cn::CODE_VIEW_COMMAND_FOLD_ALL,
+    ),
+    (
+        EXPAND_ALL,
+        "search.command.expandAll",
+        rove_i18n::zh_cn::CODE_VIEW_COMMAND_UNFOLD_ALL,
+    ),
     (
         FOCUS_FROM_RESULTS,
         "search.command.focusFromResults",
-        "从结果聚焦到搜索输入",
+        rove_i18n::zh_cn::SEARCH_COMMAND_FOCUS_FROM_RESULTS,
     ),
-    (NEXT_INPUT, "search.command.nextInput", "聚焦下一个输入框"),
+    (
+        NEXT_INPUT,
+        "search.command.nextInput",
+        rove_i18n::zh_cn::SEARCH_COMMAND_NEXT_INPUT,
+    ),
     (
         PREVIOUS_INPUT,
         "search.command.previousInput",
-        "聚焦上一个输入框",
+        rove_i18n::zh_cn::SEARCH_COMMAND_PREVIOUS_INPUT,
     ),
-    (TOGGLE_CASE, "search.command.toggleCase", "切换区分大小写"),
-    (TOGGLE_WORD, "search.command.toggleWord", "切换全字匹配"),
+    (
+        TOGGLE_CASE,
+        "search.command.toggleCase",
+        rove_i18n::zh_cn::FIND_COMMAND_TOGGLE_CASE,
+    ),
+    (
+        TOGGLE_WORD,
+        "search.command.toggleWord",
+        rove_i18n::zh_cn::FIND_COMMAND_TOGGLE_WHOLE_WORD,
+    ),
     (
         TOGGLE_REGEX,
         "search.command.toggleRegex",
-        "切换使用正则表达式",
+        rove_i18n::zh_cn::SEARCH_COMMAND_TOGGLE_REGEX,
     ),
     // #52：在搜索结果处添加光标。
     (
         ADD_CURSORS,
         "search.command.addCursorsAtSearchResults",
-        "在搜索结果处添加光标",
+        rove_i18n::zh_cn::SEARCH_COMMAND_ADD_CURSORS_AT_SEARCH_RESULTS,
     ),
-    (REPLACE_IN_FILES, "search.replace.open", "在文件中替换"),
-    (CLOSE_REPLACE, "search.replace.close", "关闭替换框"),
-    (PRESERVE_CASE, "search.replace.case", "保留大小写"),
-    (REPLACE_MATCH, "search.replace.match", "替换此处"),
-    (REPLACE_FILE, "search.replace.file", "替换此文件中的匹配"),
+    (
+        REPLACE_IN_FILES,
+        "search.replace.open",
+        rove_i18n::zh_cn::SEARCH_REPLACE_OPEN,
+    ),
+    (
+        CLOSE_REPLACE,
+        "search.replace.close",
+        rove_i18n::zh_cn::SEARCH_REPLACE_CLOSE,
+    ),
+    (
+        PRESERVE_CASE,
+        "search.replace.case",
+        rove_i18n::zh_cn::FIND_TOGGLE_PRESERVE_CASE,
+    ),
+    (
+        REPLACE_MATCH,
+        "search.replace.match",
+        rove_i18n::zh_cn::SEARCH_REPLACE_MATCH,
+    ),
+    (
+        REPLACE_FILE,
+        "search.replace.file",
+        rove_i18n::zh_cn::SEARCH_REPLACE_FILE,
+    ),
     (
         REPLACE_FOLDER,
         "search.replace.folder",
-        "替换此文件夹中的匹配",
+        rove_i18n::zh_cn::SEARCH_REPLACE_FOLDER,
     ),
-    (REPLACE_ALL, "search.replace.all", "全部替换"),
-    (UNDO_REPLACE, "search.replace.undo", "撤销批量替换"),
+    (
+        REPLACE_ALL,
+        "search.replace.all",
+        rove_i18n::zh_cn::FIND_BUTTON_REPLACE_ALL,
+    ),
+    (
+        UNDO_REPLACE,
+        "search.replace.undo",
+        rove_i18n::zh_cn::SEARCH_REPLACE_UNDO,
+    ),
 ];
 
 /// 命令分类（命令面板里显示为“搜索: …”）。
@@ -141,60 +225,102 @@ pub const CATEGORY_KEY: &str = "search.category";
 
 /// 其余界面字符串（UX_SPEC §6.2 / §6.3）。
 pub const STRINGS: &[(&str, &str)] = &[
-    ("search.category", "搜索"),
-    ("view.searchResults", "搜索"),
-    ("search.placeholder", "搜索"),
-    ("search.includes", "包含的文件"),
-    ("search.excludes", "排除的文件"),
-    ("search.includes.placeholder", "例如 *.cs, ./Assets/Scripts"),
-    ("search.excludes.placeholder", "例如 *.meta, Plugins"),
-    ("search.useExcludeSettings", "使用“排除设置”"),
-    ("search.toggle.case", "区分大小写"),
-    ("search.toggle.word", "全字匹配"),
-    ("search.toggle.regex", "使用正则表达式"),
-    ("search.tooltip.withKey", "{label} ({key})"),
-    ("search.summary", "{files} 文件中有 {matches} 个结果"),
-    ("search.summary.one", "1 文件中有 {matches} 个结果"),
-    ("search.searching", "正在搜索…"),
+    ("search.category", rove_i18n::zh_cn::MENU_SEARCH),
+    ("view.searchResults", rove_i18n::zh_cn::MENU_SEARCH),
+    ("search.placeholder", rove_i18n::zh_cn::MENU_SEARCH),
+    ("search.includes", rove_i18n::zh_cn::SEARCH_INCLUDES),
+    ("search.excludes", rove_i18n::zh_cn::SEARCH_EXCLUDES),
     (
-        "search.limitHit",
-        "结果集仅包含所有匹配项的子集。请使你的搜索更加具体，减少结果。",
+        "search.includes.placeholder",
+        rove_i18n::zh_cn::SEARCH_INCLUDES_PLACEHOLDER,
     ),
-    ("search.noResults", "未找到结果。"),
-    ("search.openSettings", "查看排除设置"),
-    ("search.roveExcluded", "已排除 Unity 生成的目录。"),
-    ("search.searchExcluded", "包含排除的文件再搜索一次"),
-    ("search.invalidRegex", "正则表达式无效。"),
-    ("search.cancelled", "已取消搜索。"),
+    (
+        "search.excludes.placeholder",
+        rove_i18n::zh_cn::SEARCH_EXCLUDES_PLACEHOLDER,
+    ),
+    (
+        "search.useExcludeSettings",
+        rove_i18n::zh_cn::SEARCH_USE_EXCLUDE_SETTINGS,
+    ),
+    ("search.toggle.case", rove_i18n::zh_cn::FIND_TOGGLE_CASE),
+    (
+        "search.toggle.word",
+        rove_i18n::zh_cn::FIND_TOGGLE_WHOLE_WORD,
+    ),
+    ("search.toggle.regex", rove_i18n::zh_cn::FIND_TOGGLE_REGEX),
+    ("search.tooltip.withKey", "{label} ({key})"),
+    ("search.summary", rove_i18n::zh_cn::SEARCH_SUMMARY),
+    ("search.summary.one", rove_i18n::zh_cn::SEARCH_SUMMARY_ONE),
+    ("search.searching", rove_i18n::zh_cn::SEARCH_SEARCHING),
+    ("search.limitHit", rove_i18n::zh_cn::SEARCH_LIMIT_HIT),
+    ("search.noResults", rove_i18n::zh_cn::SEARCH_NO_RESULTS),
+    (
+        "search.openSettings",
+        rove_i18n::zh_cn::SEARCH_OPEN_SETTINGS,
+    ),
+    (
+        "search.roveExcluded",
+        rove_i18n::zh_cn::SEARCH_ROVE_EXCLUDED,
+    ),
+    (
+        "search.searchExcluded",
+        rove_i18n::zh_cn::SEARCH_SEARCH_EXCLUDED,
+    ),
+    (
+        "search.invalidRegex",
+        rove_i18n::zh_cn::SEARCH_INVALID_REGEX,
+    ),
+    ("search.cancelled", rove_i18n::zh_cn::SEARCH_CANCELLED),
     ("search.lineNumber", "{line}:"),
-    ("search.replace.placeholder", "替换为"),
+    (
+        "search.replace.placeholder",
+        rove_i18n::zh_cn::SEARCH_REPLACE_PLACEHOLDER,
+    ),
     (
         "search.replace.summary",
-        "将在 {files} 个文件中替换 {matches} 处",
+        rove_i18n::zh_cn::SEARCH_REPLACE_SUMMARY,
     ),
     (
         "search.replace.applied",
-        "已在 {files} 个文件中替换 {matches} 处",
+        rove_i18n::zh_cn::SEARCH_REPLACE_APPLIED,
     ),
     (
         "search.replace.skipped",
-        "已跳过 {files} 个只读或过大的文件",
+        rove_i18n::zh_cn::SEARCH_REPLACE_SKIPPED,
     ),
-    ("search.replace.failure", "未能修改 {files} 个文件：{paths}"),
-    ("search.replace.busyFiles", "文件被占用：{paths}"),
-    ("search.replace.readOnlyFiles", "文件为只读：{paths}"),
+    (
+        "search.replace.failure",
+        rove_i18n::zh_cn::SEARCH_REPLACE_FAILURE,
+    ),
+    (
+        "search.replace.busyFiles",
+        rove_i18n::zh_cn::SEARCH_REPLACE_BUSY_FILES,
+    ),
+    (
+        "search.replace.readOnlyFiles",
+        rove_i18n::zh_cn::SEARCH_REPLACE_READ_ONLY_FILES,
+    ),
     (
         "search.replace.limit",
-        "搜索结果已截断，无法全部替换。请缩小搜索范围。",
+        rove_i18n::zh_cn::SEARCH_REPLACE_LIMIT,
     ),
-    ("search.replace.preparing", "正在核对替换预览…"),
-    ("search.replace.applying", "正在分文件替换…"),
-    ("search.replace.cancel", "取消"),
+    (
+        "search.replace.preparing",
+        rove_i18n::zh_cn::SEARCH_REPLACE_PREPARING,
+    ),
+    (
+        "search.replace.applying",
+        rove_i18n::zh_cn::SEARCH_REPLACE_APPLYING,
+    ),
+    ("search.replace.cancel", rove_i18n::zh_cn::COMMON_CANCEL),
     (
         "search.replace.cancelled",
-        "已取消。已成功的替换仍可一起撤销。",
+        rove_i18n::zh_cn::SEARCH_REPLACE_CANCELLED,
     ),
-    ("search.replace.undone", "已撤销批量替换"),
+    (
+        "search.replace.undone",
+        rove_i18n::zh_cn::SEARCH_REPLACE_UNDONE,
+    ),
 ];
 
 /// 视图用到的颜色键（均为 VS Code 颜色；默认值取 #10 的默认值表）。

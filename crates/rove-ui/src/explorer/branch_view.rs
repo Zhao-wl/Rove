@@ -194,7 +194,11 @@ impl ExplorerView {
         let count = format!(
             "{} {}",
             self.render.borrow().changes.len(),
-            self.branch_label("explorer.branch.files")
+            self.branch_label(if self.render.borrow().changes.len() == 1 {
+                "explorer.branch.files.single"
+            } else {
+                "explorer.branch.files"
+            })
         );
         Some((parts.join(" · ").into(), Some(count.into())))
     }

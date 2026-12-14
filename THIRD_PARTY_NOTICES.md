@@ -406,3 +406,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## 界面英文文案（#68）
+
+`crates/rove-i18n/en.json` 部分文案和 `scripts/i18n/vscode-1.145.2.json` 的原文样本来自 [Microsoft Visual Studio Code 源代码](https://github.com/microsoft/vscode/tree/c4453f8ea430795f941c1b2ff6c9321135a74a02)，版本 1.145.2。Copyright (c) Microsoft Corporation，适用本文件所列 VS Code 的 MIT 许可。Rove 使用自有命名占位符，菜单不嵌入助记键。
