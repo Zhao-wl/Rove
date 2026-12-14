@@ -111,6 +111,7 @@ pub fn default_commands() -> Result<CommandCenter> {
     crate::status_items::registry::register_commands(&mut registry)?;
     // #60：侧边「引用」视图（16 条实现的 + 6 条只登记的层级命令）。
     crate::references::registry::register_commands(&mut registry)?;
+    crate::navigation_history::register_commands(&mut registry)?;
     // #60：转到工作区中的符号（`Ctrl+T`）。
     crate::workspace_symbols::register_commands(&mut registry)?;
     // #76：关于 Rove。
@@ -172,6 +173,11 @@ pub fn action_for(id: &str) -> Option<Box<dyn Action>> {
         .or_else(|| crate::status_items::registry::action_for(id))
         // #60：引用视图（层级相关的 6 条没有 action，因此不出现在命令面板里）。
         .or_else(|| crate::references::registry::action_for(id))
+        .or_else(|| {
+            (id == crate::navigation_history::VIEW).then(|| {
+                Box::new(crate::navigation_history::ShowNavigationHistory) as Box<dyn gpui::Action>
+            })
+        })
         .or_else(|| crate::workspace_symbols::action_for(id))
         // #76：关于 Rove（窗口在 `about_host` 里处理）。
         .or_else(|| crate::about::registry::action_for(id))
