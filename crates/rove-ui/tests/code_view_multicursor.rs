@@ -1053,3 +1053,37 @@ fn the_view_shows_the_text_after_a_line_operation(cx: &mut TestAppContext) {
     assert_eq!(shown, f.contents());
     assert_eq!(shown, "two\none\nthree\n");
 }
+
+/// #291：VS Code 1.146.0，20 列换行，从第 1 段第 4 列下移一个视觉行，
+/// 在第 2 段执行移动行。目标位置按文档行变化，保留原字节列。
+#[gpui::test]
+fn move_wrapped_second_segment_moves_whole_document_line(cx: &mut TestAppContext) {
+    let long = "0123456789".repeat(6);
+    let original = format!("first\n{long}\nlast");
+    let mut f = open(
+        cx,
+        &original,
+        LineEndings::Uniform(Eol::Lf),
+        vec![
+            ("editor.wordWrap", Value::String("wordWrapColumn".into())),
+            ("editor.wordWrapColumn", Value::Number(20.)),
+            ("editor.wrappingIndent", Value::String("none".into())),
+        ],
+    );
+    settle(f.cx);
+    f.caret(1, 23);
+    let rows = f.view.update(f.cx, |v, _| {
+        [
+            v.visual_line_of(pos(1, 3)),
+            v.visual_line_of(pos(1, 23)),
+            v.visual_line_of(pos(1, 43)),
+        ]
+    });
+    assert_eq!(rows, [1, 2, 3], "先确认光标确实在长行的第二个视觉行");
+    f.run("editor.action.moveLinesDownAction");
+    assert_eq!(f.contents(), format!("first\nlast\n{long}"));
+    assert_eq!(f.primary(), Selection::caret(pos(2, 23)));
+    f.run("editor.action.moveLinesUpAction");
+    assert_eq!(f.contents(), original);
+    assert_eq!(f.primary(), Selection::caret(pos(1, 23)));
+}
