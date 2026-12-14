@@ -19,6 +19,24 @@ static class SelfTest
         static Dictionary<string, Decl> D(params (string key, ulong fp, string name)[] items) =>
             items.ToDictionary(x => x.key, x => new Decl(x.fp, x.fp ^ 0x55, x.name), StringComparer.Ordinal);
 
+        // #430: feed the exact same bytes to the Rust integration test.
+        UsageRecord[] usages = [
+            new(null, Usage.Unknown), new(null, Usage.Read), new(null, Usage.Write),
+            new(null, Usage.ReadWrite), new(0x01020304, Usage.Invocation),
+            new(null, Usage.MethodGroup), new(null, Usage.Type), new(null, Usage.Invocation)
+        ];
+        var wire = new byte[usages.Length * 8];
+        for (int i = 0; i < usages.Length; i++)
+        {
+            var row = wire.AsSpan(i * 8, 8);
+            usages[i].Write(row);
+            Check(UsageRecord.Read(row) == usages[i], $"usage {i} round trip");
+        }
+        Check(!new UsageRecord(0, Usage.MethodGroup).IsValid, "method group cannot own caller");
+        Check(!new UsageRecord(uint.MaxValue, Usage.Invocation).IsValid, "reserved caller");
+        Check(!new UsageRecord(null, (Usage)7).IsValid, "unknown usage code");
+        Console.WriteLine($"usage-v{UsageRecord.FormatVersion} {Convert.ToHexString(wire)}");
+
         // 1. 只改方法体：声明指纹不变 → 没有影响
         var before = D(("A|T:Foo", 11, "Foo"), ("A|M:Foo.Run", 21, "Run"));
         var (changed, added) = Impact.Diff(before, D(("A|T:Foo", 11, "Foo"), ("A|M:Foo.Run", 21, "Run")));
