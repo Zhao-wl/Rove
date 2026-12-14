@@ -372,3 +372,109 @@ fn context_basket_search_menu_offers_match_context_and_whole_file(cx: &mut TestA
         assert_eq!((item.lines.first(), item.lines.last()), (1, 12));
     });
 }
+
+#[gpui::test]
+fn pinned_search_keeps_selection_scroll_filters_and_releases_on_close(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.folder.path().join("src/Long.cs"),
+        "Move();\n".repeat(240),
+    )
+    .unwrap();
+    let (view, cx) = fixture.open(cx);
+    let click = |selector, cx: &mut VisualTestContext| {
+        let point = cx
+            .debug_bounds(selector)
+            .expect("visible result group")
+            .center();
+        let sidebar = cx.debug_bounds("sidebar").unwrap();
+        assert!(
+            sidebar.contains(&point),
+            "{selector} at {point:?} outside {sidebar:?}"
+        );
+        cx.simulate_click(point, gpui::Modifiers::default());
+        refresh(cx);
+    };
+    find_in_files(&view, "Move", cx);
+    let live = search_view(&view, cx);
+    live.update(cx, |s, cx| {
+        s.includes
+            .update(cx, |input, cx| input.set_text("src/**", cx));
+        s.toggles.case_sensitive = true;
+        s.search_now(cx);
+    });
+    wait(&view, cx);
+    cx.update(|window, cx| {
+        live.update(cx, |s, cx| {
+            s.command(crate::search::registry::EXPAND_ALL, window, cx)
+        })
+    });
+    refresh(cx);
+    live.update(cx, |s, cx| {
+        s.list.update(cx, |l, cx| {
+            assert!(l.widget.len() > 200);
+            l.widget.set_focus(Some(30));
+            l.widget.set_selection(vec![30]);
+            l.widget.set_scroll_top(360.);
+            cx.notify();
+        });
+    });
+    refresh(cx);
+    click("search-group-pin", cx);
+    let first = view.read_with(cx, |v, _| v.pins.search.active().unwrap().downgrade());
+    find_in_files(&view, "Enemy", cx);
+    view.read_with(cx, |v, cx| {
+        assert!(
+            v.pins.search.active().is_none(),
+            "ctrl-shift-f must return to live results"
+        );
+        let search = v.search.read(cx);
+        assert_eq!(
+            search.completed_query().map(|q| q.pattern.as_str()),
+            Some("Enemy"),
+            "state {:?} inputs {:?}",
+            search.state(),
+            search.session(cx)
+        );
+    });
+    click("search-group-pin", cx);
+    view.update(cx, |v, cx| {
+        assert_eq!(v.pins.search.values().count(), 2);
+        v.pins.mark_stale();
+        cx.notify();
+    });
+    refresh(cx);
+    click("search-group-1", cx);
+    view.read_with(cx, |v, cx| {
+        let saved = v.pins.search.active().unwrap().read(cx);
+        let q = saved.completed_query().unwrap();
+        assert_eq!(q.pattern, "Move");
+        assert_eq!(q.includes, "src/**");
+        assert!(q.case_sensitive);
+        let l = saved.list.read(cx);
+        assert_eq!(l.widget.focus(), Some(30));
+        assert_eq!(l.widget.selection_indices(), &[30]);
+        assert_eq!(l.widget.scroll_top(), 360.);
+    });
+    click("search-group-refresh", cx);
+    assert!(
+        view.read_with(cx, |v, _| v.pins.search.active().is_none()),
+        "refresh must return to live results"
+    );
+    wait(&view, cx);
+    assert_eq!(
+        live.read_with(cx, |s, _| s.completed_query().unwrap().pattern.clone()),
+        "Move"
+    );
+    click("search-group-1", cx);
+    click("search-group-close", cx);
+    cx.run_until_parked();
+    assert!(first.upgrade().is_none());
+    assert_eq!(view.read_with(cx, |v, _| v.pins.search.values().count()), 1);
+    let other = Fixture::new();
+    let (other_view, other_cx) = other.open(cx);
+    assert_eq!(
+        other_view.read_with(other_cx, |v, _| v.pins.search.values().count()),
+        0
+    );
+}

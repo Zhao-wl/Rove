@@ -30,6 +30,7 @@ pub const COPY_ALL: &str = "references-view.copyAll";
 pub const COPY_PATH: &str = "references-view.copyPath";
 pub const PICK_FROM_HISTORY: &str = "references-view.pickFromHistory";
 pub const REFIND: &str = "references-view.refind";
+pub const PIN: &str = "rove.references.pinResults";
 pub const REFRESH: &str = "references-view.refresh";
 pub const REMOVE_REFERENCE_ITEM: &str = "references-view.removeReferenceItem";
 pub const TREE_FOCUS: &str = "references-view.tree.focus";
@@ -96,6 +97,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         "从历史记录中选取",
     ),
     (REFIND, "references.command.refind", "重新运行"),
+    (PIN, "references.command.pinResults", "固定引用结果"),
     (REFRESH, "references.command.refresh", "刷新"),
     (
         REMOVE_REFERENCE_ITEM,
