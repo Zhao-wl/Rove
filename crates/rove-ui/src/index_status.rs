@@ -86,6 +86,8 @@ const STRINGS: &[(&str, &str)] = &[
     ("index.status.building", "$(sync~spin) C# 索引 {percent}%"),
     ("index.status.ready", "$(check) C#"),
     ("index.status.updating", "$(sync~spin) C#"),
+    ("index.status.missingProjects","$(warning) C# 缺少 Unity 项目文件"),
+    ("index.hint.missingProjects","缺少 Unity 项目文件。请在 Unity 中执行 Assets → Open C# Project 生成 .csproj，Rove 将自动重建索引。"),
     ("index.status.failed", "$(error) C# 索引失败"),
     ("index.tooltip.checking", "正在检查 C# 索引缓存…"),
     (
@@ -282,6 +284,10 @@ pub fn status_entry(
     let info = &status.info;
     let (text, mut tooltip) = match &status.state {
         IndexState::NoCSharp => return None,
+        IndexState::MissingProjectFiles => (
+            s(strings, "index.status.missingProjects", &[]),
+            s(strings, "index.hint.missingProjects", &[]),
+        ),
         IndexState::Checking => (
             s(strings, "index.status.checking", &[]),
             s(strings, "index.tooltip.checking", &[]),
@@ -403,6 +409,9 @@ pub fn details_lines(status: &IndexStatus, strings: &dyn Strings, now_ms: u64) -
     lines.push(icons::strip_icons(&entry.text).trim().to_owned());
     let info = &status.info;
     match &status.state {
+        IndexState::MissingProjectFiles => {
+            lines.push(s(strings, "index.hint.missingProjects", &[]))
+        }
         IndexState::NotInstalled => {
             lines.push(s(strings, "index.hint.install", &[]));
             lines.extend(

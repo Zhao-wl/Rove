@@ -420,3 +420,33 @@ fn lifecycle_drives_the_item_from_open_to_failure_and_retry(cx: &mut TestAppCont
         .unwrap()
         .contains("1 个文件在建立索引后被修改"));
 }
+
+#[gpui::test]
+fn missing_unity_projects_explain_status_details_and_queries(cx: &mut TestAppContext) {
+    let (view, cx, _folder) = open(cx);
+    push(
+        &view,
+        cx,
+        IndexState::MissingProjectFiles,
+        IndexInfo::default(),
+    );
+    let e = entry(&view, cx).unwrap();
+    assert!(e.text.contains("缺少 Unity 项目文件"));
+    let tooltip = e.tooltip.unwrap();
+    assert!(tooltip.contains(".csproj") && !tooltip.contains("构建中"));
+    click(&view, cx);
+    assert!(details(&view, cx)
+        .iter()
+        .any(|s| s.contains("Open C# Project")));
+    view.read_with(cx, |v, _| {
+        for key in [
+            "peek.empty.references.approximate",
+            "references.empty.approximate",
+        ] {
+            assert_eq!(
+                v.semantic_hint(rove_i18n::Message::key(key)).key.as_ref(),
+                "index.hint.missingProjects"
+            );
+        }
+    });
+}

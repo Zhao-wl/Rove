@@ -364,6 +364,7 @@ impl Workbench {
         message: Message,
         cx: &mut Context<Self>,
     ) {
+        let message = self.semantic_hint(message);
         let _ = shell::view::report(
             self,
             "peek.noResult",

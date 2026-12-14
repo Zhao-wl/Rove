@@ -624,3 +624,54 @@ fn config_change_while_open_rebuilds_and_retry_recovers_from_failure() {
     assert!(ready(&lifecycle.wait_until(WAIT, ready)));
     assert!(lifecycle.snapshot().unwrap().trusted);
 }
+
+#[test]
+fn missing_unity_projects_skip_empty_cache_and_recover_on_create() {
+    use rove_lang_cs::lifecycle::meta::{hex, BuildRecord};
+    let p = project(1);
+    fs::create_dir(p.root.join("ProjectSettings")).unwrap();
+    fs::remove_file(p.root.join("Game.csproj")).unwrap();
+    let builder = Arc::new(FakeIndexer::default());
+    let missing = |s: &IndexStatus| s.state == IndexState::MissingProjectFiles;
+    let first = p.start(&builder);
+    assert!(missing(&first.wait_until(WAIT, settled)));
+    assert!(first.snapshot().is_none());
+    drop(first);
+
+    // 模拟旧版产生且配置指纹完全匹配的 0 文件缓存。
+    let cache = p.cache();
+    let mut meta = ProjectMeta::read(&cache.meta_path()).unwrap();
+    let inputs = inputs::scan(&p.root, &Cancellation::default()).unwrap();
+    FixtureIndex::for_project(&p.root, &[], [9; 32])
+        .write(&cache.l2_path(1))
+        .unwrap();
+    meta.build = Some(BuildRecord {
+        generation: 1,
+        config_hash: hex(&[9; 32]),
+        fingerprint: inputs.fingerprint,
+        built_at_ms: 1,
+        duration_ms: 1,
+        files: 0,
+        symbols: 0,
+    });
+    meta.write(&cache.meta_path()).unwrap();
+    let reopened = p.start(&builder);
+    assert!(missing(&reopened.wait_until(WAIT, settled)));
+    assert!(reopened.snapshot().is_none());
+    assert_eq!(builder.builds.load(Ordering::SeqCst), 0);
+
+    fs::write(p.root.join("Game.csproj"), "<Project/>").unwrap();
+    reopened.files_changed(&[SourceChange::Created("Game.csproj".into())]);
+    let status = reopened.wait_until(WAIT, ready);
+    assert!(ready(&status), "{status:?}");
+    assert_eq!(status.info.files, 1);
+    assert_eq!(builder.builds.load(Ordering::SeqCst), 1);
+    assert!(reopened.snapshot().unwrap().trusted);
+
+    fs::remove_file(p.root.join("Game.csproj")).unwrap();
+    reopened.files_changed(&[SourceChange::Removed("Game.csproj".into())]);
+    let status = reopened.wait_until(WAIT, missing);
+    assert!(missing(&status));
+    assert_eq!(status.info.files, 0);
+    assert!(reopened.snapshot().is_none());
+}

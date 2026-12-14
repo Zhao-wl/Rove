@@ -658,7 +658,7 @@ impl Workbench {
                 } else if let Some(list) = self.references.list.clone() {
                     div().flex_1().min_h_0().child(list).into_any_element()
                 } else if let Some(entry) = self.references.state.entry() {
-                    let hint = entry.empty_hint();
+                    let hint = self.semantic_hint(entry.empty_hint());
                     message(self.strings.text(&hint).unwrap_or_default())
                 } else {
                     message(self.label("references.noResult", &[]))

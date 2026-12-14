@@ -1790,6 +1790,29 @@ impl Workbench {
         cx.notify();
     }
 
+    fn missing_project_files(&self) -> bool {
+        matches!(
+            self.index.status().state,
+            rove_lang_cs::lifecycle::IndexState::MissingProjectFiles
+        )
+    }
+
+    fn semantic_hint_key(&self, normal: &'static str) -> &'static str {
+        if self.missing_project_files() {
+            "index.hint.missingProjects"
+        } else {
+            normal
+        }
+    }
+
+    fn semantic_hint(&self, message: rove_i18n::Message) -> rove_i18n::Message {
+        if message.key.ends_with(".approximate") && self.missing_project_files() {
+            rove_i18n::Message::key("index.hint.missingProjects")
+        } else {
+            message
+        }
+    }
+
     fn index_files_changed(&self, changes: &[SourceChange]) {
         if let Some(lifecycle) = self.index.lifecycle() {
             if !changes.is_empty() {
