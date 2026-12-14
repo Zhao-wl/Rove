@@ -167,6 +167,18 @@ pub fn default_menus() -> MenuRegistry {
     crate::about::registry::register_menus(&mut r).expect("about menu");
     // #149：齿轮菜单里的「检查更新」（排在「关于」前面）。
     crate::update::registry::register_menus(&mut r).expect("update menu");
+    let command = crate::status_items::registry::CONFIGURE_LOCALE;
+    r.register(
+        format!("{}.{command}", MenuId::Manage.title_key()),
+        super::menus::MenuItem {
+            menu: MenuId::Manage,
+            group: "2_configuration".into(),
+            order: 40,
+            command: command.into(),
+            title: Some(rove_i18n::Message::key("locale.configure")),
+        },
+    )
+    .expect("display language menu");
     r
 }
 
@@ -2370,15 +2382,21 @@ fn render_editor_bars<T: ShellHost>(host: &T, cx: &mut Context<T>) -> Vec<AnyEle
                 .bg(bg)
                 .border_b_1()
                 .border_color(border)
-                .child(div().flex_1().child(icon_label(
-                    &format!("$(info) {}", text(host, &bar.message)),
-                    shell.z(UI_FONT_SIZE),
-                )));
+                .child(named_icon("info", shell.z(16.)).flex_shrink_0())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .child(text(host, &bar.message)),
+                );
             for action in bar.actions.iter() {
                 let (key, id) = (bar.key.clone(), action.id.clone());
                 row = row.child(
                     div()
                         .id(SharedString::from(format!("bar-{}-{}", bar.key, action.id)))
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
                         .text_color(link)
                         .cursor_pointer()
                         .child(text(host, &action.label))
@@ -2393,6 +2411,9 @@ fn render_editor_bars<T: ShellHost>(host: &T, cx: &mut Context<T>) -> Vec<AnyEle
                 row = row.child(
                     div()
                         .id(SharedString::from(format!("bar-never-{}", bar.key)))
+                        .debug_selector(|| format!("bar-never-{}", bar.key))
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
                         .text_color(link)
                         .cursor_pointer()
                         .child(label(host, NEVER_SHOW_AGAIN, &[]))
@@ -2408,6 +2429,9 @@ fn render_editor_bars<T: ShellHost>(host: &T, cx: &mut Context<T>) -> Vec<AnyEle
                 row = row.child(
                     div()
                         .id(SharedString::from(format!("bar-close-{}", bar.key)))
+                        .debug_selector(|| format!("bar-close-{}", bar.key))
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
                         .cursor_pointer()
                         .child(named_icon("close", shell.z(16.0)))
                         .on_click(cx.listener(move |host: &mut T, _, _, cx| {
