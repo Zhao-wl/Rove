@@ -279,14 +279,24 @@ impl ParsedStructure {
         (byte <= self.0.text.len() && self.0.lines.at(byte) == pos).then_some(byte)
     }
 
-    pub fn unity_definition(&self, position: Position) -> Option<TextRange> {
+    /// Only expose actual serialized reference values, never comments or matching names.
+    pub fn unity_link(&self, position: Position) -> Option<&crate::unity::Reference> {
         let scene = self.0.scene.as_ref()?;
         let byte = self.scene_offset(position)?;
         let refs = &scene.asset.objects()[scene.at(byte)?].references;
-        let r = refs.get(refs.partition_point(|r| r.id_range.end <= byte))?;
-        if byte < r.id_range.start {
-            return None;
-        }
+        let r = refs.get(refs.partition_point(|r| {
+            r.guid_range
+                .as_ref()
+                .map_or(r.id_range.end, |g| g.end.max(r.id_range.end))
+                <= byte
+        }))?;
+        (r.id_range.contains(&byte) || r.guid_range.as_ref().is_some_and(|g| g.contains(&byte)))
+            .then_some(r)
+    }
+
+    pub fn unity_definition(&self, position: Position) -> Option<TextRange> {
+        let scene = self.0.scene.as_ref()?;
+        let r = self.unity_link(position)?;
         let Resolution::Object(i) = scene.asset.resolve(r) else {
             return None;
         };

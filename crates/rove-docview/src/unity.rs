@@ -32,6 +32,7 @@ pub struct Reference {
     pub id_range: Range<usize>,
     /// A GUID, even if unresolved, prevents fallback to a same-number local object.
     pub guid: Option<String>,
+    pub guid_range: Option<Range<usize>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,6 +49,13 @@ impl Asset {
     /// Source order is stable for this snapshot, including duplicate IDs.
     pub fn objects(&self) -> &[Object] {
         &self.objects
+    }
+
+    pub fn unique_id_range(&self, id: i64) -> Option<Range<usize>> {
+        let Resolution::Object(i) = self.ids.get(&id)? else {
+            return None;
+        };
+        Some(self.objects[*i].id_range.clone())
     }
 
     pub fn resolve(&self, reference: &Reference) -> Resolution {
@@ -236,6 +244,7 @@ impl Object {
             if matches!(node.kind(), "flow_mapping" | "block_mapping") {
                 let mut id = None;
                 let mut guid = None;
+                let mut guid_range = None;
                 for pair in pairs(node) {
                     cancel.check()?;
                     let Some(k) = key(pair, source) else { continue };
@@ -255,6 +264,7 @@ impl Object {
                             }
                         }
                         "guid" => {
+                            guid_range = val.map(|v| base + v.start_byte()..base + v.end_byte());
                             if guid.replace(scalar(raw)).is_some() {
                                 return Ok(false);
                             }
@@ -272,6 +282,7 @@ impl Object {
                         file_id,
                         id_range,
                         guid,
+                        guid_range,
                     });
                 }
             } else if matches!(

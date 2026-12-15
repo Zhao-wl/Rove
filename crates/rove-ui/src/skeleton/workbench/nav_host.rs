@@ -11,6 +11,8 @@
 //! #41（速览窗口）合并后在 [`Workbench::open_peek`] 里打开窗口；在那之前多候选按 `goto` 处理
 //! （跳到第一个并进入符号导航模式）。#42（元数据视图）合并后在 [`Workbench::open_metadata`] 里打开。
 
+#[path = "unity_nav.rs"]
+mod unity_nav;
 use super::link_host::{LinkMenu, LinkOrigin};
 use super::*;
 use crate::code_view::links::Link;
@@ -131,6 +133,8 @@ struct Pending {
 
 /// 窗口内的导航状态。
 pub(super) struct Nav {
+    pub(super) unity_guids: Option<Arc<rove_workspace::unity_guid::GuidIndex>>,
+    pub(super) unity_cancel: Cancellation,
     pub(super) router: Arc<CsRouter>,
     /// #37 的 L1 快速声明索引（应用入口在工作区扫描后建立；测试按需注入）。
     l1: Option<Arc<L1Index>>,
@@ -190,6 +194,8 @@ impl Nav {
             settings: NavSettings::read(settings, Some("csharp")),
             colors: NavColors::resolve(theme, kind),
             link_menu: None,
+            unity_guids: None,
+            unity_cancel: Cancellation::default(),
             link_epoch: 0,
             #[cfg(test)]
             opened_link_urls: Vec::new(),
@@ -848,7 +854,11 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         if matches!(kind, NavKind::Definition) && !peek {
+            if self.navigate_asset(group, secondary, position, aside, cx) {
+                return;
+            }
             if let Some(target) = self.unity_file_target(group, secondary, position, cx) {
+                self.nav.epoch += 1;
                 self.jump(&target, aside, group, None);
                 cx.notify();
                 return;

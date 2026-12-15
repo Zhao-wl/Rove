@@ -231,6 +231,16 @@ pub const STRINGS: &[(&str, &str)] = &[
         "nav.noImplementation.approximate",
         rove_i18n::zh_cn::NAV_NO_IMPLEMENTATION_APPROXIMATE,
     ),
+    ("nav.unity.missing", rove_i18n::zh_cn::NAV_UNITY_MISSING),
+    ("nav.unity.ambiguous", rove_i18n::zh_cn::NAV_UNITY_AMBIGUOUS),
+    ("nav.unity.pending", rove_i18n::zh_cn::NAV_UNITY_PENDING),
+    ("nav.unity.invalid", rove_i18n::zh_cn::NAV_UNITY_INVALID),
+    ("nav.unity.binary", rove_i18n::zh_cn::NAV_UNITY_BINARY),
+    ("nav.unity.changed", rove_i18n::zh_cn::NAV_UNITY_CHANGED),
+    (
+        "nav.unity.unresolved",
+        rove_i18n::zh_cn::NAV_UNITY_UNRESOLVED,
+    ),
     (
         "nav.approximateJump",
         rove_i18n::zh_cn::NAV_APPROXIMATE_JUMP,
