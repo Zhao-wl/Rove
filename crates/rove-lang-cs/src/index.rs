@@ -740,7 +740,13 @@ impl CsIndex {
             }
         } else {
             let caller = symbol.to_le_bytes();
-            for (i, row) in self.bytes(Section::Usages).chunks_exact(8).enumerate() {
+            for (i, row) in self
+                .bytes(Section::Usages)
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .enumerate()
+            {
                 if i % 1024 == 0 {
                     cancel.check()?;
                 }
