@@ -14,6 +14,8 @@ pub enum IndexState {
     Checking,
     /// 工作区里没有 C# 代码：状态栏条目不显示，不创建缓存目录。
     NoCSharp,
+    /// 有 Unity C# 源码，但缺少索引器所需的根目录项目文件。等待文件事件。
+    MissingProjectFiles,
     /// `rove.index.enabled = false`：不启动索引进程、不创建缓存目录。
     Disabled,
     /// 没有安装语义组件：C# 导航停留在 L0/L1。
