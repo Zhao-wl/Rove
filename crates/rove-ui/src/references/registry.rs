@@ -223,6 +223,38 @@ pub const STRINGS: &[(&str, &str)] = &[
         "references.noResult",
         rove_i18n::zh_cn::REFERENCES_NO_RESULT,
     ),
+    (
+        "references.filter.read",
+        rove_i18n::zh_cn::REFERENCES_FILTER_READ,
+    ),
+    (
+        "references.filter.write",
+        rove_i18n::zh_cn::REFERENCES_FILTER_WRITE,
+    ),
+    (
+        "references.filter.invoke",
+        rove_i18n::zh_cn::REFERENCES_FILTER_INVOKE,
+    ),
+    (
+        "references.filter.type",
+        rove_i18n::zh_cn::REFERENCES_FILTER_TYPE,
+    ),
+    (
+        "references.filter.unknown",
+        rove_i18n::zh_cn::REFERENCES_FILTER_UNKNOWN,
+    ),
+    (
+        "references.filter.file",
+        rove_i18n::zh_cn::REFERENCES_FILTER_FILE,
+    ),
+    (
+        "references.filter.directory",
+        rove_i18n::zh_cn::REFERENCES_FILTER_DIRECTORY,
+    ),
+    (
+        "references.filter.clear",
+        rove_i18n::zh_cn::REFERENCES_FILTER_CLEAR,
+    ),
     ("references.loading", rove_i18n::zh_cn::REFERENCES_LOADING),
     ("references.fileCount", "{count}"),
     ("references.lineNumber", "{line}"),

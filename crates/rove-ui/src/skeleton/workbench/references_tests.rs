@@ -600,3 +600,55 @@ fn pinned_references_route_late_queries_to_live_group_and_keep_selection(cx: &mu
     view.update(cx, |v, cx| v.select_pin(true, 1, cx));
     assert_eq!(groups(&view, cx), [("Enemy.cs".to_owned(), 1)]);
 }
+
+#[gpui::test]
+fn references_filters_keep_group_offsets_and_open_the_filtered_site(cx: &mut TestAppContext) {
+    use crate::references::model::{Filter, Filters};
+    use rove_lang_cs::relations::Usage;
+    let f = Fixture::new("{}");
+    let mut references = move_references();
+    references[0].precision = Precision::Approximate;
+    references.push(references[2].clone());
+    let (view, cx) = f.open(
+        Fake {
+            references,
+            ..Default::default()
+        },
+        cx,
+    );
+    caret(&view, pos(3, 22), cx);
+    press("shift-alt-f12", cx);
+    assert_eq!(groups(&view, cx).iter().map(|g| g.1).sum::<usize>(), 4);
+    view.update(cx, |v, cx| {
+        let entry = &mut v.references.state.history[0];
+        entry.filters = Some(Filters::new(
+            entry.results.clone(),
+            vec![Usage::Unknown, Usage::Read, Usage::ReadWrite, Usage::Write],
+        ));
+        v.filter_references(Filter::Role(Usage::Unknown), cx);
+    });
+    assert_eq!(groups(&view, cx), vec![("Enemy.cs".to_owned(), 1)]);
+    view.update(cx, |v, cx| {
+        v.filter_references(Filter::Role(Usage::Read), cx);
+        v.filter_references(Filter::Directory, cx);
+        v.filter_references(Filter::File, cx);
+    });
+    refresh(cx);
+    assert_eq!(groups(&view, cx), vec![("Player.cs".to_owned(), 2)]);
+    view.update(cx, |v, cx| {
+        v.filter_references(Filter::Role(Usage::Write), cx)
+    });
+    refresh(cx);
+    assert_eq!(groups(&view, cx), vec![("Player.cs".to_owned(), 2)]);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.reference_preview_line(0)),
+        Some(3)
+    );
+    focus_code(&view, cx);
+    press("f4", cx);
+    let (path, selection) = active_tab(&view, cx);
+    assert_eq!(path, "Assets/Player.cs");
+    assert_eq!(selection.unwrap().start(), pos(3, 20));
+    view.update(cx, |v, cx| v.filter_references(Filter::Clear, cx));
+    assert_eq!(groups(&view, cx).iter().map(|g| g.1).sum::<usize>(), 4);
+}

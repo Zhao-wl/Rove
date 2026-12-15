@@ -22,14 +22,18 @@ use crate::{
         snippets, source,
     },
     references::{
-        model::{Entry, Mode},
+        model::{Entry, Filter, Filters, Mode},
         registry::{self as reg, context as ref_ctx, ReferencesAction},
         ReferencesState,
     },
 };
 use gpui::ClipboardItem;
 use rove_commands::ContextKeys;
-use rove_lang_cs::query::QueryPoint;
+use rove_lang_cs::{
+    query::{Precision, QueryPoint},
+    relations::Usage,
+    router::TargetRole,
+};
 use std::rc::Rc;
 
 /// 结果行高（与速览的结果树一致）。
@@ -253,22 +257,48 @@ impl Workbench {
         self.references.loading = true;
         let epoch = self.references.epoch;
         let queries = self.peek_queries();
+        let router = self.cs_router().clone();
         let documents = self.editor.loader();
         let task = cx.background_executor().spawn({
             let point = point.clone();
             async move {
-                source::run(
+                let loaded = source::run(
                     queries,
                     documents,
                     kind,
                     point,
                     rove_base::Cancellation::default(),
                 )
-                .await
+                .await;
+                let filters = loaded
+                    .as_ref()
+                    .ok()
+                    .filter(|l| kind == PeekKind::References && !l.results.is_empty())
+                    .map(|l| {
+                        let mut roles = vec![Usage::Unknown; l.results.total()];
+                        for f in &l.results.files {
+                            let items = &l.results.items[f.items()];
+                            router.reference_usages(
+                                l.index_generation,
+                                &f.resource,
+                                items.iter().map(|i| i.range.clone()),
+                                &mut roles[f.items()],
+                            );
+                            for (item, usage) in items.iter().zip(&mut roles[f.items()]) {
+                                if item.precision != Precision::Exact
+                                    || item.role != TargetRole::Reference
+                                {
+                                    *usage = Usage::Unknown;
+                                }
+                            }
+                        }
+                        Filters::new(l.results.clone(), roles)
+                    });
+                (loaded, filters)
             }
         });
         cx.spawn(async move |this, cx| {
-            let loaded = task.await;
+            let (loaded, filters) = task.await;
             let _ = this.update(cx, |v, cx| {
                 // 只向发起查询的当前组交付，用户可以在等待期间切换到固定组。
                 let selected = v.reference_selection();
@@ -284,6 +314,7 @@ impl Workbench {
                             kind,
                             symbol,
                             point,
+                            filters,
                             results: loaded.results.clone(),
                             precision: loaded.precision,
                         };
@@ -297,6 +328,7 @@ impl Workbench {
                             kind,
                             symbol,
                             point,
+                            filters: None,
                             results: Arc::new(PeekResults::default()),
                             precision: source::error_precision(&e),
                         };
@@ -517,6 +549,13 @@ impl Workbench {
             ListEvent::FocusChanged(Some(id)) => {
                 if let Some(Node::Item(k)) = Node::parse(&id.0) {
                     self.references.state.selected = Some(k);
+                } else if let Some(Node::File(file)) = Node::parse(&id.0) {
+                    self.references.state.selected = self
+                        .references
+                        .state
+                        .results()
+                        .and_then(|r| r.files.get(file))
+                        .map(|f| f.start);
                 }
             }
             ListEvent::Open { ids, .. } => {
@@ -683,11 +722,79 @@ impl Workbench {
         if self.references.hierarchy.active {
             return self.type_panel(cx);
         }
-        let content = self.reference_content();
+        let content = self.reference_content(cx);
         self.with_result_groups(true, content, cx)
     }
 
-    fn reference_content(&self) -> AnyElement {
+    pub(super) fn filter_references(&mut self, action: Filter, cx: &mut Context<Self>) {
+        self.references.state.filter(action);
+        self.rebuild_current_tree(cx);
+        cx.notify();
+    }
+
+    fn reference_filters(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.references.loading || self.references.state.mode != Mode::Results {
+            return None;
+        }
+        let entry = self.references.state.entry()?;
+        let filters = entry.filters.as_ref()?;
+        let selected = self.ui_color("list.activeSelectionBackground");
+        let hover = self.ui_color("list.hoverBackground");
+        let buttons = [
+            ("references.filter.read", Filter::Role(Usage::Read)),
+            ("references.filter.write", Filter::Role(Usage::Write)),
+            ("references.filter.invoke", Filter::Role(Usage::Invocation)),
+            ("references.filter.type", Filter::Role(Usage::Type)),
+            ("references.filter.unknown", Filter::Role(Usage::Unknown)),
+            ("references.filter.file", Filter::File),
+            ("references.filter.directory", Filter::Directory),
+            ("references.filter.clear", Filter::Clear),
+        ];
+        let mut bar = div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .flex_shrink_0()
+            .text_sm()
+            .text_color(self.ui_color("sideBar.foreground"));
+        for (key, action) in buttons {
+            let active = match action {
+                Filter::Role(role) => filters.role == Some(role),
+                Filter::File => filters.file.is_some(),
+                Filter::Directory => filters.directory.is_some(),
+                Filter::Clear => false,
+            };
+            bar = bar.child(
+                div()
+                    .id(key)
+                    .px_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .when(active, |d| {
+                        d.bg(selected)
+                            .text_color(self.ui_color("list.activeSelectionForeground"))
+                    })
+                    .hover(|s| s.bg(hover))
+                    .child(SharedString::from(self.label(key, &[])))
+                    .on_click(cx.listener(move |v, _, _, cx| v.filter_references(action, cx))),
+            );
+        }
+        bar = bar.child(format!("{}/{}", entry.results.total(), filters.all.total()));
+        if let Some(f) = filters
+            .file
+            .as_ref()
+            .and_then(|r| filters.all.files.iter().find(|f| &f.resource == r))
+        {
+            bar = bar.child(format!("{}/{}", f.description, f.label));
+        } else if let Some(d) = &filters.directory {
+            bar = bar.child(d.to_string());
+        }
+        Some(bar.into_any_element())
+    }
+
+    fn reference_content(&self, cx: &mut Context<Self>) -> AnyElement {
         let fg = self.ui_color("sideBar.foreground");
         let description = self.ui_color("descriptionForeground");
         let message = |text: String| {
@@ -747,6 +854,7 @@ impl Workbench {
             .size_full()
             .min_h_0()
             .children(header)
+            .children(self.reference_filters(cx))
             .child(body)
             .into_any_element()
     }
@@ -781,6 +889,11 @@ impl Workbench {
     }
 
     /// 测试读取：当前结果树里每个文件的 (文件名, 结果数)。
+    #[cfg(test)]
+    pub(super) fn reference_preview_line(&self, item: usize) -> Option<u64> {
+        self.references.tree.as_ref()?.snippet(item).map(|s| s.line)
+    }
+
     #[cfg(test)]
     pub(super) fn references_groups(&self) -> Vec<(String, usize)> {
         self.references

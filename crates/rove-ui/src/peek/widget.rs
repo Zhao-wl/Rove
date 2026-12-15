@@ -501,6 +501,7 @@ impl PeekWidget {
                     loaded.push((file, Arc::new(s)));
                 }
                 Ok(Loaded {
+                    index_generation: 0,
                     precision: preset.precision(),
                     reason: None,
                     results: preset,
