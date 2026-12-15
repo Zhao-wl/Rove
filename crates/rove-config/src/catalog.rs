@@ -88,22 +88,33 @@ pub fn register_builtin(registry: &mut SettingRegistry) -> Result<()> {
 
 impl Catalog {
     fn parse(text: &str) -> std::result::Result<Self, String> {
-        let root = jsonc::parse_value(text)
+        use jsonc::NodeKind;
+        // 启动时只转换运行时设置。设置编辑器的描述和分类不必再复制到整棵 Value 树。
+        // 从后往前查找，保持 JSONC 重复键以后者为准的语义。
+        fn field<'a>(members: &'a [jsonc::Member], name: &str) -> Option<&'a jsonc::Node> {
+            members
+                .iter()
+                .rev()
+                .find(|m| m.key == name)
+                .map(|m| &m.value)
+        }
+        let root = jsonc::Document::parse(text)
             .map_err(|e| e.to_string())?
+            .root
             .ok_or("empty catalog")?;
-        let Value::Object(root) = root else {
+        let NodeKind::Object(root) = root.kind else {
             return Err("catalog root is not an object".into());
         };
-        let Some(Value::Array(settings)) = root.get("settings") else {
+        let Some(NodeKind::Array(settings)) = field(&root, "settings").map(|n| &n.kind) else {
             return Err("missing settings".into());
         };
         let mut entries = BTreeMap::new();
         for item in settings.iter() {
-            let Value::Object(item) = item else {
+            let NodeKind::Object(item) = &item.kind else {
                 return Err("setting is not an object".into());
             };
-            let str_field = |name: &str| match item.get(name) {
-                Some(Value::String(s)) => Ok(s.clone()),
+            let str_field = |name: &str| match field(item, name).map(|n| &n.kind) {
+                Some(NodeKind::Scalar(Value::String(s))) => Ok(s.clone()),
                 _ => Err(format!("missing {name}")),
             };
             let key = str_field("key")?;
@@ -120,14 +131,13 @@ impl Catalog {
                 other => return Err(format!("{key}: bad source {other}")),
             };
             let setting = Setting {
-                default: item
-                    .get("default")
-                    .cloned()
-                    .ok_or(format!("{key}: no default"))?,
-                rove_default: item.get("roveDefault").cloned(),
+                default: field(item, "default")
+                    .map(jsonc::Node::to_value)
+                    .ok_or_else(|| format!("{key}: no default"))?,
+                rove_default: field(item, "roveDefault").map(jsonc::Node::to_value),
                 language_overridable: matches!(
-                    item.get("languageOverridable"),
-                    Some(Value::Bool(true))
+                    field(item, "languageOverridable").map(|n| &n.kind),
+                    Some(NodeKind::Scalar(Value::Bool(true)))
                 ),
             };
             entries.insert(
@@ -141,7 +151,9 @@ impl Catalog {
             );
         }
         let mut language_defaults = BTreeMap::<String, BTreeMap<String, Value>>::new();
-        if let Some(Value::Object(blocks)) = root.get("languageDefaults") {
+        if let Some(Value::Object(blocks)) =
+            field(&root, "languageDefaults").map(jsonc::Node::to_value)
+        {
             for (spec, block) in blocks.iter() {
                 let (Some(languages), Value::Object(block)) = (language_ids(spec), block) else {
                     return Err(format!("bad language block {spec}"));
@@ -205,6 +217,53 @@ mod tests {
             c.language_defaults().get("yaml", "editor.tabSize"),
             Some(&Value::Number(2.0))
         );
+    }
+
+    #[test]
+    fn startup_catalog_matches_full_jsonc_values() {
+        let Value::Object(root) = jsonc::parse_value(DATA).unwrap().unwrap() else {
+            panic!()
+        };
+        let Value::Array(rows) = &root["settings"] else {
+            panic!()
+        };
+        let c = catalog();
+        assert_eq!(c.entries().count(), rows.len());
+        for row in rows.iter() {
+            let Value::Object(fields) = row else { panic!() };
+            let Value::String(key) = &fields["key"] else {
+                panic!()
+            };
+            let entry = c.get(key).unwrap();
+            assert_eq!(entry.setting.default, fields["default"], "{key}");
+            assert_eq!(
+                entry.setting.rove_default.as_ref(),
+                fields.get("roveDefault"),
+                "{key}"
+            );
+            assert_eq!(
+                entry.setting.language_overridable,
+                fields.get("languageOverridable") == Some(&Value::Bool(true)),
+                "{key}"
+            );
+        }
+        let Value::Object(blocks) = &root["languageDefaults"] else {
+            panic!()
+        };
+        for (spec, block) in blocks.iter() {
+            let Value::Object(values) = block else {
+                panic!()
+            };
+            for language in language_ids(spec).unwrap() {
+                for (key, expected) in values.iter() {
+                    assert_eq!(
+                        c.language_defaults().get(language, key),
+                        Some(expected),
+                        "{spec} {key}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

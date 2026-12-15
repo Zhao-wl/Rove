@@ -57,7 +57,7 @@ impl Workbench {
         let mut options = ListOptions::read(&*self.settings);
         options.find_mode = FindMode::Filter;
         let theme = self.theme.clone();
-        let strings = self.find_strings.clone();
+        let strings = self.strings.clone();
         let list = cx.new(|cx| {
             ListView::new(
                 ListWidget::new(

@@ -200,7 +200,7 @@ impl Workbench {
         let progress = document
             .as_ref()
             .map(|d| IndexProgress::of(&d.text.lines()));
-        let entry = progress.and_then(|p| index_status_entry(&self.strings, p));
+        let entry = progress.and_then(|p| index_status_entry(self.strings.as_ref(), p));
         let text = entry.as_ref().map(|e| e.text.clone());
         if self.large_files.shown_index != text {
             self.large_files.shown_index = text;
@@ -427,9 +427,9 @@ impl Workbench {
             });
             return;
         };
-        let mut marks = TruncationMarks::new(text, limit, color, &self.strings);
+        let mut marks = TruncationMarks::new(text, limit, color, self.strings.as_ref());
         if let Some(action) = action {
-            marks = marks.with_action(action, &self.strings);
+            marks = marks.with_action(action, self.strings.as_ref());
         }
         code.update(cx, |code, cx| {
             code.overlay_width = 0.0;

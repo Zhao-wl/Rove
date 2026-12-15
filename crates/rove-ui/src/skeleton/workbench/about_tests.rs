@@ -52,7 +52,7 @@ fn show_about_dialog_lists_version_commit_date_gpui_and_indexer(cx: &mut TestApp
     view.read_with(cx, |v, _| {
         let info = v.about.info.as_ref().expect("对话框已打开");
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
-        let lines = about::lines(&v.strings, info);
+        let lines = about::lines(v.strings.as_ref(), info);
         let labels: Vec<&str> = lines.iter().map(|l| l.label.as_str()).collect();
         assert_eq!(
             labels,
@@ -79,7 +79,7 @@ fn copy_button_puts_plain_text_on_the_clipboard(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
     show(&view, cx);
     let expected = view.read_with(cx, |v, _| {
-        about::clipboard_text(&v.strings, v.about.info.as_ref().unwrap())
+        about::clipboard_text(v.strings.as_ref(), v.about.info.as_ref().unwrap())
     });
     view.update(cx, |v, cx| v.about_act(reg::ACTION_COPY, cx));
     cx.run_until_parked();

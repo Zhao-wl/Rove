@@ -72,7 +72,7 @@ fn status_text(view: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> Op
         v.shell
             .feedback
             .status()
-            .map(|s| rove_i18n::Strings::text(&v.strings, &s.message).unwrap())
+            .map(|s| rove_i18n::Strings::text(v.strings.as_ref(), &s.message).unwrap())
     })
 }
 
@@ -84,7 +84,7 @@ fn notification(
     view.read_with(cx, |v, _| {
         v.shell.feedback.notifications().first().map(|n| {
             (
-                rove_i18n::Strings::text(&v.strings, &n.message).unwrap(),
+                rove_i18n::Strings::text(v.strings.as_ref(), &n.message).unwrap(),
                 n.actions.iter().map(|a| a.id.to_string()).collect(),
             )
         })
@@ -375,7 +375,7 @@ fn the_about_dialog_shows_the_update_state(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         let info = v.about.info.as_ref().expect("对话框已打开");
         assert_eq!(info.update, Some(UpdateState::Disabled));
-        let lines = crate::about::lines(&v.strings, info);
+        let lines = crate::about::lines(v.strings.as_ref(), info);
         let update = lines
             .iter()
             .find(|l| l.label == "更新")

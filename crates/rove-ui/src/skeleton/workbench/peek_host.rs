@@ -87,7 +87,7 @@ impl Workbench {
             settings: self.settings.clone(),
             theme: self.theme.clone(),
             theme_kind: self.theme_service.current().kind(),
-            strings: self.find_strings.clone(),
+            strings: self.strings.clone(),
             external: self.peek.external.clone(),
             syntax: Arc::new(TreeSitterSyntax::default().with_settings(self.settings.clone())),
         })

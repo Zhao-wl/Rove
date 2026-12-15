@@ -40,7 +40,7 @@ impl Workbench {
         };
         match action {
             about_registry::ACTION_COPY => {
-                let text = about::clipboard_text(&self.strings, &info);
+                let text = about::clipboard_text(self.strings.as_ref(), &info);
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                 let _ = shell::view::report(
                     self,
@@ -86,7 +86,7 @@ impl Workbench {
     /// 浮层。没有打开时返回 `None`（不绘制任何东西）。
     pub(super) fn about_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let info = self.about.info.as_ref()?;
-        let lines = about::lines(&self.strings, info);
+        let lines = about::lines(self.strings.as_ref(), info);
         let background = self.ui_color("editorWidget.background");
         let foreground = self.ui_color("editorWidget.foreground");
         let border = self.ui_color("editorWidget.border");

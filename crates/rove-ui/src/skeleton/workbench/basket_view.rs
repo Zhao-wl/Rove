@@ -50,7 +50,7 @@ fn note_input(
 impl Workbench {
     fn make_basket_panel(&mut self, cx: &mut Context<Self>) -> BasketPanel {
         let theme = self.theme.clone();
-        let strings = self.find_strings.clone();
+        let strings = self.strings.clone();
         let list = cx.new(|cx| {
             let widget = ListWidget::new(
                 Arc::new(EmptyList),

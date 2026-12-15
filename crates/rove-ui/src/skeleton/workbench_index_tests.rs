@@ -84,7 +84,7 @@ fn details(view: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> 
             "click opens the details panel"
         );
         assert_eq!(v.shell.active_panel_view(), DETAILS_VIEW);
-        crate::index_status::details_lines(v.index.status(), &v.strings, 0)
+        crate::index_status::details_lines(v.index.status(), v.strings.as_ref(), 0)
     })
 }
 

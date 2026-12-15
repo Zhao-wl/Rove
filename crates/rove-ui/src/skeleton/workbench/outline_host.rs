@@ -42,7 +42,7 @@ impl Workbench {
         settings: &Arc<dyn Settings>,
         cx: &mut Context<Self>,
     ) -> Outline {
-        let strings: Arc<dyn Strings> = Arc::new(appearance::strings().unwrap());
+        let strings: Arc<dyn Strings> = appearance::shared_strings();
         let outline = Outline::new(
             theme,
             strings,
@@ -804,7 +804,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Entity<ListView> {
         let theme = self.theme.clone();
-        let strings: Arc<dyn Strings> = Arc::new(appearance::strings().unwrap());
+        let strings: Arc<dyn Strings> = appearance::shared_strings();
         let options = ListOptions::read(&*self.settings);
         let list = cx.new(|cx| {
             let mut widget = ListWidget::new(
@@ -1125,7 +1125,7 @@ impl Workbench {
     fn show_goto(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.outline.goto.is_none() {
             let theme = self.theme.clone();
-            let strings: Arc<dyn Strings> = Arc::new(appearance::strings().unwrap());
+            let strings: Arc<dyn Strings> = appearance::shared_strings();
             let options = ListOptions::read(&*self.settings);
             let view = cx
                 .new(|cx| QuickInputView::new(QuickInputService::new(options), theme, strings, cx));
