@@ -2225,12 +2225,21 @@ fn render_sidebar<T: ShellHost>(
                 shell.schedule_save(cx);
                 cx.notify();
             }));
+        // 打开的编辑器按可见行数取高，空列表只占标题，剩余空间留给文件树和大纲。
+        let compact = id == OPEN_EDITORS;
         let section = div()
             .flex()
             .flex_col()
-            .when(!collapsed, |d| d.flex_1().min_h_0())
+            .when(!collapsed && !compact, |d| d.flex_1().min_h_0())
             .child(header)
-            .children(content.map(|c| div().flex().flex_col().flex_1().min_h_0().child(c)));
+            .children(content.map(|c| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .when(!compact, |d| d.flex_1())
+                    .min_h_0()
+                    .child(c)
+            }));
         body = body.child(section);
     }
     let title_action = host.sidebar_title_action(&container, window, cx);

@@ -443,6 +443,21 @@ mod tests {
                 ]
             );
             assert!(group.tabs[0].pinned);
+            assert_eq!(
+                view.open_editor_rows(),
+                group
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .map(
+                        |(i, tab)| crate::skeleton::workbench::open_editors::Row::Tab(
+                            view.editor.focused,
+                            i,
+                            tab.id
+                        )
+                    )
+                    .collect::<Vec<_>>()
+            );
             assert_eq!(group.active, Some(group.tabs[0].id));
             let saved_search = view.search.read(cx);
             assert_eq!(saved_search.session(cx), search());

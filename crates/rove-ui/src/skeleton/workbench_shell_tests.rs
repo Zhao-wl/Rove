@@ -40,7 +40,7 @@ fn csharp_folder() -> tempfile::TempDir {
 }
 
 fn open_first_file(cx: &mut VisualTestContext) {
-    cx.simulate_click(point(px(128.0), px(104.0)), Modifiers::default());
+    click_tree_row(cx, 0);
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.refresh();

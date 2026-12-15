@@ -295,6 +295,7 @@ pub struct ListView {
     hovered: Option<usize>,
     mouse_inside: bool,
     bounds: Option<Bounds<Pixels>>,
+    reveal_on_measure: Option<ItemId>,
     epoch: Instant,
     drag_over: Option<(usize, DropPosition)>,
     thumb_drag: Option<f32>,
@@ -309,6 +310,14 @@ impl EventEmitter<ListEvent> for ListView {}
 impl EventEmitter<ListViewEvent> for ListView {}
 
 impl ListView {
+    /// 同一帧中另一个小节可能改变可用高度。只在下一次测量时校正本次显式定位。
+    pub(crate) fn reveal_focused_row(&mut self) {
+        if let Some(i) = self.widget.focus() {
+            self.widget.reveal(i);
+            self.reveal_on_measure = self.widget.focused_id();
+        }
+    }
+
     pub fn new(
         widget: ListWidget,
         theme: Arc<dyn Theme>,
@@ -346,6 +355,7 @@ impl ListView {
             hovered: None,
             mouse_inside: false,
             bounds: None,
+            reveal_on_measure: None,
             epoch: Instant::now(),
             drag_over: None,
             thumb_drag: None,
@@ -1007,6 +1017,7 @@ impl Render for ListView {
             children.push(self.find_widget(&colors, cx));
         }
         let entity = cx.entity();
+        let reveal = self.reveal_on_measure.take();
         let probe = self.frame_probe.clone();
         let root = div()
             .id("list-view")
@@ -1026,6 +1037,15 @@ impl Render for ListView {
                                 entity.update(cx, |v, cx| {
                                     if v.bounds != Some(bounds) {
                                         v.bounds = Some(bounds);
+                                        if reveal.is_some() && v.widget.focused_id() == reveal {
+                                            v.widget.set_viewport(
+                                                f32::from(bounds.size.height),
+                                                f32::from(bounds.size.width),
+                                            );
+                                            if let Some(i) = v.widget.focus() {
+                                                v.widget.reveal(i);
+                                            }
+                                        }
                                         cx.notify();
                                     }
                                 });

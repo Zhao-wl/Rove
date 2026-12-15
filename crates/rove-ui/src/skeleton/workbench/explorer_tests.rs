@@ -522,11 +522,6 @@ fn list(view: &Entity<Workbench>, cx: &mut VisualTestContext) -> Entity<ListView
     view.read_with(cx, |v, cx| v.explorer.read(cx).list().clone())
 }
 
-/// 第 `i` 行的屏幕位置（#2 的骨架坐标：第一行在 y = 104，行高 24）。
-fn row_at(i: usize) -> gpui::Point<gpui::Pixels> {
-    point(px(128.0), px(104.0 + 24.0 * i as f32))
-}
-
 /// 让树获得键盘焦点并聚焦第 `i` 行。
 fn focus_row(view: &Entity<Workbench>, i: usize, cx: &mut VisualTestContext) {
     let list = list(view, cx);
@@ -726,7 +721,7 @@ fn keys_and_clicks_open_files_through_the_open_service(cx: &mut TestAppContext) 
     let (view, cx) = fx.open(cx);
     assert_eq!(rows(&view, cx), ["A.cs", "B.md", "C.cs", "D.cs"]);
     // 单击：预览标签，焦点留在树里。
-    cx.simulate_click(row_at(0), Modifiers::default());
+    click_tree_row(cx, 0);
     cx.run_until_parked();
     assert_eq!(tabs(&view, cx), [("A.cs".to_owned(), true, true)]);
     let in_tree = |view: &Entity<Workbench>, cx: &mut VisualTestContext| {
@@ -735,17 +730,18 @@ fn keys_and_clicks_open_files_through_the_open_service(cx: &mut TestAppContext) 
     };
     assert!(in_tree(&view, cx));
     // 双击转为正式标签。
+    let position = tree_row(cx, 0);
     for count in [1, 2] {
         cx.simulate_event(MouseDownEvent {
             button: MouseButton::Left,
-            position: row_at(0),
+            position,
             modifiers: Modifiers::default(),
             click_count: count,
             first_mouse: false,
         });
         cx.simulate_event(MouseUpEvent {
             button: MouseButton::Left,
-            position: row_at(0),
+            position,
             modifiers: Modifiers::default(),
             click_count: count,
         });
@@ -1061,10 +1057,10 @@ fn external_bulk_changes_keep_the_tree_in_sync_with_disk_and_keep_marks(cx: &mut
     let (view, cx) = fx.open(cx);
     assert_eq!(rows(&view, cx), ["Assets", "Other", "Top.cs"]);
     // 展开 Assets 并选中 keep.cs。
-    cx.simulate_click(row_at(0), Modifiers::default());
+    click_tree_row(cx, 0);
     cx.run_until_parked();
     assert_eq!(rows(&view, cx), ["Assets/", "  keep.cs", "Other", "Top.cs"]);
-    cx.simulate_click(row_at(1), Modifiers::default());
+    click_tree_row(cx, 1);
     cx.run_until_parked();
     assert_eq!(selected(&view, cx), ["Assets/keep.cs"]);
     // 脚本一次创建 500 个文件。
@@ -1084,7 +1080,7 @@ fn external_bulk_changes_keep_the_tree_in_sync_with_disk_and_keep_marks(cx: &mut
     assert_eq!(rows(&view, cx), ["Assets/", "  keep.cs", "Other", "Top.cs"]);
     assert_eq!(selected(&view, cx), ["Assets/keep.cs"]);
     // 重命名一个已展开目录的父目录、删除一个已展开的目录：树最终与磁盘一致，不 panic。
-    cx.simulate_click(row_at(2), Modifiers::default());
+    click_tree_row(cx, 2);
     cx.run_until_parked();
     assert_eq!(rows(&view, cx)[2], "Other/");
     std::fs::rename(fx.path("Other"), fx.path("Other2")).unwrap();
@@ -1166,7 +1162,7 @@ fn files_that_fail_to_open_do_not_break_the_tree(cx: &mut TestAppContext) {
                 captured.lock().unwrap().push(event);
             }))
     });
-    cx.simulate_click(row_at(0), Modifiers::default());
+    click_tree_row(cx, 0);
     cx.run_until_parked();
     assert!(events
         .lock()
@@ -1465,6 +1461,19 @@ fn check_inline_case_rename(cx: &mut TestAppContext, delay_watcher: bool) {
         let tab = v.editor.active().current().unwrap();
         assert_eq!(tab.opened().unwrap().document.id, document);
         assert!(tab.dirty);
+        assert_eq!(v.editor_tab_title(tab), "foo.cs");
+        assert!(v
+            .open_editor_rows()
+            .contains(&super::open_editors::Row::Tab(
+                v.editor.focused,
+                v.editor
+                    .active()
+                    .tabs
+                    .iter()
+                    .position(|t| t.id == tab.id)
+                    .unwrap(),
+                tab.id
+            )));
         assert_eq!(
             v.editing.saves.borrow().file(document).unwrap().path(),
             Some(fixture.path("Src/foo.cs").as_path())

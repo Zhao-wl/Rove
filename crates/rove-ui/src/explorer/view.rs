@@ -951,7 +951,7 @@ impl ExplorerView {
             }
             if scroll {
                 if list.widget.viewport() > 0.0 {
-                    list.widget.reveal(index);
+                    list.reveal_focused_row();
                 } else {
                     pending = Some(plan.target.clone());
                 }
