@@ -547,3 +547,143 @@ fn mode_none_makes_no_connection_at_all() {
     );
     std::env::remove_var(endpoint::TEST_BASE_URL_ENV);
 }
+
+/// #455: exercise the packaged artifacts without running an installer or touching the user profile.
+/// ROVE_V11_PACKAGES contains baseline/ and candidate/ with the original release filenames.
+#[test]
+fn v11_packaged_upgrade_on_loopback() {
+    use rove_update::{signature, Manifest};
+    use std::fs;
+    let Some(packages) = std::env::var_os("ROVE_V11_PACKAGES") else {
+        eprintln!("已跳过：未设置 ROVE_V11_PACKAGES，未验收真实安装包");
+        return;
+    };
+    let packages = std::path::PathBuf::from(packages);
+    let old = packages.join("baseline");
+    let new = packages.join("candidate");
+    let baseline = Manifest::parse_signed(
+        &fs::read(old.join("latest.json")).unwrap(),
+        &fs::read_to_string(old.join("latest.json.sig")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(baseline.version, "1.0.1");
+    let previous = baseline.indexer_component().unwrap();
+    assert_eq!(previous.version, "1.4.2.0");
+    let old_zip = fs::read(old.join("rove-indexer-cs-1.4.2.0-win-x64-update.zip")).unwrap();
+    assert_eq!(sha256(&old_zip), previous.sha256);
+
+    let _guard = endpoint_lock();
+    let temp = tempfile::tempdir().unwrap();
+    let paths = UpdatePaths::new(temp.path().join("Rove"));
+    let mut installed = Installed {
+        root: temp.path().join("components/indexer-cs"),
+        version: None,
+        manifest_file: "component.json".into(),
+    };
+    let old_dir = component::install_archive(&old_zip, &installed, &previous.version).unwrap();
+    let format = |dir: &std::path::Path| {
+        let meta: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("component.json")).unwrap()).unwrap();
+        assert_eq!(meta["version"], dir.file_name().unwrap().to_str().unwrap());
+        assert!(dir.join("rove-indexer-cs.exe").is_file());
+        meta["index_format"].as_u64().unwrap()
+    };
+    assert_eq!(format(&old_dir), 3);
+    installed.version = Some(previous.version.clone());
+
+    let server = LocalServer::start();
+    let raw = fs::read(new.join("latest.json")).unwrap();
+    let sig = new.join("latest.json.sig");
+    if sig.exists() {
+        signature::verify(&raw, &fs::read_to_string(sig).unwrap()).unwrap();
+    } else {
+        eprintln!("候选未附正式签名，仅验证本机测试签名");
+    }
+    let mut doc: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(doc["version"], "1.1.0");
+    assert_eq!(doc["commit"], std::env::var("ROVE_V11_SHA").unwrap());
+    assert_eq!(doc["components"].as_array().unwrap().len(), 1);
+    let mut files = BTreeMap::new();
+    for (pointer, name) in [
+        ("/installer", "Rove-1.1.0-win-x64-setup.exe"),
+        ("/portable", "Rove-1.1.0-win-x64.zip"),
+        (
+            "/components/0",
+            "rove-indexer-cs-1.5.0.0-win-x64-update.zip",
+        ),
+        (
+            "/components/0/manual",
+            "rove-indexer-cs-1.5.0.0-win-x64.zip",
+        ),
+    ] {
+        let item = doc.pointer_mut(pointer).unwrap();
+        assert_eq!(item["file"], name);
+        let bytes = fs::read(new.join(name)).unwrap();
+        assert_eq!(item["size"], bytes.len() as u64);
+        assert_eq!(item["sha256"], sha256(&bytes));
+        item["url"] = format!("{}/{name}", server.base_url).into();
+        files.insert(format!("/{name}"), bytes);
+    }
+    // URLs were changed, so sign the loopback copy only with the test fixture key.
+    let signing = SigningKey::from_bytes(&[42u8; 32]);
+    let local = serde_json::to_vec(&doc).unwrap();
+    let line = signature::signature_line(&signing.sign(&local).to_bytes());
+    assert!(signature::verify(&local, &line).is_err());
+    files.insert("/latest.json".into(), local);
+    files.insert("/latest.json.sig".into(), line.into_bytes());
+    *server.files.lock().unwrap() = files;
+    let updater = make_updater(
+        &server.base_url,
+        &baseline.version,
+        UpdateMode::Default,
+        paths.clone(),
+        signing.verifying_key().to_bytes(),
+    );
+    let Outcome::Available { manifest, .. } = updater.check() else {
+        panic!("expected update")
+    };
+    let pending = updater.download(&manifest).unwrap();
+    assert_eq!(pending.version, "1.1.0");
+    assert_eq!(
+        sha256(&fs::read(pending.installer_path(&paths)).unwrap()),
+        manifest.installer.as_ref().unwrap().sha256
+    );
+    let next = manifest.indexer_component().unwrap();
+    assert_eq!(next.version, "1.5.0.0");
+    assert!(matches!(
+        component::plan(Some(next), &installed),
+        component::Plan::Update(_)
+    ));
+    let dir = component::install(
+        updater.transport().unwrap().as_ref(),
+        next,
+        &paths.ensure_updates_dir().unwrap(),
+        &installed,
+    )
+    .unwrap();
+    assert_eq!(format(&dir), 4);
+    assert_eq!(format(&old_dir), 3);
+    paths
+        .write_attempt(&Attempt::new(&pending, "now".into()))
+        .unwrap();
+    let after = make_updater(
+        &server.base_url,
+        &pending.version,
+        UpdateMode::Default,
+        paths.clone(),
+        signing.verifying_key().to_bytes(),
+    );
+    assert_eq!(
+        after.after_start(),
+        Startup::Installed {
+            version: pending.version,
+            component_version: Some(next.version.clone())
+        }
+    );
+    assert_eq!(after.check(), Outcome::UpToDate);
+    assert_eq!(component::cleanup_old(&installed, &[&next.version]), 1);
+    assert!(dir.is_dir() && !old_dir.exists());
+    assert!(paths.read_pending().is_none());
+    std::env::remove_var(endpoint::TEST_BASE_URL_ENV);
+    eprintln!("v1.0.1 → v1.1.0: verified downloads, component v3 → v4 and simulated restart");
+}
