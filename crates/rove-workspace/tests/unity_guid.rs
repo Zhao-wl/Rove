@@ -22,6 +22,7 @@ fn asset(root: &Path, name: &str, id: &str) {
     .unwrap();
 }
 
+#[track_caller]
 fn wait(mut ready: impl FnMut() -> bool) {
     let start = Instant::now();
     while !ready() {
