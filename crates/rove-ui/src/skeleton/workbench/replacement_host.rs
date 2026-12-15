@@ -457,6 +457,7 @@ impl Workbench {
         edited: TextEdited,
         cx: &mut Context<Self>,
     ) {
+        self.bookmark_edit(path, &edited, cx);
         self.basket_text_edited(path, &edited, cx);
         let incremental_structure = self
             .structured

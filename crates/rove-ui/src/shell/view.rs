@@ -684,6 +684,10 @@ shell_actions! {
     FocusPreviousPart => "workbench.action.focusPreviousPart",
     ViewExplorer => "workbench.view.explorer",
     ViewSearch => "workbench.view.search",
+    BookmarkToggle => "rove.bookmarks.toggle",
+    BookmarkNext => "rove.bookmarks.next",
+    BookmarkPrevious => "rove.bookmarks.previous",
+    BookmarkShow => "rove.bookmarks.show",
     FindInFiles => "workbench.action.findInFiles",
     ZoomIn => "workbench.action.zoomIn",
     ZoomOut => "workbench.action.zoomOut",
@@ -906,7 +910,11 @@ pub fn run_command<T: ShellHost>(host: &mut T, id: &str, window: &mut Window, cx
             cx.notify();
             return;
         }
-        "workbench.action.quit" => {
+        "rove.bookmarks.toggle"
+        | "rove.bookmarks.next"
+        | "rove.bookmarks.previous"
+        | "rove.bookmarks.show"
+        | "workbench.action.quit" => {
             host.run_external_command(id, window, cx);
             cx.notify();
             return;
