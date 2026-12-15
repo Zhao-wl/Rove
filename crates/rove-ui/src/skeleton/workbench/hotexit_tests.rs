@@ -1032,3 +1032,89 @@ fn a_file_deleted_while_backed_up_restores_as_a_deleted_tab(cx: &mut TestAppCont
         "恢复后保存会清理原备份"
     );
 }
+
+// #455: run this same test first on the 1.0.1 checkout, then on the candidate.
+// The two processes share only a disposable directory, never the user's profile.
+#[gpui::test]
+fn v11_upgrade_restores_old_window(cx: &mut TestAppContext) {
+    use std::{fs, path::PathBuf};
+    let Some(base) = std::env::var_os("ROVE_V11_PROFILE") else {
+        eprintln!("已跳过：未设置临时跨版本目录 ROVE_V11_PROFILE");
+        return;
+    };
+    let base = PathBuf::from(base);
+    let fixture = base.join("rove-v101-session");
+    let root = fixture.join("project");
+    let settings = fixture.join("settings.json");
+    let session = fixture.join("session.json");
+    let source = root.join("sample.txt");
+    let original = "{\n // preserve comments\n \"files.hotExit\": \"onExit\", \"editor.fontSize\": 17, \"rove.update.mode\": \"none\"\n}";
+    let writing = env!("CARGO_PKG_VERSION") == "1.0.1";
+    if writing {
+        fs::create_dir(&fixture).unwrap();
+        fs::create_dir(&root).unwrap();
+        fs::write(&settings, original).unwrap();
+        fs::write(&source, "unchanged\n").unwrap();
+        fs::write(root.join("first.txt"), "first").unwrap();
+    }
+    assert_eq!(fs::read_to_string(&settings).unwrap(), original);
+    let mut options = SettingsOptions::new(&fixture, fixture.join("backup"));
+    options.watch = None;
+    let service = Arc::new(SettingsService::open(
+        options,
+        crate::app_settings::registry().unwrap(),
+    ));
+    assert_eq!(
+        rove_config::Settings::read(&*service, "editor.fontSize", &rove_config::Scope::default())
+            .unwrap(),
+        rove_base::Value::Number(17.0)
+    );
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        let mut v = Workbench::with_settings(
+            root.clone(),
+            Instant::now(),
+            LayoutStore::disabled(),
+            service,
+            cx,
+        )
+        .unwrap();
+        v.start_hot_exit_in(&fixture, cx);
+        v.restore_workbench_session(Some(session.clone()), cx);
+        v
+    });
+    settle(cx);
+    if writing {
+        open_file(&view, cx, "first.txt");
+        open_file(&view, cx, "sample.txt");
+        cx.simulate_input("draft ");
+        settle(cx);
+        view.update(cx, |v, cx| {
+            v.search.update(cx, |search, cx| {
+                let mut state = search.session(cx);
+                state.query = "Player".into();
+                search.restore_session(state, cx);
+            });
+        });
+        assert!(quit(&view, cx));
+        assert!(session.is_file());
+        assert_eq!(BackupStore::new(&fixture, &root).backups().len(), 1);
+        eprintln!("1.0.1: wrote tabs, search and unsaved backup");
+    } else {
+        assert_eq!(
+            tabs(&view, cx),
+            vec![
+                ("first.txt".into(), false, false),
+                ("sample.txt".into(), true, true)
+            ]
+        );
+        let code = view.read_with(cx, |v, _| v.code_view().clone());
+        assert_eq!(shown_text(&code, cx), "draft unchanged\n");
+        assert_eq!(
+            view.read_with(cx, |v, cx| v.search.read(cx).session(cx).query),
+            "Player"
+        );
+        eprintln!("candidate: restored tabs, search and dirty buffer");
+    }
+    assert_eq!(fs::read_to_string(&settings).unwrap(), original);
+    assert_eq!(fs::read_to_string(&source).unwrap(), "unchanged\n");
+}

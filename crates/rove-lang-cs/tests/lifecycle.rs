@@ -317,6 +317,48 @@ fn v3_without_usages_is_rebuilt() {
     expect_rebuild(&p, &builder, "format version 3");
 }
 
+/// #455: both programs are supplied explicitly from verified local component packages.
+#[cfg(windows)]
+#[test]
+fn v11_rebuilds_a_real_v3_cache_with_the_packaged_indexer() {
+    let (Some(old), Some(new)) = (
+        std::env::var_os("ROVE_V11_INDEXER_OLD"),
+        std::env::var_os("ROVE_V11_INDEXER_NEW"),
+    ) else {
+        eprintln!("已跳过：需要 v1.0.1 和 v1.1.0 两个本地索引组件");
+        return;
+    };
+    let p = project(2);
+    fs::write(p.root.join("Game.csproj"),
+        r#"<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><Compile Include="Assets/Scripts/C0.cs"/><Compile Include="Assets/Scripts/C1.cs"/></ItemGroup></Project>"#).unwrap();
+    let cache = p.cache();
+    cache.ensure().unwrap();
+    let old_path = cache.l2_path(1);
+    let output = std::process::Command::new(old)
+        .arg(&p.root)
+        .arg(&old_path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bytes = fs::read(&old_path).unwrap();
+    assert_eq!(&bytes[..8], b"RVCSIDX\0");
+    assert_eq!(&bytes[8..12], &3u32.to_le_bytes());
+    let component = IndexerComponent::from_path(Path::new(&new)).unwrap();
+    let service = process_lifecycle(&p, Some(component));
+    let status = service.wait_until(Duration::from_secs(90), settled);
+    assert!(ready(&status), "{status:?}");
+    let snapshot = service.snapshot().unwrap();
+    assert_ne!(snapshot.path, old_path);
+    assert_eq!(snapshot.index().header().format_version, 4);
+    assert_eq!(snapshot.index().header().indexer_version, [1, 5, 0, 0]);
+    assert_eq!(snapshot.index().files().len(), 2);
+    eprintln!("v1.1: v3 cache replaced by v4, 2 files");
+}
+
 #[cfg(windows)]
 #[test]
 fn failed_v3_rebuild_never_exposes_a_precise_snapshot() {

@@ -260,12 +260,12 @@ reason = "CHARTER §6 / issue #9 验收：5,000 行 C# 里单字符编辑后 < 2
 [[budget]]
 id = "csharp_visible_1mb_unity"
 metric = "首次打开 1 MB Unity 特征 C#，可见区域出高亮"
-value = 50
+value = 60
 unit = "ms"
 owner = "#117"
 status = "enforced"
 bench = "syntax/csharp_visible_1mb_unity"
-reason = "口径按 PROJECT_CHARTER §6 于 2026-11-14 修订：首次打开要求「可见区域 50 ms 内出高亮，全量在后台补齐」（原口径是首次全量高亮 50 ms，见下一条）。测量口径是没有基线的一次 `DocumentSyntax::with_visible(0..50)` 分析——读取 + 分区并行解析 + 行表 + 只为可见行取 capture 与生成 token；上一轮结果的回收放在计时之外（真实的首次打开没有上一份结果要释放）。开发机实测 35.2 ms（机器负载较高）"
+reason = "2026-12-15 维护者按 PROJECT_CHARTER §6 确认首屏预算由 50 ms 调至 60 ms（#455）。沿用 2026-11-14 可见区域优先、全量后台补齐的口径。测量口径是没有基线的一次 `DocumentSyntax::with_visible(0..50)` 分析——读取 + 分区并行解析 + 行表 + 只为可见行取 capture 与生成 token；上一轮结果的回收放在计时之外（真实的首次打开没有上一份结果要释放）。开发机实测 35.2 ms（机器负载较高）"
 
 [[budget]]
 id = "csharp_initial_1mb_unity"
