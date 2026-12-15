@@ -50,6 +50,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[path = "auto_scroll.rs"]
+mod auto_scroll;
+pub(crate) use auto_scroll::CONTEXT as AUTO_SCROLL_CONTEXT;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReferenceLens {
     pub line: u64,
@@ -695,6 +699,7 @@ pub struct CodeView {
     pub(crate) hover_gutter: bool,
     pub(crate) cursor: Cursor,
     pub(crate) drag: Option<Drag>,
+    pub(crate) auto_scroll: Option<auto_scroll::AutoScroll>,
     pub(crate) decorations: DecorationStore,
     pub(crate) lines: Lru<u64, Rc<LineEntry>>,
     pub(super) links: super::links::LinkCache,
@@ -775,10 +780,17 @@ impl Focusable for CodeView {
 }
 
 impl Render for CodeView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui::{InteractiveElement, ParentElement, Styled};
+        // 焦点在同一帧内先获得又清空时，GPUI 没有上一帧焦点路径可供 on_blur 比对。
+        if self.auto_scroll.is_some() && !self.focus.is_focused(window) {
+            self.auto_scroll = None;
+        }
         let mut context = gpui::KeyContext::default();
         context.add(super::commands::KEY_CONTEXT);
+        if self.auto_scroll.is_some() {
+            context.add(auto_scroll::CONTEXT);
+        }
         for key in super::commands::FOCUS_CONTEXT_KEYS {
             context.add(*key);
         }
@@ -825,6 +837,11 @@ impl Render for CodeView {
             // 只读时回车同样在光标处提示原因。
             .on_key_down(cx.listener(|v, e: &gpui::KeyDownEvent, window, cx| {
                 let m = &e.keystroke.modifiers;
+                if e.keystroke.key == "escape" && v.auto_scroll.is_some() {
+                    v.stop_auto_scroll(cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if e.keystroke.key == "enter" && !m.control && !m.alt && !m.platform {
                     if v.is_read_only() {
                         v.edit_blocked(cx);
@@ -993,6 +1010,7 @@ impl CodeView {
             git_diff: super::git_diff::State::default(),
             cursor: Cursor::default(),
             drag: None,
+            auto_scroll: None,
             decorations,
             lines: Lru::new(DEFAULT_LINE_CACHE_BYTES),
             links: super::links::LinkCache::default(),
@@ -1074,6 +1092,9 @@ impl CodeView {
         appended: bool,
         cx: &mut Context<Self>,
     ) {
+        if !keep_view_state {
+            self.stop_auto_scroll(cx);
+        }
         self.sticky_reveal = None;
         let old_lines = self.doc_line_count();
         let changed = self.text.as_ref().map(|text| text.version())

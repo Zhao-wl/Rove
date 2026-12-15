@@ -130,7 +130,21 @@ impl Element for CodeElement {
         );
         self.view.update(cx, |v, cx| {
             let caret = window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                v.paint_frame(frame, window)
+                let caret = v.paint_frame(frame, window);
+                if let Some(auto) = &v.auto_scroll {
+                    for (radius, color) in [
+                        (8., v.palette.cursor),
+                        (6., v.palette.background),
+                        (2., v.palette.cursor),
+                    ] {
+                        let bounds = Bounds::new(
+                            auto.origin - point(px(radius), px(radius)),
+                            size(px(radius * 2.), px(radius * 2.)),
+                        );
+                        window.paint_quad(fill(bounds, hsla(color)).corner_radii(px(radius)));
+                    }
+                }
+                caret
             });
             // 插入符区域变了（输入、滚动、缩放、换行）：让候选框按新布局重新定位（ROVE_PATCHES 的要求）。
             if caret != v.last_caret {
@@ -2114,6 +2128,25 @@ fn register_mouse(view: &Entity<CodeView>, frame: &Frame, window: &mut Window, l
         MouseCursor::IBeam
     };
     window.set_cursor_style(cursor, &frame.text_hitbox);
+    let text = frame.text_hitbox.clone();
+    let code = view.clone();
+    window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+        if phase != DispatchPhase::Capture {
+            return;
+        }
+        if code.read(cx).auto_scroll.is_some() {
+            code.update(cx, |v, cx| v.stop_auto_scroll(cx));
+            if text.is_hovered(window) {
+                cx.stop_propagation();
+            }
+        } else if e.button == MouseButton::Middle
+            && text.is_hovered(window)
+            && code.read(cx).sticky_index_at(e.position).is_none()
+        {
+            code.update(cx, |v, cx| v.start_auto_scroll(e.position, window, cx));
+            cx.stop_propagation();
+        }
+    });
     let hitbox = frame.hitbox.clone();
     let v = view.clone();
     window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
@@ -2183,6 +2216,10 @@ fn register_mouse(view: &Entity<CodeView>, frame: &Frame, window: &mut Window, l
     let text_hitbox = frame.text_hitbox.clone();
     window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
         if phase != DispatchPhase::Bubble {
+            return;
+        }
+        if v.read(cx).auto_scroll.is_some() {
+            v.update(cx, |v, cx| v.move_auto_scroll(e.position, cx));
             return;
         }
         // #40：悬停与 `Ctrl+悬停` 的指针位置（拖动时不报）。
