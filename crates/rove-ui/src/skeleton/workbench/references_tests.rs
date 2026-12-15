@@ -558,3 +558,50 @@ fn an_empty_result_says_so_without_opening_a_tree(cx: &mut TestAppContext) {
     });
     assert_eq!(hint.as_deref(), Some("references.empty"));
 }
+
+#[gpui::test]
+fn pinned_references_route_late_queries_to_live_group_and_keep_selection(cx: &mut TestAppContext) {
+    let f = Fixture::new("{}");
+    let (view, cx) = f.open(
+        Fake {
+            references: move_references(),
+            implementations: vec![routed("Assets/Enemy.cs", 4, 10, Precision::Exact)],
+        },
+        cx,
+    );
+    caret(&view, pos(3, 22), cx);
+    press("shift-alt-f12", cx);
+    run(&view, reg::NEXT, cx);
+    run(&view, reg::PIN, cx);
+    let pinned = groups(&view, cx);
+    assert_eq!(pinned.len(), 2);
+    assert_eq!(selected(&view, cx), Some(0));
+    focus_code(&view, cx);
+    // 同一次派发先后发起两个查询，并在任一结果交付之前切回固定组。
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.references_command(reg::FIND_REFERENCES, window, cx);
+            v.references_command(reg::FIND_IMPLEMENTATIONS, window, cx);
+            assert!(v.references_loading());
+            v.select_pin(true, 1, cx);
+        })
+    });
+    cx.run_until_parked();
+    refresh(cx);
+    assert_eq!(groups(&view, cx), pinned);
+    assert_eq!(selected(&view, cx), Some(0));
+    view.update(cx, |v, cx| v.select_pin(true, 0, cx));
+    assert_eq!(groups(&view, cx), [("Enemy.cs".to_owned(), 1)]);
+    run(&view, reg::PIN, cx);
+    assert_eq!(view.read_with(cx, |v, _| v.reference_selection()), 2);
+    view.update(cx, |v, cx| v.select_pin(true, 1, cx));
+    assert_eq!(groups(&view, cx), pinned);
+    run(&view, reg::REFRESH, cx);
+    assert_eq!(view.read_with(cx, |v, _| v.reference_selection()), 0);
+    assert_eq!(groups(&view, cx), pinned);
+    view.update(cx, |v, cx| v.select_pin(true, 1, cx));
+    run(&view, reg::CLEAR, cx);
+    assert_eq!(view.read_with(cx, |v, _| v.reference_groups().count()), 2);
+    view.update(cx, |v, cx| v.select_pin(true, 1, cx));
+    assert_eq!(groups(&view, cx), [("Enemy.cs".to_owned(), 1)]);
+}

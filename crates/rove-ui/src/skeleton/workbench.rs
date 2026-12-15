@@ -60,6 +60,19 @@ mod edit_host;
 #[cfg(test)]
 mod edit_tests;
 mod editor_panes;
+mod open_editors;
+
+#[cfg(test)]
+fn tree_row(cx: &mut gpui::VisualTestContext, i: usize) -> gpui::Point<gpui::Pixels> {
+    let tree = cx.debug_bounds("explorer-tree").expect("visible file tree");
+    tree.origin + point(px(80.), px(12. + 24. * i as f32))
+}
+
+#[cfg(test)]
+fn click_tree_row(cx: &mut gpui::VisualTestContext, i: usize) {
+    let position = tree_row(cx, i);
+    cx.simulate_click(position, gpui::Modifiers::default());
+}
 mod hotexit_host;
 #[cfg(test)]
 mod hotexit_tests;
@@ -101,6 +114,7 @@ mod metadata_tests;
 mod peek_host;
 #[cfg(test)]
 mod peek_tests;
+mod pinned_results;
 #[cfg(test)]
 #[path = "workbench_readonly_tests.rs"]
 mod readonly_tests;
@@ -337,6 +351,7 @@ pub struct Workbench {
     pub(super) pending_cursors: Option<(Resource, Vec<rove_base::TextRange>)>,
     /// #60：侧边「引用」视图的结果、历史与面板列表（见 `references_host.rs`）。
     references: references_host::References,
+    pins: pinned_results::PinnedResults,
     history_panel: history_panel::Panel,
     reference_lenses: reference_lens_host::ReferenceLenses,
     /// #76：「关于」对话框的状态（见 `about_host.rs`）。
@@ -620,6 +635,7 @@ impl Workbench {
             hotexit: Default::default(),
             pending_cursors: None,
             references: Default::default(),
+            pins: Default::default(),
             history_panel: Default::default(),
             reference_lenses: Default::default(),
         };
@@ -976,6 +992,10 @@ impl Workbench {
                     .update(cx, |view, cx| {
                         // #36：源文件变化标记过期，项目配置变化触发重建。
                         view.index_files_changed(&changes);
+                        if !nav.is_empty() {
+                            view.pins.mark_stale();
+                            cx.notify();
+                        }
                         view.quick_files_changed(quick, cx);
                         view.nav_files_changed(&nav, cx);
                         view.apply_explorer_workspace_events(nav, cx);
@@ -1693,6 +1713,7 @@ impl Workbench {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .debug_selector(|| "explorer-tree".into())
             .child(self.explorer.clone())
             .into_any_element()
     }
@@ -1792,6 +1813,29 @@ impl Workbench {
         // #40：索引就绪 / 重建完成时静默刷新语义同名高亮。
         self.nav_index_changed(cx);
         cx.notify();
+    }
+
+    fn missing_project_files(&self) -> bool {
+        matches!(
+            self.index.status().state,
+            rove_lang_cs::lifecycle::IndexState::MissingProjectFiles
+        )
+    }
+
+    fn semantic_hint_key(&self, normal: &'static str) -> &'static str {
+        if self.missing_project_files() {
+            "index.hint.missingProjects"
+        } else {
+            normal
+        }
+    }
+
+    fn semantic_hint(&self, message: rove_i18n::Message) -> rove_i18n::Message {
+        if message.key.ends_with(".approximate") && self.missing_project_files() {
+            rove_i18n::Message::key("index.hint.missingProjects")
+        } else {
+            message
+        }
     }
 
     fn index_files_changed(&self, changes: &[SourceChange]) {
@@ -1990,7 +2034,8 @@ impl Workbench {
 }
 
 /// 骨架装配的工厂：视图容器与状态栏条目由工作台通用绘制，文件夹小节是骨架文件树，问题面板是空状态。
-const KNOWN_FACTORIES: [&str; 12] = [
+const KNOWN_FACTORIES: [&str; 13] = [
+    crate::shell::catalog::OPEN_EDITORS,
     CONTAINER_FACTORY,
     STATUS_FACTORY,
     FILE_VIEW,
@@ -2043,12 +2088,13 @@ impl ShellHost for Workbench {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         match factory_key {
+            crate::shell::catalog::OPEN_EDITORS => Some(self.render_open_editors(cx)),
             FILE_VIEW => Some(self.render_file_tree(cx)),
             crate::context_basket::registry::SECTION => Some(self.render_basket(window, cx)),
             PROBLEMS => Some(self.render_structured_problems(cx)),
             crate::index_status::DETAILS_VIEW => Some(self.render_index_details(cx)),
             crate::outline::registry::OUTLINE_VIEW => Some(self.render_outline(cx)),
-            search_host::SEARCH_FACTORY => Some(self.render_search()),
+            search_host::SEARCH_FACTORY => Some(self.render_search(cx)),
             crate::references::registry::VIEW => Some(self.render_references(cx)),
             crate::navigation_history::VIEW => Some(self.render_history_panel(window, cx)),
             _ => None,
@@ -2657,7 +2703,7 @@ mod tests {
         view.read_with(cx, |v, cx| {
             assert_eq!(v.explorer.read(cx).rows(cx).len(), 1)
         });
-        cx.simulate_click(point(px(128.0), px(104.0)), Modifiers::default());
+        click_tree_row(cx, 0);
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.refresh();
@@ -2715,11 +2761,11 @@ mod tests {
         let (view, cx) =
             cx.add_window_view(|_, cx| Workbench::new(folder.path().into(), Instant::now(), cx));
         cx.run_until_parked();
-        cx.simulate_click(point(px(128.0), px(104.0)), Modifiers::default());
+        click_tree_row(cx, 0);
         view.read_with(cx, |v, cx| {
             assert_eq!(v.explorer.read(cx).rows(cx).len(), 3)
         });
-        cx.simulate_click(point(px(128.0), px(128.0)), Modifiers::default());
+        click_tree_row(cx, 1);
         cx.run_until_parked();
         view.read_with(cx, |v, _| {
             assert_eq!(
@@ -2749,7 +2795,7 @@ mod tests {
         });
         cx.run_until_parked();
         code.read_with(cx, |c, _| assert_eq!(c.viewport().unwrap().first_line, 20));
-        cx.simulate_click(point(px(128.0), px(152.0)), Modifiers::default());
+        click_tree_row(cx, 2);
         cx.run_until_parked();
         view.read_with(cx, |v, _| {
             assert_eq!(

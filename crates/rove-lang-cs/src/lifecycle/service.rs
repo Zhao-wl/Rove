@@ -511,13 +511,17 @@ impl Worker {
                 self.open();
             } else if commands.iter().any(|c| matches!(c, Command::ConfigChanged)) {
                 self.log("project configuration changed: full rebuild");
-                self.rescan_inputs();
+                if !self.rescan_inputs() {
+                    continue;
+                }
                 // 当前索引与新配置对不上：重建期间按近似结果继续提供查询。
                 self.publish_untrusted();
                 self.build();
             } else if self.cache.is_some() {
                 self.log("rebuild requested");
-                self.build();
+                if self.rescan_inputs() {
+                    self.build();
+                }
             } else {
                 self.open();
             }
@@ -894,7 +898,42 @@ impl Worker {
             s.info.log = Some(log_path);
         });
         self.cache = Some(cache);
-        self.open_cached();
+        if !self.wait_for_unity_projects() {
+            self.open_cached();
+        }
+    }
+
+    // 保留非 Unity 目录的推断索引器。仅凭 Assets 下的脚本不能断定一定是 Unity 项目。
+    fn wait_for_unity_projects(&mut self) -> bool {
+        if self.inputs.projects == 0
+            && self.inputs.sources > 0
+            && (self.root.join("ProjectSettings").is_dir()
+                || self.root.join("Packages/manifest.json").is_file())
+        {
+            self.missing_projects();
+            return true;
+        }
+        false
+    }
+
+    fn missing_projects(&mut self) {
+        self.shared.cancel_prefetch();
+        self.stop_resident("missing Unity project files");
+        self.log("missing Unity project files: waiting for root *.csproj");
+        lock(&self.shared.snapshot).take();
+        lock(&self.shared.stale).files.clear();
+        self.shared.update(|s| {
+            s.state = IndexState::MissingProjectFiles;
+            s.info = super::state::IndexInfo {
+                cache_dir: s.info.cache_dir.take(),
+                log: s.info.log.take(),
+                ..Default::default()
+            };
+        });
+    }
+
+    fn empty_without_projects(&self, index: &CsIndex) -> bool {
+        self.inputs.sources > 0 && self.inputs.projects == 0 && index.files().is_empty()
     }
 
     /// 检查缓存中的最新世代：通过检查 1–3 就立即发布，再在后台预读与抽样。
@@ -915,6 +954,7 @@ impl Worker {
             &self.inputs,
             self.expected_version(),
         ) {
+            Ok(index) if self.empty_without_projects(&index) => self.missing_projects(),
             Ok(index) => {
                 self.log(&format!("cached index {generation:016x} is valid"));
                 self.publish(generation, path.clone(), index, true, record.as_ref());
@@ -932,7 +972,9 @@ impl Worker {
                     Invalid::IndexerVersion { .. } | Invalid::ProjectConfig
                 ) {
                     if let Ok(index) = CsIndex::open(&path) {
-                        self.publish(generation, path, index, false, record.as_ref());
+                        if !(index.files().is_empty() && self.inputs.sources > 0) {
+                            self.publish(generation, path, index, false, record.as_ref());
+                        }
                     }
                 }
                 self.build();
@@ -1094,6 +1136,9 @@ impl Worker {
 
     /// 全量构建：失败重试一次，仍失败就降级（没有组件 → 未安装；其他 → 失败）。
     fn build(&mut self) {
+        if self.wait_for_unity_projects() {
+            return;
+        }
         self.shared.cancel_prefetch();
         // 常驻进程属于旧世代（它的覆盖层日志配套旧的基础索引）；新世代就绪后按需重新拉起。
         // 重建期间旧索引 + 已写入的覆盖层照常可查询，新的变化排队，重建后转发。
@@ -1212,6 +1257,18 @@ impl Worker {
     ) -> Result<(), BuildFailure> {
         let index =
             CsIndex::open(output).map_err(|e| BuildFailure::InvalidOutput(e.to_string()))?;
+        // 索引进程可能在项目文件被移除后仍以 0 退出。空输出不能发布或写入元数据。
+        if index.files().is_empty() && self.inputs.sources > 0 {
+            if self.inputs.projects > 0 && !self.rescan_inputs() {
+                return Err(BuildFailure::Cancelled);
+            }
+            if self.empty_without_projects(&index) {
+                drop(index);
+                let _ = fs::remove_file(output);
+                self.missing_projects();
+                return Ok(());
+            }
+        }
         let expected = self.expected_version();
         if index.header().indexer_version != expected {
             return Err(BuildFailure::InvalidOutput(format!(

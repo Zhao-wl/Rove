@@ -86,7 +86,7 @@ fn image_preview_opens_from_explorer_and_uses_status_zoom_and_live_reload(cx: &m
     let path = root.path().join("A.png");
     write_png(&path, (30, 20));
     let (view, cx, _user) = open_workbench(cx, root.path().to_owned(), "{}");
-    cx.simulate_click(point(px(128.0), px(104.0)), Modifiers::default());
+    click_tree_row(cx, 0);
     drive_until(&view, cx, |v| {
         active_image(v).is_some_and(|image| {
             image.viewport.is_some() && image.content.as_ref().is_some_and(Result::is_ok)

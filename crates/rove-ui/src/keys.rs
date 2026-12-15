@@ -295,6 +295,15 @@ fn on_keystroke(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     {
         return;
     }
+    // 自动滚动时 Esc 优先结束滚动，保留文字选区与多光标。
+    if event.keystroke.key == "escape"
+        && event
+            .context_stack
+            .iter()
+            .any(|c| c.contains(crate::code_view::view::AUTO_SCROLL_CONTEXT))
+    {
+        return;
+    }
     let window_id = window.window_handle().window_id();
     let (bindings, base, commands) = (
         keys.bindings.clone(),

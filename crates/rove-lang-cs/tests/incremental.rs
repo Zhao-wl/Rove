@@ -1165,3 +1165,46 @@ fn changes_during_the_first_build_are_forwarded_after_publish() {
     let s0 = view.file_id("Assets/S0.cs").unwrap();
     assert_eq!(view.file_hash(s0), Some(0xfeed), "增量更新已经修正这个文件");
 }
+
+#[test]
+fn usage_contract_matches_local_indexer() {
+    use rove_lang_cs::relations::{Usage, UsageRecord, USAGE_FORMAT_VERSION};
+    // Installed v3 packages predate this self-test. Exercise the matching source build only.
+    let dll = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tools/rove-indexer-cs/bin/Release/net9.0/rove-indexer-cs.dll");
+    if !dll.is_file() {
+        eprintln!("已跳过：请先运行 dotnet build tools/rove-indexer-cs -c Release");
+        return;
+    }
+    let out = indexer_command(&dll).arg("--self-test").output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let output = String::from_utf8(out.stdout).unwrap();
+    let hex = output
+        .trim()
+        .strip_prefix(&format!("usage-v{USAGE_FORMAT_VERSION} "))
+        .unwrap();
+    let expected = [
+        (None, Usage::Unknown),
+        (None, Usage::Read),
+        (None, Usage::Write),
+        (None, Usage::ReadWrite),
+        (Some(0x01020304), Usage::Invocation),
+        (None, Usage::MethodGroup),
+        (None, Usage::Type),
+        (None, Usage::Invocation),
+    ];
+    assert_eq!(hex.len(), expected.len() * 16);
+    for (i, (caller, kind)) in expected.into_iter().enumerate() {
+        let start = i * 16;
+        let bytes = u64::from_str_radix(&hex[start..start + 16], 16)
+            .unwrap()
+            .to_be_bytes();
+        let record = UsageRecord::decode(bytes).unwrap();
+        assert_eq!(record, UsageRecord::new(caller, kind).unwrap());
+        assert_eq!(record.encode(), bytes);
+    }
+}

@@ -1566,3 +1566,94 @@ fn context_basket_peek_menu_uses_the_configured_surrounding_lines(cx: &mut TestA
     });
     assert!(list_focused(&widget(&view, cx), cx));
 }
+
+#[gpui::test]
+fn missing_unity_projects_shift_f12_recovers_with_real_indexer(cx: &mut TestAppContext) {
+    use rove_lang_cs::lifecycle::{IndexLifecycle, IndexState, LifecycleConfig, ProcessBuilder};
+    use std::time::Duration;
+    if std::env::var_os("ROVE_INDEXER_CS").is_none() {
+        eprintln!("已跳过：未配置 ROVE_INDEXER_CS");
+        return;
+    }
+    let f = Fixture::new("{}");
+    f.file(
+        "ProjectSettings/ProjectVersion.txt",
+        "m_EditorVersion: 2022.3.0f1",
+    );
+    let (view, cx, _) = f.open(Fake::default(), cx);
+    let cache = tempfile::tempdir().unwrap();
+    let lifecycle = IndexLifecycle::start(
+        f.folder.path().into(),
+        LifecycleConfig::new(true, Ok(cache.path().into())),
+        Arc::new(ProcessBuilder::default().with_resident(false)),
+    );
+    let initial =
+        lifecycle.wait_until(Duration::from_secs(15), |s| s.state != IndexState::Checking);
+    assert_eq!(initial.state, IndexState::MissingProjectFiles);
+    view.update(cx, |v, cx| {
+        v.set_peek_queries(None);
+        v.attach_index(lifecycle, cx);
+    });
+    refresh(cx);
+    caret(&view, pos(2, 17), cx);
+    press("shift-f12", cx);
+    let hint = cursor_hint(&view, cx);
+    assert!(
+        hint.as_deref().is_some_and(|s| s.contains(".csproj")),
+        "{hint:?}"
+    );
+    let runtimes = std::process::Command::new("dotnet")
+        .arg("--list-runtimes")
+        .output()
+        .unwrap();
+    let corelib = String::from_utf8_lossy(&runtimes.stdout)
+        .lines()
+        .find_map(|line| {
+            let (version, folder) = line
+                .strip_prefix("Microsoft.NETCore.App ")?
+                .split_once(" [")?;
+            let path = PathBuf::from(folder.strip_suffix(']')?)
+                .join(version)
+                .join("System.Private.CoreLib.dll");
+            (version.starts_with("9.") && path.is_file()).then_some(path)
+        })
+        .expect(".NET 9 runtime");
+    let project = format!(
+        r#"<Project><PropertyGroup><AssemblyName>Game</AssemblyName></PropertyGroup><ItemGroup><Compile Include="Assets/Player.cs"/><Compile Include="Assets/Enemy.cs"/><Reference Include="System.Private.CoreLib"><HintPath>{}</HintPath></Reference></ItemGroup></Project>"#,
+        corelib.display()
+    );
+    // 只写入文件，通过真实工作区监听触发重建。额外注入 Created 会导致重复重建。
+    assert!(view.read_with(cx, |v, _| v.workspace_events.is_some()));
+    f.file("Game.csproj", &project);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let status = loop {
+        cx.run_until_parked();
+        let status = view.read_with(cx, |v, _| v.index.status().clone());
+        if matches!(
+            status.state,
+            IndexState::Ready | IndexState::Failed(_) | IndexState::NotInstalled
+        ) {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "{status:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.state, IndexState::Ready, "{status:?}");
+    assert_eq!(status.info.files, 2);
+    refresh(cx);
+    focus_code(&view, cx);
+    caret(&view, pos(2, 17), cx);
+    press("shift-f12", cx);
+    let w = widget(&view, cx);
+    w.read_with(cx, |w, _| {
+        let r = w.results().expect("reference results");
+        assert!(
+            r.items.iter().any(
+                |item| r.files[item.file as usize].label.as_ref() == "Enemy.cs"
+                    && item.range.start() == pos(4, 10)
+                    && item.precision == Precision::Exact
+            ),
+            "{r:?}"
+        );
+    });
+}

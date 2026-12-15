@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 pub const EXPLORER: &str = "workbench.view.explorer";
 pub const SEARCH: &str = "workbench.view.search";
+pub const OPEN_EDITORS: &str = "workbench.explorer.openEditorsView";
 pub const FILE_VIEW: &str = "workbench.explorer.fileView";
 pub const PROBLEMS: &str = "workbench.panel.markers";
 pub const STATUS_PROBLEMS: &str = "status.problems";
@@ -47,7 +48,18 @@ pub fn register_contributions(r: &mut ContributionRegistry) -> Result<()> {
             Some("workbench.view.search"),
             CONTAINER_FACTORY,
         ),
-        // 资源管理器的小节顺序：打开的编辑器（P2）0、文件夹 10、大纲 20（UX_SPEC §1.3）。
+        // 资源管理器的小节顺序：打开的编辑器 0、文件夹 10、大纲 20（UX_SPEC §1.3）。
+        (
+            OPEN_EDITORS,
+            "view.openEditors",
+            Placement::Sidebar {
+                container: EXPLORER.into(),
+            },
+            0,
+            None,
+            None,
+            OPEN_EDITORS,
+        ),
         (
             FILE_VIEW,
             "view.folders",
@@ -112,6 +124,16 @@ const COMMANDS: &[(&str, &str, Option<&str>)] = &[
     (
         "workbench.action.toggleSidebarVisibility",
         "切换主侧边栏可见性",
+        Some("view"),
+    ),
+    (
+        "workbench.action.toggleAuxiliaryBar",
+        "切换辅助侧边栏可见性",
+        Some("view"),
+    ),
+    (
+        "workbench.action.focusAuxiliaryBar",
+        "聚焦到辅助侧边栏",
         Some("view"),
     ),
     (
@@ -564,6 +586,13 @@ const MENU_ITEMS: &[(MenuId, &str, i32, &str, &str)] = &[
         10,
         "workbench.action.toggleSidebarVisibility",
         "menu.toggleSidebar",
+    ),
+    (
+        MenuId::View,
+        "4_appearance",
+        15,
+        "workbench.action.toggleAuxiliaryBar",
+        "menu.toggleAuxiliary",
     ),
     (
         MenuId::View,
@@ -1211,6 +1240,8 @@ const STRINGS: &[(&str, &str)] = &[
     ("menu.search", "搜索"),
     ("menu.problems", "问题"),
     ("menu.toggleSidebar", "主侧边栏"),
+    ("menu.toggleAuxiliary", "辅助侧边栏"),
+    ("layout.toggleAuxiliary", "切换辅助侧边栏 ({key})"),
     ("menu.toggleSidebarPosition", "切换主侧边栏位置"),
     ("menu.toggleStatusBar", "状态栏"),
     ("menu.togglePanel", "面板"),
@@ -1222,6 +1253,9 @@ const STRINGS: &[(&str, &str)] = &[
     ("view.explorer", "资源管理器"),
     ("view.search", "搜索"),
     ("view.folders", "文件夹"),
+    ("view.openEditors", "打开的编辑器"),
+    ("view.openEditors.group", "组 {index}"),
+    ("view.openEditors.preview", "预览"),
     ("view.problems", "问题"),
     ("view.empty", "此视图中没有内容。"),
     ("problems.empty", "未在工作区检测到问题。"),
