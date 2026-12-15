@@ -73,3 +73,28 @@ fn duplicate_minimize_notifications_preserve_the_next_frame_after_restore() {
         "restored window never requested a frame"
     );
 }
+
+/// #364: run the actual HWND and message queue test from a detached executable.
+/// The offline-source check in ROVE_PATCHES.md additionally hides the build checkout.
+#[cfg(debug_assertions)]
+#[test]
+fn detached_debug_window_runs_from_an_empty_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let executable = dir.path().join("detached-window-test.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), &executable).unwrap();
+    let result = std::process::Command::new(executable)
+        .current_dir(dir.path())
+        .args([
+            "--exact",
+            "duplicate_minimize_notifications_preserve_the_next_frame_after_restore",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
