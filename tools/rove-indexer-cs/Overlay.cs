@@ -60,7 +60,7 @@ sealed class OvSegment
     public int? Find(OvKey key) => _index.TryGetValue(key, out int i) ? i : null;
 
     static readonly byte[] Magic = "RVCSOVL\0"u8.ToArray();
-    public const uint Version = 1;
+    public const uint Version = 2;
     const int HeaderLength = 48;
 
     public byte[] Encode(byte[] baseIdentity)
@@ -108,6 +108,12 @@ sealed class OvSegment
             foreach (var o in f.Occs)
             {
                 w.Write(o.Line); w.Write(o.Col); w.Write(o.Len); w.Write((uint)o.Sym); w.Write((byte)o.Role);
+            }
+            byte[] usage = new byte[8];
+            foreach (var o in f.Occs)
+            {
+                o.Usage.Write(usage);
+                w.Write(usage);
             }
             w.Write(f.Inactive.Length);
             foreach (var (start, end) in f.Inactive) { w.Write(start); w.Write(end); }
@@ -181,6 +187,12 @@ sealed class OvSegment
                 f.Occs = new Occ[r.ReadInt32()];
                 for (int k = 0; k < f.Occs.Length; k++)
                     f.Occs[k] = new Occ { Line = r.ReadUInt32(), Col = r.ReadUInt32(), Len = r.ReadUInt32(), Sym = (int)r.ReadUInt32(), Role = r.ReadByte() };
+                for (int k = 0; k < f.Occs.Length; k++)
+                {
+                    var usage = UsageRecord.Read(r.ReadBytes(8));
+                    if (usage.Caller >= seg.Symbols.Count || (uint)f.Occs[k].Sym >= seg.Symbols.Count) return null;
+                    f.Occs[k].Usage = usage;
+                }
                 f.Inactive = new (uint, uint)[r.ReadInt32()];
                 for (int k = 0; k < f.Inactive.Length; k++) f.Inactive[k] = (r.ReadUInt32(), r.ReadUInt32());
                 f.Declarations = new (int, ulong)[r.ReadInt32()];

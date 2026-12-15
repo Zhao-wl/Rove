@@ -11,7 +11,7 @@ record ProjectInfo(
 enum Role : ushort { Ref = 1, Def = 2, Candidate = 4 }
 enum RelKind : uint { BaseType = 1, Implements = 2, Overrides = 3, DeclaredType = 4 }
 
-struct Occ { public uint Line, Col, Len; public int Sym; public ushort Role; }
+struct Occ { public uint Line, Col, Len; public int Sym; public ushort Role; public UsageRecord Usage; }
 
 /// 文件号在索引过程中是"临时号"：磁盘文件按最终路径序预先编号，生成树按出现顺序追加。
 /// 写索引时统一按路径排序并重映射，所以生成树插进中间也不影响局部符号键。

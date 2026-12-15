@@ -77,6 +77,7 @@ fn occ(line: u32, col: u32, symbol: u32, def: bool) -> SegOccurrence {
         len: 3,
         symbol,
         role: if def { 2 } else { 1 },
+        usage: Default::default(),
     }
 }
 

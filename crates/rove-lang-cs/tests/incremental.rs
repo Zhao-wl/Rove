@@ -1009,6 +1009,7 @@ mod fake {
                             len: 7,
                             symbol: 0,
                             role: 2,
+                            usage: Default::default(),
                         }],
                         ..Default::default()
                     })
@@ -1207,4 +1208,80 @@ fn usage_contract_matches_local_indexer() {
         assert_eq!(record, UsageRecord::new(caller, kind).unwrap());
         assert_eq!(record.encode(), bytes);
     }
+}
+
+#[test]
+fn usage_rows_follow_overloads_and_replaced_calls() {
+    use rove_lang_cs::relations::Usage;
+    let Some(dll) = indexer_dll() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Game");
+    write_project(&root);
+    let path = "Assets/A.cs";
+    let source = "class Probe { int n; void Hit() {} void Hit(int i) {} void Run(){ n += 1; Hit(); Hit(n); System.Action a = Hit; } }";
+    fs::write(root.join(path), source).unwrap();
+    // Workspace roots on Windows retain the extended-length prefix.
+    let root = root.canonicalize().unwrap();
+    let cache_root = dir.path().join("cache");
+    let component = IndexerComponent::from_path(&dll).unwrap();
+    let builder =
+        Arc::new(ProcessBuilder::new(move || Some(component.clone())).with_resident(true));
+    let lifecycle = Arc::new(IndexLifecycle::start(
+        root.clone(),
+        LifecycleConfig::new(true, Ok(cache_root.clone())),
+        builder,
+    ));
+    let status = lifecycle.wait_until(WAIT, |s| s.state == IndexState::Ready);
+    assert_eq!(status.state, IndexState::Ready, "{status:?}");
+
+    let inspect = |lifecycle: &IndexLifecycle| {
+        let snapshot = lifecycle.snapshot().unwrap();
+        let view = snapshot.view();
+        let rows = view.file_usages(view.file_id(path).unwrap()).unwrap();
+        let mut calls = Vec::new();
+        let mut roles = Vec::new();
+        for (site, record) in &rows {
+            let bound = record.bind(site, view.symbol_count()).unwrap();
+            roles.push(bound.usage());
+            if let Some((caller, target)) = bound.call() {
+                let key = view.key_text(caller).unwrap();
+                assert!(key.contains("Run"), "{key}");
+                calls.push(view.key_text(target.symbol).unwrap());
+            }
+        }
+        (calls, roles)
+    };
+    let (calls, roles) = inspect(&lifecycle);
+    assert_eq!(calls.len(), 2);
+    assert_ne!(calls[0], calls[1]);
+    assert!(roles.contains(&Usage::ReadWrite));
+    assert!(roles.contains(&Usage::MethodGroup));
+    let changed = source.replace("n += 1; Hit();", "n = 2;");
+    fs::write(root.join(path), &changed).unwrap();
+    lifecycle.files_changed(&[SourceChange::Changed(path.into())]);
+    wait_for("usage overlay", || {
+        let snap = lifecycle.snapshot().unwrap();
+        let view = snap.view();
+        snap.overlay().is_some()
+            && view.file_hash(view.file_id(path).unwrap())
+                == Some(rove_lang_cs::lifecycle::hash::xxh64(changed.as_bytes(), 0))
+    });
+    let updated = inspect(&lifecycle);
+    assert_eq!(updated.0, calls[1..]);
+    assert!(updated.1.contains(&Usage::Write));
+    assert!(!updated.1.contains(&Usage::ReadWrite));
+    let fresh = IndexLifecycle::start(
+        root.clone(),
+        LifecycleConfig::new(true, Ok(dir.path().join("fresh"))),
+        Arc::new(ProcessBuilder::new(move || {
+            Some(IndexerComponent::from_path(&dll).unwrap())
+        })),
+    );
+    assert_eq!(
+        fresh
+            .wait_until(WAIT, |s| s.state == IndexState::Ready)
+            .state,
+        IndexState::Ready
+    );
+    assert_eq!(inspect(&fresh), updated);
 }
