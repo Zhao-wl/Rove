@@ -144,6 +144,7 @@ mod tail_native_probe;
 mod tail_read;
 mod tail_state;
 // #60：侧边「引用」视图（面板）与 references-view.* 命令。
+mod history_panel;
 #[cfg(test)]
 mod nav_extra_tests;
 mod references_host;
@@ -353,6 +354,7 @@ pub struct Workbench {
     /// #60：侧边「引用」视图的结果、历史与面板列表（见 `references_host.rs`）。
     references: references_host::References,
     pins: pinned_results::PinnedResults,
+    history_panel: history_panel::Panel,
     reference_lenses: reference_lens_host::ReferenceLenses,
     /// #76：「关于」对话框的状态（见 `about_host.rs`）。
     about: about_host::About,
@@ -638,6 +640,7 @@ impl Workbench {
             pending_cursors: None,
             references: Default::default(),
             pins: Default::default(),
+            history_panel: Default::default(),
             reference_lenses: Default::default(),
         };
         // #24：快速打开、命令面板与转到行已实现：菜单与命令中心据此显示。
@@ -668,6 +671,7 @@ impl Workbench {
         view.shell
             .mark_implemented(crate::status_items::registry::CHANGE_EOL);
         // #60：引用视图的命令（层级相关的 6 条只登记，不标记为已实现）。
+        view.shell.mark_implemented(crate::navigation_history::VIEW);
         for (id, _, _) in crate::references::registry::COMMANDS {
             view.shell.mark_implemented(*id);
         }
@@ -2034,7 +2038,7 @@ impl Workbench {
 }
 
 /// 骨架装配的工厂：视图容器与状态栏条目由工作台通用绘制，文件夹小节是骨架文件树，问题面板是空状态。
-const KNOWN_FACTORIES: [&str; 13] = [
+const KNOWN_FACTORIES: [&str; 14] = [
     crate::shell::catalog::OPEN_EDITORS,
     crate::shell::catalog::BOOKMARKS,
     CONTAINER_FACTORY,
@@ -2048,6 +2052,7 @@ const KNOWN_FACTORIES: [&str; 13] = [
     crate::markdown::registry::TITLE_FACTORY,
     // #60：面板里的「引用」视图。
     crate::references::registry::VIEW,
+    crate::navigation_history::VIEW,
     crate::context_basket::registry::SECTION,
     crate::follow_tail::TITLE_FACTORY,
 ];
@@ -2097,6 +2102,7 @@ impl ShellHost for Workbench {
             crate::outline::registry::OUTLINE_VIEW => Some(self.render_outline(cx)),
             search_host::SEARCH_FACTORY => Some(self.render_search(cx)),
             crate::references::registry::VIEW => Some(self.render_references(cx)),
+            crate::navigation_history::VIEW => Some(self.render_history_panel(window, cx)),
             _ => None,
         }
     }
@@ -2438,6 +2444,11 @@ impl Render for Workbench {
             .on_action(cx.listener(
                 |v, a: &crate::settings_ui::registry::SettingsAction, window, cx| {
                     v.settings_command(a.0, window, cx)
+                },
+            ))
+            .on_action(cx.listener(
+                |v, _: &crate::navigation_history::ShowNavigationHistory, _, cx| {
+                    v.show_history_panel(cx)
                 },
             ))
             // #60：引用视图命令。
