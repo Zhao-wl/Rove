@@ -389,6 +389,56 @@ impl CsRouter {
         &self.buffers
     }
 
+    /// Classify only the exact source spans from this query generation.
+    pub fn reference_usages(
+        &self,
+        generation: u64,
+        resource: &Resource,
+        ranges: impl Iterator<Item = TextRange>,
+        output: &mut [crate::relations::Usage],
+    ) {
+        use crate::relations::Usage;
+        output.fill(Usage::Unknown);
+        let Some(snap) = self
+            .semantic
+            .snapshot()
+            .filter(|s| s.trusted && s.generation == generation)
+        else {
+            return;
+        };
+        let index = snap.holder.view();
+        let Some(rel) = self.rel_path(resource) else {
+            return;
+        };
+        let Some(file) = index.file_id(&rel) else {
+            return;
+        };
+        let doc = self.buffers.get(&rel);
+        let state = self.file_state(index, file, &rel, doc.as_ref(), self.semantic.has_stale());
+        for (slot, range) in output.iter_mut().zip(ranges) {
+            let pos = range.start();
+            let old = match &state {
+                FileState::Clean => pos,
+                FileState::Mapped(map) => match map.new_to_old_clean(pos) {
+                    Mapped::At(p) => p,
+                    Mapped::Modified => continue,
+                },
+                FileState::Diverged => return,
+            };
+            let Ok(line) = u32::try_from(old.line.0) else {
+                continue;
+            };
+            let Some((site, record)) = index.usage_at(file, line, old.column) else {
+                continue;
+            };
+            if site.col == old.column && shifted(pos, site.len) == range.end() {
+                if let Some(bound) = record.bind(&site, index.symbol_count()) {
+                    *slot = bound.usage();
+                }
+            }
+        }
+    }
+
     /// L2 的状态（界面显示“语义索引构建中 xx%”）。
     pub fn semantic_status(&self) -> SemanticStatus {
         self.semantic.status()

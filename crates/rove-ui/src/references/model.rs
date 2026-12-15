@@ -30,8 +30,136 @@ pub struct Entry {
     /// 重新运行（`refind` / `refresh`）用的查询点。
     pub point: QueryPoint,
     pub results: Arc<PeekResults>,
+    pub(crate) filters: Option<Filters>,
     /// 批级精确度：空结果时区分“确实没有”与“不能确定”。
     pub precision: Precision,
+}
+
+use rove_lang_cs::relations::Usage;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Filter {
+    Role(Usage),
+    File,
+    Directory,
+    Clear,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Filters {
+    pub all: Arc<PeekResults>,
+    roles: Arc<Vec<Usage>>,
+    pub role: Option<Usage>,
+    pub file: Option<Resource>,
+    pub directory: Option<Arc<str>>,
+    visible: Vec<usize>,
+}
+
+impl Filters {
+    pub fn new(all: Arc<PeekResults>, roles: Vec<Usage>) -> Self {
+        Self {
+            all,
+            roles: Arc::new(roles),
+            role: None,
+            file: None,
+            directory: None,
+            visible: vec![],
+        }
+    }
+
+    fn remove(&mut self, item: usize) {
+        let original = if self.visible.is_empty() {
+            item
+        } else {
+            self.visible.remove(item)
+        };
+        if let Some(all) = remove(&self.all, original) {
+            self.all = Arc::new(all);
+            Arc::make_mut(&mut self.roles).remove(original);
+            for i in &mut self.visible {
+                if *i > original {
+                    *i -= 1;
+                }
+            }
+        }
+    }
+
+    fn apply(&mut self, action: Filter, selected: Option<&FileGroup>) -> Arc<PeekResults> {
+        match action {
+            Filter::Role(role) => self.role = (self.role != Some(role)).then_some(role),
+            Filter::File => {
+                if self.file.take().is_none() {
+                    self.file = selected.map(|f| f.resource.clone());
+                }
+            }
+            Filter::Directory => {
+                if self.directory.take().is_none() {
+                    self.directory = selected.map(|f| f.description.clone());
+                }
+            }
+            Filter::Clear => {
+                self.role = None;
+                self.file = None;
+                self.directory = None;
+            }
+        }
+        self.visible.clear();
+        if self.file.is_none() && self.directory.is_none() && self.role.is_none() {
+            return self.all.clone();
+        }
+        let mut out = PeekResults::default();
+        for f in &self.all.files {
+            if self.file.as_ref().is_some_and(|r| r != &f.resource)
+                || self.directory.as_ref().is_some_and(|d| d != &f.description)
+            {
+                continue;
+            }
+            let start = out.items.len();
+            for i in f.items() {
+                let usage = self.roles[i];
+                let matches = match self.role {
+                    None => true,
+                    Some(Usage::Read) => usage.reads(),
+                    Some(Usage::Write) => usage.writes(),
+                    Some(Usage::Unknown) => matches!(usage, Usage::Unknown | Usage::MethodGroup),
+                    Some(role) => role == usage,
+                };
+                if matches {
+                    self.visible.push(i);
+                    out.items.push(PeekItem {
+                        file: out.files.len() as u32,
+                        ..self.all.items[i].clone()
+                    });
+                }
+            }
+            if out.items.len() > start {
+                out.files.push(FileGroup {
+                    start,
+                    count: out.items.len() - start,
+                    ..f.clone()
+                });
+            }
+        }
+        Arc::new(out)
+    }
+}
+
+impl ReferencesState {
+    pub(crate) fn filter(&mut self, action: Filter) {
+        let Some(entry) = self.current.and_then(|i| self.history.get_mut(i)) else {
+            return;
+        };
+        let Some(filters) = &mut entry.filters else {
+            return;
+        };
+        let selected = self
+            .selected
+            .and_then(|k| entry.results.items.get(k))
+            .and_then(|item| entry.results.files.get(item.file as usize))
+            .or_else(|| entry.results.files.first());
+        entry.results = filters.apply(action, selected);
+        self.selected = None;
+    }
 }
 
 impl Entry {
@@ -174,6 +302,9 @@ impl ReferencesState {
         let Some(results) = remove(&entry.results, item) else {
             return false;
         };
+        if let Some(filters) = &mut entry.filters {
+            filters.remove(item);
+        }
         let total = results.total();
         entry.results = Arc::new(results);
         self.selected = match total {
@@ -291,6 +422,7 @@ mod tests {
 
     fn entry(symbol: &str, path: &str, line: u64, targets: Vec<RoutedTarget>) -> Entry {
         Entry {
+            filters: None,
             kind: PeekKind::References,
             symbol: symbol.into(),
             point: point(path, line),
@@ -432,6 +564,35 @@ mod tests {
     }
 
     /// 4.7 万条结果：视图拿到的是分组索引本身，没有任何按条目的展平。
+    #[test]
+    fn directory_filters_exclude_similar_names_and_removal_survives_reset() {
+        let mut state = ReferencesState::default();
+        let mut e = entry(
+            "x",
+            "Assets/A.cs",
+            0,
+            vec![
+                target("Assets/A.cs", 1),
+                target("Assets/B.cs", 2),
+                target("Assets2/A.cs", 3),
+            ],
+        );
+        e.filters = Some(Filters::new(
+            e.results.clone(),
+            vec![Usage::Invocation, Usage::Type, Usage::Type],
+        ));
+        state.show(e);
+        state.filter(Filter::Directory);
+        assert_eq!(state.results().unwrap().total(), 2);
+        state.filter(Filter::Role(Usage::Type));
+        assert_eq!(state.results().unwrap().files[0].label.as_ref(), "B.cs");
+        assert!(state.remove_item(0));
+        state.filter(Filter::Clear);
+        assert_eq!(state.results().unwrap().total(), 2);
+        state.filter(Filter::Role(Usage::Invocation));
+        assert_eq!(state.results().unwrap().total(), 1);
+    }
+
     #[test]
     fn forty_seven_thousand_results_stay_a_grouping_index() {
         let targets: Vec<_> = (0..47_000)

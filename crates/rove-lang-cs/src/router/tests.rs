@@ -1576,3 +1576,41 @@ fn hierarchy_is_direct_path_scoped_and_snapshot_bound() {
         .type_children(&root, true, &Cancellation::default())
         .is_err());
 }
+
+#[test]
+fn reference_usages_match_only_exact_sites_of_the_queried_generation() {
+    use crate::relations::{Usage, UsageRecord};
+    let path = "Assets/Z.cs";
+    let text = "int x; x=2; M(ref x, out x); x++; return x;";
+    let expected = [
+        Usage::Write,
+        Usage::ReadWrite,
+        Usage::Write,
+        Usage::ReadWrite,
+        Usage::Read,
+    ];
+    let f = fixture_files(&[(path, text)], |t, _| {
+        let x = t.symbol("App|F:Z.x", "x", KIND_FIELD, None);
+        t.def(x, 2, 0, 4);
+        for (i, usage) in expected.into_iter().enumerate() {
+            let (line, col) = word(text, "x", i + 1);
+            t.reference(x, 2, line, col);
+            t.usages
+                .insert((2, line, col, x), UsageRecord::new(None, usage).unwrap());
+        }
+    });
+    let ranges = || {
+        (1..=5).map(|i| {
+            let (l, c) = word(text, "x", i);
+            Span::new(pos(l, c), pos(l, c + 1)).unwrap()
+        })
+    };
+    let resource = Resource::Workspace(wp(path));
+    let mut roles = [Usage::Unknown; 5];
+    f.router
+        .reference_usages(1, &resource, ranges(), &mut roles);
+    assert_eq!(roles, expected);
+    f.router
+        .reference_usages(2, &resource, ranges(), &mut roles);
+    assert_eq!(roles, [Usage::Unknown; 5]);
+}

@@ -121,6 +121,7 @@ impl PeekQueries for BatchQueries {
 
 /// 一次速览查询的后台产物。
 pub struct Loaded {
+    pub index_generation: u64,
     pub results: Arc<PeekResults>,
     /// 查询的批级精确度（空结果时区分“确实没有”与“不能确定”）。
     pub precision: Precision,
@@ -154,6 +155,7 @@ pub async fn run(
         None
     };
     Ok(Loaded {
+        index_generation: result.index_generation,
         precision: if results.is_empty() {
             result.precision
         } else {

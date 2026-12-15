@@ -36,6 +36,8 @@ pub struct TestIndex {
     pub files: Vec<(String, u64)>,
     pub symbols: Vec<TestSymbol>,
     pub occurrences: Vec<TestOccurrence>,
+    /// Usage at (file, line, column, symbol) in the fixture.
+    pub usages: std::collections::BTreeMap<(u32, u32, u32, u32), crate::relations::UsageRecord>,
     /// (from, to, kind)：kind 1 基类型/接口，2 实现接口成员，3 重写。
     pub relations: Vec<(u32, u32, u32)>,
     pub signatures: Vec<(u32, String)>,
@@ -262,9 +264,16 @@ impl TestIndex {
             }
         };
         let (offsets, payload) = strings.finish();
-        let usages = crate::relations::UsageRecord::default()
-            .encode()
-            .repeat(packed.len() / 8);
+        let usages: Vec<u8> = occ
+            .iter()
+            .flat_map(|o| {
+                self.usages
+                    .get(&(o.file, o.line, o.col, o.symbol))
+                    .copied()
+                    .unwrap_or_default()
+                    .encode()
+            })
+            .collect();
         let sections: [(&[u8], usize); 16] = [
             (&offsets, 4),
             (&files, 24),

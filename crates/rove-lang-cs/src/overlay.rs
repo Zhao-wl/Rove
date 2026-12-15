@@ -897,6 +897,26 @@ impl<'a> L2View<'a> {
         (o.line == line && col.0.checked_sub(o.col.0)? < u64::from(o.len)).then_some(*o)
     }
 
+    pub(crate) fn usage_at(
+        &self,
+        file: u32,
+        line: u32,
+        col: Utf8Column,
+    ) -> Option<(Occurrence, crate::relations::UsageRecord)> {
+        if let Some(f) = self.file_slot(file) {
+            if f.deleted {
+                return None;
+            }
+            let i = f
+                .occurrences
+                .binary_search_by_key(&(line, col.0), |o| (o.line, o.col.0))
+                .ok()?;
+            return Some((*f.occurrences.get(i)?, *f.usages.get(i)?));
+        }
+        let i = self.base.occurrence_at(file, line, col)?;
+        Some((self.base.occurrence(i)?, self.base.usage_record(i)?))
+    }
+
     fn record(&self, symbol: u32) -> Option<&'a OvRecord> {
         let ov = self.overlay?;
         if symbol >= ov.base_symbols {
