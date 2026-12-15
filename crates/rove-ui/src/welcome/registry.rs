@@ -41,63 +41,122 @@ pub const SHARED_FILE_BAR: &str = "welcome.sharedFile";
 
 /// (命令 ID, 标题字符串 key, 中文标题)
 pub const COMMANDS: &[(&str, &str, &str)] = &[
-    (OPEN_FILE, "welcome.command.openFile", "打开文件..."),
-    (OPEN_FOLDER, "welcome.command.openFolder", "打开文件夹..."),
-    (OPEN_RECENT, "welcome.command.openRecent", "打开最近的文件"),
+    (
+        OPEN_FILE,
+        "welcome.command.openFile",
+        rove_i18n::zh_cn::MENU_OPEN_FILE,
+    ),
+    (
+        OPEN_FOLDER,
+        "welcome.command.openFolder",
+        rove_i18n::zh_cn::MENU_OPEN_FOLDER,
+    ),
+    (
+        OPEN_RECENT,
+        "welcome.command.openRecent",
+        rove_i18n::zh_cn::MENU_OPEN_RECENT,
+    ),
     (
         OPEN_SETTINGS,
         "welcome.command.openSettings",
-        "打开用户设置(JSON)",
+        rove_i18n::zh_cn::WELCOME_COMMAND_OPEN_SETTINGS,
     ),
     (
         OPEN_KEYBINDINGS,
         "welcome.command.openKeybindings",
-        "打开键盘快捷方式(JSON)",
+        rove_i18n::zh_cn::WELCOME_COMMAND_OPEN_KEYBINDINGS,
     ),
-    (SELECT_THEME, "welcome.command.selectTheme", "颜色主题"),
-    (SHOW_WELCOME, "welcome.command.showWelcome", "欢迎使用"),
+    (
+        SELECT_THEME,
+        "welcome.command.selectTheme",
+        rove_i18n::zh_cn::WELCOME_COMMAND_SELECT_THEME,
+    ),
+    (
+        SHOW_WELCOME,
+        "welcome.command.showWelcome",
+        rove_i18n::zh_cn::MENU_WELCOME,
+    ),
     (
         SELECT_ICON_THEME,
         "welcome.command.selectIconTheme",
-        "文件图标主题",
+        rove_i18n::zh_cn::WELCOME_COMMAND_SELECT_ICON_THEME,
     ),
     (
         TOGGLE_COLOR_SCHEME,
         "welcome.command.toggleColorScheme",
-        "切换浅色与深色主题",
+        rove_i18n::zh_cn::WELCOME_COMMAND_TOGGLE_COLOR_SCHEME,
     ),
 ];
 
 /// 界面字符串（全部走登记机制，不写死）。
 pub const STRINGS: &[(&str, &str)] = &[
-    ("welcome.tabTitle", "欢迎使用"),
-    ("welcome.noFolderTitle", "无打开的文件夹"),
-    ("welcome.heading", "Rove"),
-    ("welcome.subtitle", "高性能代码阅读编辑器"),
-    ("welcome.section.start", "开始"),
-    ("welcome.section.recent", "最近"),
-    ("welcome.openFile", "打开文件"),
-    ("welcome.openFolder", "打开文件夹"),
-    ("welcome.noRecent", "你还没有打开过文件夹。"),
-    ("welcome.more", "更多…"),
-    ("welcome.remove", "从列表中移除"),
-    ("welcome.showOnStartup", "启动时显示欢迎页"),
+    ("welcome.tabTitle", rove_i18n::zh_cn::MENU_WELCOME),
     (
-        "welcome.sharedFile",
-        "此文件与 VS Code 共用。Rove 专有的设置放在 `rove.*` 下。",
+        "welcome.noFolderTitle",
+        rove_i18n::zh_cn::WELCOME_NO_FOLDER_TITLE,
     ),
-    ("welcome.theme.placeholder", "选择颜色主题（上下键预览）"),
-    ("welcome.theme.fromExtensions", "来自扩展"),
-    ("welcome.iconTheme.placeholder", "选择文件图标主题"),
-    ("welcome.iconTheme.none", "无文件图标"),
+    ("welcome.heading", "Rove"),
+    ("welcome.subtitle", rove_i18n::zh_cn::ABOUT_TAGLINE),
+    (
+        "welcome.section.start",
+        rove_i18n::zh_cn::WELCOME_SECTION_START,
+    ),
+    (
+        "welcome.section.recent",
+        rove_i18n::zh_cn::WELCOME_SECTION_RECENT,
+    ),
+    ("welcome.openFile", rove_i18n::zh_cn::WELCOME_OPEN_FILE),
+    ("welcome.openFolder", rove_i18n::zh_cn::EXPLORER_OPEN_FOLDER),
+    ("welcome.noRecent", rove_i18n::zh_cn::WELCOME_NO_RECENT),
+    ("welcome.more", rove_i18n::zh_cn::WELCOME_MORE),
+    ("welcome.remove", rove_i18n::zh_cn::WELCOME_REMOVE),
+    (
+        "welcome.showOnStartup",
+        rove_i18n::zh_cn::WELCOME_SHOW_ON_STARTUP,
+    ),
+    ("welcome.sharedFile", rove_i18n::zh_cn::WELCOME_SHARED_FILE),
+    (
+        "welcome.theme.placeholder",
+        rove_i18n::zh_cn::WELCOME_THEME_PLACEHOLDER,
+    ),
+    (
+        "welcome.theme.fromExtensions",
+        rove_i18n::zh_cn::WELCOME_THEME_FROM_EXTENSIONS,
+    ),
+    (
+        "welcome.iconTheme.placeholder",
+        rove_i18n::zh_cn::WELCOME_ICON_THEME_PLACEHOLDER,
+    ),
+    (
+        "welcome.iconTheme.none",
+        rove_i18n::zh_cn::WELCOME_ICON_THEME_NONE,
+    ),
     ("welcome.iconTheme.seti", "Seti（Visual Studio Code）"),
-    ("welcome.recent.placeholder", "选择要打开的文件夹或文件"),
-    ("welcome.recent.empty", "没有最近打开的记录。"),
-    ("welcome.openFailed", "无法打开：{path}"),
-    ("welcome.watermark.quickOpen", "快速打开"),
-    ("welcome.watermark.commandPalette", "命令面板"),
-    ("welcome.watermark.openFile", "打开文件"),
-    ("welcome.watermark.openFolder", "打开文件夹"),
+    (
+        "welcome.recent.placeholder",
+        rove_i18n::zh_cn::WELCOME_RECENT_PLACEHOLDER,
+    ),
+    (
+        "welcome.recent.empty",
+        rove_i18n::zh_cn::WELCOME_RECENT_EMPTY,
+    ),
+    ("welcome.openFailed", rove_i18n::zh_cn::WELCOME_OPEN_FAILED),
+    (
+        "welcome.watermark.quickOpen",
+        rove_i18n::zh_cn::WELCOME_WATERMARK_QUICK_OPEN,
+    ),
+    (
+        "welcome.watermark.commandPalette",
+        rove_i18n::zh_cn::WELCOME_WATERMARK_COMMAND_PALETTE,
+    ),
+    (
+        "welcome.watermark.openFile",
+        rove_i18n::zh_cn::WELCOME_OPEN_FILE,
+    ),
+    (
+        "welcome.watermark.openFolder",
+        rove_i18n::zh_cn::EXPLORER_OPEN_FOLDER,
+    ),
 ];
 
 /// 齿轮菜单（活动栏底部）的四项：命令面板由 #16 登记，这里补另外三项。
@@ -118,9 +177,18 @@ const MENU_ITEMS: &[(&str, i32, &str, &str)] = &[
 ];
 
 const MENU_STRINGS: &[(&str, &str)] = &[
-    ("welcome.menu.settings", "设置"),
-    ("welcome.menu.keybindings", "键盘快捷方式"),
-    ("welcome.menu.theme", "颜色主题"),
+    (
+        "welcome.menu.settings",
+        rove_i18n::zh_cn::SETTINGS_TAB_TITLE,
+    ),
+    (
+        "welcome.menu.keybindings",
+        rove_i18n::zh_cn::WELCOME_MENU_KEYBINDINGS,
+    ),
+    (
+        "welcome.menu.theme",
+        rove_i18n::zh_cn::WELCOME_COMMAND_SELECT_THEME,
+    ),
 ];
 
 /// 欢迎页用到的颜色键（THEME_COLORS.md 的 `welcomePage.*`）。只用这三个。

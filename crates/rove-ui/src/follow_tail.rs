@@ -31,26 +31,38 @@ pub(crate) const TITLE_ID: &str = "rove.editor.title.followTail";
 pub(crate) const TITLE_FACTORY: &str = "followTail.editorTitle";
 
 const STRINGS: &[(&str, &str)] = &[
-    ("followTail.resume", "恢复跟随文件末尾"),
-    ("followTail.active", "跟随末尾"),
-    ("followTail.paused", "已暂停跟随"),
-    ("followTail.tooltip", "点击恢复跟随并滚到文件末尾"),
-    ("followTail.formatting", "正在格式化（点击取消）"),
-    ("followTail.cancelFormat", "取消格式化预览"),
+    ("followTail.resume", rove_i18n::zh_cn::FOLLOW_TAIL_RESUME),
+    ("followTail.active", rove_i18n::zh_cn::FOLLOW_TAIL_ACTIVE),
+    ("followTail.paused", rove_i18n::zh_cn::FOLLOW_TAIL_PAUSED),
+    ("followTail.tooltip", rove_i18n::zh_cn::FOLLOW_TAIL_TOOLTIP),
+    (
+        "followTail.formatting",
+        rove_i18n::zh_cn::FOLLOW_TAIL_FORMATTING,
+    ),
+    (
+        "followTail.cancelFormat",
+        rove_i18n::zh_cn::FOLLOW_TAIL_CANCEL_FORMAT,
+    ),
     (
         "followTail.formatTooLarge",
-        "文件超过 {limit}，无法格式化后查看。",
+        rove_i18n::zh_cn::FOLLOW_TAIL_FORMAT_TOO_LARGE,
     ),
     (
         "followTail.outputTooLarge",
-        "格式化结果超过 {limit}，无法打开预览。",
+        rove_i18n::zh_cn::FOLLOW_TAIL_OUTPUT_TOO_LARGE,
     ),
     (
         "followTail.formatFailed",
-        "无法格式化此文件，请检查文件语法。",
+        rove_i18n::zh_cn::FOLLOW_TAIL_FORMAT_FAILED,
     ),
-    ("followTail.formattedTitle", "{name}（格式化后）"),
-    (READONLY_REASON, "这是格式化后的只读副本，原文件保留原样。"),
+    (
+        "followTail.formattedTitle",
+        rove_i18n::zh_cn::FOLLOW_TAIL_FORMATTED_TITLE,
+    ),
+    (
+        READONLY_REASON,
+        rove_i18n::zh_cn::FOLLOW_TAIL_FORMATTED_READONLY,
+    ),
 ];
 
 pub(crate) fn register_strings(table: &mut StringTable) -> Result<()> {

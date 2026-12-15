@@ -1338,8 +1338,9 @@ impl CodeView {
                         }
                         let at = text.offset(sel.active)?;
                         let left = ed::selection::grapheme_left(text, at)?;
-                        Ok((left != at)
-                            .then(|| CursorEdit::replace(Span::new(left, at).expect("有序"), "")))
+                        Ok((left != at).then(|| {
+                            CursorEdit::replace(Span::new(left, at).expect("ordered"), "")
+                        }))
                     })?;
                     Ok(s.edit_each(edits, EditKind::DeletingLeft, now)?.into())
                 });

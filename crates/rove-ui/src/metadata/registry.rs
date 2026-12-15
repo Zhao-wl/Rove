@@ -10,7 +10,7 @@ pub const SHOW_DOCS: &str = "rove.metadataView.showDocs";
 
 pub const STRINGS: &[(&str, &str)] = &[
     // 标签标题（UX_SPEC §4.1：`Transform [元数据]`）。
-    ("metadata.tabTitle", "{name} [元数据]"),
+    ("metadata.tabTitle", rove_i18n::zh_cn::METADATA_TAB_TITLE),
     // 标签悬停提示：DLL 完整路径，没有路径时只有程序集名。
     ("metadata.tabTooltip", "{path}"),
 ];

@@ -22,10 +22,22 @@ pub(crate) fn register_commands(r: &mut CommandRegistry) -> Result<()> {
 }
 pub(crate) fn register_strings(t: &mut StringTable) -> Result<()> {
     for (k, v) in [
-        ("navigationHistory.show", "显示导航历史"),
-        ("navigationHistory.title", "导航历史"),
-        ("navigationHistory.empty", "尚无可用的导航记录。"),
-        ("navigationHistory.hint", "筛选符号、文件或位置"),
+        (
+            "navigationHistory.show",
+            rove_i18n::zh_cn::V11_NAVIGATIONHISTORY_SHOW,
+        ),
+        (
+            "navigationHistory.title",
+            rove_i18n::zh_cn::V11_NAVIGATIONHISTORY_TITLE,
+        ),
+        (
+            "navigationHistory.empty",
+            rove_i18n::zh_cn::V11_NAVIGATIONHISTORY_EMPTY,
+        ),
+        (
+            "navigationHistory.hint",
+            rove_i18n::zh_cn::V11_NAVIGATIONHISTORY_HINT,
+        ),
     ] {
         t.register(k, Arc::from(v))?;
     }

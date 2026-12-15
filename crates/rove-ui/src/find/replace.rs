@@ -127,7 +127,7 @@ impl ReplacePattern {
                 _ => {}
             }
             // 不认识的序列原样保留（VS Code 同）。
-            let c = template[i..].chars().next().expect("在字符边界上");
+            let c = template[i..].chars().next().expect("character boundary");
             text.push(c);
             i += c.len_utf8();
         }
@@ -211,7 +211,7 @@ pub fn preserve_case_text(matched: &str, pattern: &str) -> String {
         pattern.to_lowercase()
     } else if first_is_uppercase(matched) && !pattern.is_empty() {
         let mut chars = pattern.chars();
-        let first = chars.next().expect("非空");
+        let first = chars.next().expect("non-empty");
         first.to_uppercase().chain(chars).collect()
     } else {
         // 形态看不出来：原样。
@@ -311,7 +311,7 @@ fn context_block<'b>(
         let end = (m.end.line.0 + 1).max(first + CONTEXT_LINES).min(known);
         *block = Some(Haystack::read(text, first, end.max(first + 1))?);
     }
-    Ok(block.as_ref().expect("刚刚读过"))
+    Ok(block.as_ref().expect("just read"))
 }
 
 /// “在选区内查找”的范围里，各处替换一共让文本长了（正）或短了（负）多少字节。

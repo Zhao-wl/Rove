@@ -778,7 +778,7 @@ impl Workbench {
         cx.background_executor()
             .spawn(async move {
                 if let Err(e) = task.await {
-                    eprintln!("welcome: 无法写入 {key}：{e}");
+                    eprintln!("welcome: cannot write {key}: {e}");
                 }
             })
             .detach();
@@ -822,7 +822,7 @@ impl Workbench {
                 let index = picker.items.iter().position(|i| &*i.id == id.0.as_ref());
                 if let Some(preview) = index.and_then(|i| picker.focus(i)) {
                     if let Err(e) = self.theme_service.preview(&preview) {
-                        eprintln!("welcome: 无法预览主题 {preview}：{e}");
+                        eprintln!("welcome: cannot preview theme {preview}: {e}");
                     }
                 }
             }
@@ -1256,6 +1256,6 @@ fn open_new_window(root: PathBuf, files: Vec<PathBuf>, settings: Arc<dyn Setting
         })
     });
     if let Err(e) = opened {
-        eprintln!("welcome: 无法打开新窗口：{e}");
+        eprintln!("welcome: cannot open window: {e}");
     }
 }

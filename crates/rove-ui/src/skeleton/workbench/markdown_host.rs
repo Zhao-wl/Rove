@@ -941,7 +941,7 @@ impl Workbench {
                 Arc::from([]),
             )
         };
-        eprintln!("markdown: WebView2 不可用：{error}");
+        eprintln!("markdown: WebView2 unavailable: {error}");
         let _ = shell::view::report(
             self,
             key,

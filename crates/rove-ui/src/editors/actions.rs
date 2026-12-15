@@ -52,7 +52,7 @@ struct Spec {
 }
 
 macro_rules! spec {
-    ($id:literal, $title:literal, $operation:expr) => {
+    ($id:literal, $title:expr, $operation:expr) => {
         Spec {
             id: concat!("workbench.action.", $id),
             title_key: concat!("editors.command.", $id),
@@ -63,29 +63,89 @@ macro_rules! spec {
 }
 
 static COMMANDS: &[Spec] = &[
-    spec!("splitEditor", "向右分屏", Split(Direction::Right)),
-    spec!("splitEditorDown", "向下分屏", Split(Direction::Down)),
-    spec!("splitEditorUp", "向上分屏", Split(Direction::Up)),
-    spec!("splitEditorLeft", "向左分屏", Split(Direction::Left)),
-    spec!("splitEditorRight", "向右分屏", Split(Direction::Right)),
-    spec!("splitEditorOrthogonal", "正交分屏", Orthogonal),
-    spec!("splitEditorInGroup", "在组内拆分编辑器", Secondary(true)),
-    spec!("joinEditorInGroup", "合并组内编辑器", Secondary(false)),
-    spec!("toggleEditorGroupLayout", "切换分屏方向", Transpose),
+    spec!(
+        "splitEditor",
+        rove_i18n::zh_cn::EDITORS_COMMAND_SPLIT_EDITOR,
+        Split(Direction::Right)
+    ),
+    spec!(
+        "splitEditorDown",
+        rove_i18n::zh_cn::EDITORS_COMMAND_SPLIT_EDITOR_DOWN,
+        Split(Direction::Down)
+    ),
+    spec!(
+        "splitEditorUp",
+        rove_i18n::zh_cn::EDITORS_COMMAND_SPLIT_EDITOR_UP,
+        Split(Direction::Up)
+    ),
+    spec!(
+        "splitEditorLeft",
+        rove_i18n::zh_cn::EDITORS_COMMAND_SPLIT_EDITOR_LEFT,
+        Split(Direction::Left)
+    ),
+    spec!(
+        "splitEditorRight",
+        rove_i18n::zh_cn::EDITORS_COMMAND_SPLIT_EDITOR,
+        Split(Direction::Right)
+    ),
+    spec!(
+        "splitEditorOrthogonal",
+        rove_i18n::zh_cn::EDITORS_COMMAND_SPLIT_EDITOR_ORTHOGONAL,
+        Orthogonal
+    ),
+    spec!(
+        "splitEditorInGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_SPLIT_EDITOR_IN_GROUP,
+        Secondary(true)
+    ),
+    spec!(
+        "joinEditorInGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_JOIN_EDITOR_IN_GROUP,
+        Secondary(false)
+    ),
+    spec!(
+        "toggleEditorGroupLayout",
+        rove_i18n::zh_cn::EDITORS_COMMAND_TOGGLE_EDITOR_GROUP_LAYOUT,
+        Transpose
+    ),
     spec!(
         "toggleMaximizeEditorGroup",
-        "最大化或还原编辑器组",
+        rove_i18n::zh_cn::EDITORS_COMMAND_TOGGLE_MAXIMIZE_EDITOR_GROUP,
         Maximize
     ),
-    spec!("toggleEditorGroupLock", "锁定或解锁编辑器组", Lock(None)),
-    spec!("lockEditorGroup", "锁定编辑器组", Lock(Some(true))),
-    spec!("unlockEditorGroup", "解锁编辑器组", Lock(Some(false))),
-    spec!("closeActiveEditor", "关闭活动标签", Close),
-    spec!("closeGroup", "关闭编辑器组", CloseGroup),
-    spec!("closeAllGroups", "关闭所有编辑器组", CloseAllGroups),
+    spec!(
+        "toggleEditorGroupLock",
+        rove_i18n::zh_cn::EDITORS_COMMAND_TOGGLE_EDITOR_GROUP_LOCK,
+        Lock(None)
+    ),
+    spec!(
+        "lockEditorGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_LOCK_EDITOR_GROUP,
+        Lock(Some(true))
+    ),
+    spec!(
+        "unlockEditorGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_UNLOCK_EDITOR_GROUP,
+        Lock(Some(false))
+    ),
+    spec!(
+        "closeActiveEditor",
+        rove_i18n::zh_cn::EDITORS_COMMAND_CLOSE_ACTIVE_EDITOR,
+        Close
+    ),
+    spec!(
+        "closeGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_CLOSE_GROUP,
+        CloseGroup
+    ),
+    spec!(
+        "closeAllGroups",
+        rove_i18n::zh_cn::EDITORS_COMMAND_CLOSE_ALL_GROUPS,
+        CloseAllGroups
+    ),
     spec!(
         "closeEditorsInGroup",
-        "关闭组内标签",
+        rove_i18n::zh_cn::EDITORS_COMMAND_CLOSE_EDITORS_IN_GROUP,
         CloseTabs {
             all: false,
             preserve_pinned: false
@@ -93,7 +153,7 @@ static COMMANDS: &[Spec] = &[
     ),
     spec!(
         "closeAllEditors",
-        "关闭所有标签",
+        rove_i18n::zh_cn::EDITORS_COMMAND_CLOSE_ALL_EDITORS,
         CloseTabs {
             all: true,
             preserve_pinned: true
@@ -101,107 +161,227 @@ static COMMANDS: &[Spec] = &[
     ),
     spec!(
         "closeUnmodifiedEditors",
-        "关闭未修改标签",
+        rove_i18n::zh_cn::EDITORS_COMMAND_CLOSE_UNMODIFIED_EDITORS,
         CloseTabs {
             all: false,
             preserve_pinned: true
         }
     ),
-    spec!("reopenClosedEditor", "重新打开已关闭的标签", Reopen),
-    spec!("keepEditor", "保留预览标签", Keep),
-    spec!("pinEditor", "固定标签", Pin(true)),
-    spec!("unpinEditor", "取消固定标签", Pin(false)),
-    spec!("nextEditor", "下一个标签", Cycle(true)),
-    spec!("previousEditor", "上一个标签", Cycle(false)),
-    spec!("nextEditorInGroup", "组内下一个标签", Cycle(true)),
-    spec!("previousEditorInGroup", "组内上一个标签", Cycle(false)),
-    spec!("lastEditorInGroup", "组内最后一个标签", LastTab),
-    spec!("moveEditorLeftInGroup", "将标签左移", ShiftTab(false)),
-    spec!("moveEditorRightInGroup", "将标签右移", ShiftTab(true)),
+    spec!(
+        "reopenClosedEditor",
+        rove_i18n::zh_cn::EDITORS_COMMAND_REOPEN_CLOSED_EDITOR,
+        Reopen
+    ),
+    spec!(
+        "keepEditor",
+        rove_i18n::zh_cn::EDITORS_COMMAND_KEEP_EDITOR,
+        Keep
+    ),
+    spec!(
+        "pinEditor",
+        rove_i18n::zh_cn::EDITORS_COMMAND_PIN_EDITOR,
+        Pin(true)
+    ),
+    spec!(
+        "unpinEditor",
+        rove_i18n::zh_cn::EDITORS_COMMAND_UNPIN_EDITOR,
+        Pin(false)
+    ),
+    spec!(
+        "nextEditor",
+        rove_i18n::zh_cn::EDITORS_COMMAND_NEXT_EDITOR,
+        Cycle(true)
+    ),
+    spec!(
+        "previousEditor",
+        rove_i18n::zh_cn::EDITORS_COMMAND_PREVIOUS_EDITOR,
+        Cycle(false)
+    ),
+    spec!(
+        "nextEditorInGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_NEXT_EDITOR_IN_GROUP,
+        Cycle(true)
+    ),
+    spec!(
+        "previousEditorInGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_PREVIOUS_EDITOR_IN_GROUP,
+        Cycle(false)
+    ),
+    spec!(
+        "lastEditorInGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_LAST_EDITOR_IN_GROUP,
+        LastTab
+    ),
+    spec!(
+        "moveEditorLeftInGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_MOVE_EDITOR_LEFT_IN_GROUP,
+        ShiftTab(false)
+    ),
+    spec!(
+        "moveEditorRightInGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_MOVE_EDITOR_RIGHT_IN_GROUP,
+        ShiftTab(true)
+    ),
     spec!(
         "moveEditorToNextGroup",
-        "将标签移到下一组",
+        rove_i18n::zh_cn::EDITORS_COMMAND_MOVE_EDITOR_TO_NEXT_GROUP,
         MoveTo(GroupIndex::Next)
     ),
     spec!(
         "moveEditorToPreviousGroup",
-        "将标签移到上一组",
+        rove_i18n::zh_cn::EDITORS_COMMAND_MOVE_EDITOR_TO_PREVIOUS_GROUP,
         MoveTo(GroupIndex::Previous)
     ),
     spec!(
         "moveEditorToFirstGroup",
-        "将标签移到第一组",
+        rove_i18n::zh_cn::EDITORS_COMMAND_MOVE_EDITOR_TO_FIRST_GROUP,
         MoveTo(GroupIndex::First)
     ),
     spec!(
         "moveEditorToLastGroup",
-        "将标签移到最后一组",
+        rove_i18n::zh_cn::EDITORS_COMMAND_MOVE_EDITOR_TO_LAST_GROUP,
         MoveTo(GroupIndex::Last)
     ),
-    spec!("navigateBack", "后退", History(false)),
-    spec!("navigateForward", "前进", History(true)),
+    spec!(
+        "navigateBack",
+        rove_i18n::zh_cn::EDITORS_COMMAND_NAVIGATE_BACK,
+        History(false)
+    ),
+    spec!(
+        "navigateForward",
+        rove_i18n::zh_cn::EDITORS_COMMAND_NAVIGATE_FORWARD,
+        History(true)
+    ),
     spec!(
         "navigateToLastEditLocation",
-        "跳到最后打开的位置",
+        rove_i18n::zh_cn::EDITORS_COMMAND_NAVIGATE_TO_LAST_EDIT_LOCATION,
         LastLocation
     ),
     spec!(
         "focusAboveGroup",
-        "聚焦上方编辑器组",
+        rove_i18n::zh_cn::EDITORS_COMMAND_FOCUS_ABOVE_GROUP,
         FocusDirection(Direction::Up)
     ),
     spec!(
         "moveActiveEditorGroupUp",
-        "将编辑器组向上移动",
+        rove_i18n::zh_cn::EDITORS_COMMAND_MOVE_ACTIVE_EDITOR_GROUP_UP,
         MoveDirection(Direction::Up)
     ),
     spec!(
         "focusBelowGroup",
-        "聚焦下方编辑器组",
+        rove_i18n::zh_cn::EDITORS_COMMAND_FOCUS_BELOW_GROUP,
         FocusDirection(Direction::Down)
     ),
     spec!(
         "moveActiveEditorGroupDown",
-        "将编辑器组向下移动",
+        rove_i18n::zh_cn::EDITORS_COMMAND_MOVE_ACTIVE_EDITOR_GROUP_DOWN,
         MoveDirection(Direction::Down)
     ),
     spec!(
         "focusLeftGroup",
-        "聚焦左方编辑器组",
+        rove_i18n::zh_cn::EDITORS_COMMAND_FOCUS_LEFT_GROUP,
         FocusDirection(Direction::Left)
     ),
     spec!(
         "moveActiveEditorGroupLeft",
-        "将编辑器组向左移动",
+        rove_i18n::zh_cn::EDITORS_COMMAND_MOVE_ACTIVE_EDITOR_GROUP_LEFT,
         MoveDirection(Direction::Left)
     ),
     spec!(
         "focusRightGroup",
-        "聚焦右方编辑器组",
+        rove_i18n::zh_cn::EDITORS_COMMAND_FOCUS_RIGHT_GROUP,
         FocusDirection(Direction::Right)
     ),
     spec!(
         "moveActiveEditorGroupRight",
-        "将编辑器组向右移动",
+        rove_i18n::zh_cn::EDITORS_COMMAND_MOVE_ACTIVE_EDITOR_GROUP_RIGHT,
         MoveDirection(Direction::Right)
     ),
-    spec!("focusFirstEditorGroup", "聚焦第 1 组", FocusIndex(0)),
-    spec!("focusSecondEditorGroup", "聚焦第 2 组", FocusIndex(1)),
-    spec!("focusThirdEditorGroup", "聚焦第 3 组", FocusIndex(2)),
-    spec!("focusFourthEditorGroup", "聚焦第 4 组", FocusIndex(3)),
-    spec!("focusFifthEditorGroup", "聚焦第 5 组", FocusIndex(4)),
-    spec!("focusSixthEditorGroup", "聚焦第 6 组", FocusIndex(5)),
-    spec!("focusSeventhEditorGroup", "聚焦第 7 组", FocusIndex(6)),
-    spec!("focusEighthEditorGroup", "聚焦第 8 组", FocusIndex(7)),
-    spec!("openEditorAtIndex1", "打开第 1 个标签", TabIndex(0)),
-    spec!("openEditorAtIndex2", "打开第 2 个标签", TabIndex(1)),
-    spec!("openEditorAtIndex3", "打开第 3 个标签", TabIndex(2)),
-    spec!("openEditorAtIndex4", "打开第 4 个标签", TabIndex(3)),
-    spec!("openEditorAtIndex5", "打开第 5 个标签", TabIndex(4)),
-    spec!("openEditorAtIndex6", "打开第 6 个标签", TabIndex(5)),
-    spec!("openEditorAtIndex7", "打开第 7 个标签", TabIndex(6)),
-    spec!("openEditorAtIndex8", "打开第 8 个标签", TabIndex(7)),
-    spec!("openEditorAtIndex9", "打开第 9 个标签", TabIndex(8)),
+    spec!(
+        "focusFirstEditorGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_FOCUS_FIRST_EDITOR_GROUP,
+        FocusIndex(0)
+    ),
+    spec!(
+        "focusSecondEditorGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_FOCUS_SECOND_EDITOR_GROUP,
+        FocusIndex(1)
+    ),
+    spec!(
+        "focusThirdEditorGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_FOCUS_THIRD_EDITOR_GROUP,
+        FocusIndex(2)
+    ),
+    spec!(
+        "focusFourthEditorGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_FOCUS_FOURTH_EDITOR_GROUP,
+        FocusIndex(3)
+    ),
+    spec!(
+        "focusFifthEditorGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_FOCUS_FIFTH_EDITOR_GROUP,
+        FocusIndex(4)
+    ),
+    spec!(
+        "focusSixthEditorGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_FOCUS_SIXTH_EDITOR_GROUP,
+        FocusIndex(5)
+    ),
+    spec!(
+        "focusSeventhEditorGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_FOCUS_SEVENTH_EDITOR_GROUP,
+        FocusIndex(6)
+    ),
+    spec!(
+        "focusEighthEditorGroup",
+        rove_i18n::zh_cn::EDITORS_COMMAND_FOCUS_EIGHTH_EDITOR_GROUP,
+        FocusIndex(7)
+    ),
+    spec!(
+        "openEditorAtIndex1",
+        rove_i18n::zh_cn::EDITORS_COMMAND_OPEN_EDITOR_AT_INDEX1,
+        TabIndex(0)
+    ),
+    spec!(
+        "openEditorAtIndex2",
+        rove_i18n::zh_cn::EDITORS_COMMAND_OPEN_EDITOR_AT_INDEX2,
+        TabIndex(1)
+    ),
+    spec!(
+        "openEditorAtIndex3",
+        rove_i18n::zh_cn::EDITORS_COMMAND_OPEN_EDITOR_AT_INDEX3,
+        TabIndex(2)
+    ),
+    spec!(
+        "openEditorAtIndex4",
+        rove_i18n::zh_cn::EDITORS_COMMAND_OPEN_EDITOR_AT_INDEX4,
+        TabIndex(3)
+    ),
+    spec!(
+        "openEditorAtIndex5",
+        rove_i18n::zh_cn::EDITORS_COMMAND_OPEN_EDITOR_AT_INDEX5,
+        TabIndex(4)
+    ),
+    spec!(
+        "openEditorAtIndex6",
+        rove_i18n::zh_cn::EDITORS_COMMAND_OPEN_EDITOR_AT_INDEX6,
+        TabIndex(5)
+    ),
+    spec!(
+        "openEditorAtIndex7",
+        rove_i18n::zh_cn::EDITORS_COMMAND_OPEN_EDITOR_AT_INDEX7,
+        TabIndex(6)
+    ),
+    spec!(
+        "openEditorAtIndex8",
+        rove_i18n::zh_cn::EDITORS_COMMAND_OPEN_EDITOR_AT_INDEX8,
+        TabIndex(7)
+    ),
+    spec!(
+        "openEditorAtIndex9",
+        rove_i18n::zh_cn::EDITORS_COMMAND_OPEN_EDITOR_AT_INDEX9,
+        TabIndex(8)
+    ),
 ];
 
 pub(crate) fn register(registry: &mut CommandRegistry) -> Result<()> {

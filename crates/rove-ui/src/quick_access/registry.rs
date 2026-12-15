@@ -15,42 +15,87 @@ pub const GOTO_LINE: &str = "workbench.action.gotoLine";
 
 /// (命令 ID, 标题字符串 key, 中文标题)
 pub const COMMANDS: &[(&str, &str, &str)] = &[
-    (QUICK_OPEN, "commands.quickOpen", "转到文件..."),
-    (SHOW_COMMANDS, "commands.palette", "显示所有命令"),
-    (GOTO_LINE, "commands.gotoLine", "转到行/列..."),
+    (
+        QUICK_OPEN,
+        "commands.quickOpen",
+        rove_i18n::zh_cn::COMMANDS_QUICK_OPEN,
+    ),
+    (
+        SHOW_COMMANDS,
+        "commands.palette",
+        rove_i18n::zh_cn::COMMANDS_PALETTE,
+    ),
+    (
+        GOTO_LINE,
+        "commands.gotoLine",
+        rove_i18n::zh_cn::COMMANDS_GOTO_LINE,
+    ),
 ];
 
 pub const STRINGS: &[(&str, &str)] = &[
     (
         "quickAccess.files.placeholder",
-        "通过名称搜索文件(追加 : 转到行或追加 @ 转到符号)",
+        rove_i18n::zh_cn::QUICK_ACCESS_FILES_PLACEHOLDER,
     ),
-    ("quickAccess.commands.placeholder", "键入要运行的命令的名称"),
-    ("quickAccess.line.placeholder", "键入要转到的行号"),
-    ("quickAccess.symbols.placeholder", "键入要转到的符号的名称"),
+    (
+        "quickAccess.commands.placeholder",
+        rove_i18n::zh_cn::QUICK_ACCESS_COMMANDS_PLACEHOLDER,
+    ),
+    (
+        "quickAccess.line.placeholder",
+        rove_i18n::zh_cn::QUICK_ACCESS_LINE_PLACEHOLDER,
+    ),
+    (
+        "quickAccess.symbols.placeholder",
+        rove_i18n::zh_cn::QUICK_ACCESS_SYMBOLS_PLACEHOLDER,
+    ),
     (
         "quickAccess.workspaceSymbols.placeholder",
-        "按名称搜索工作区符号",
+        rove_i18n::zh_cn::QUICK_ACCESS_WORKSPACE_SYMBOLS_PLACEHOLDER,
     ),
-    ("quickAccess.group.recent", "最近打开"),
-    ("quickAccess.group.files", "文件结果"),
-    ("quickAccess.group.recentCommands", "最近使用"),
-    ("quickAccess.group.otherCommands", "其他命令"),
-    ("quickAccess.loading", "正在加载文件列表…"),
+    (
+        "quickAccess.group.recent",
+        rove_i18n::zh_cn::QUICK_ACCESS_GROUP_RECENT,
+    ),
+    (
+        "quickAccess.group.files",
+        rove_i18n::zh_cn::QUICK_ACCESS_GROUP_FILES,
+    ),
+    (
+        "quickAccess.group.recentCommands",
+        rove_i18n::zh_cn::QUICK_ACCESS_GROUP_RECENT_COMMANDS,
+    ),
+    (
+        "quickAccess.group.otherCommands",
+        rove_i18n::zh_cn::QUICK_ACCESS_GROUP_OTHER_COMMANDS,
+    ),
+    (
+        "quickAccess.loading",
+        rove_i18n::zh_cn::QUICK_ACCESS_LOADING,
+    ),
     (
         "quickAccess.line.prompt",
-        "当前行: {line}，字符: {column}。键入要导航到的行号(介于 1 到 {max})。",
+        rove_i18n::zh_cn::QUICK_ACCESS_LINE_PROMPT,
     ),
-    ("quickAccess.line.goto", "转到行 {line} 和字符 {column}。"),
-    ("quickAccess.line.gotoLine", "转到行 {line}。"),
+    (
+        "quickAccess.line.goto",
+        rove_i18n::zh_cn::QUICK_ACCESS_LINE_GOTO,
+    ),
+    (
+        "quickAccess.line.gotoLine",
+        rove_i18n::zh_cn::QUICK_ACCESS_LINE_GOTO_LINE,
+    ),
     (
         "quickAccess.line.noEditor",
-        "若要转到某一行，请先打开文本编辑器。",
+        rove_i18n::zh_cn::QUICK_ACCESS_LINE_NO_EDITOR,
     ),
-    ("quickAccess.line.indexing", "正在建立行索引，完成后跳转"),
+    (
+        "quickAccess.line.indexing",
+        rove_i18n::zh_cn::QUICK_ACCESS_LINE_INDEXING,
+    ),
     (
         "quickAccess.symbols.unavailable",
-        "活动编辑器无法提供大纲信息。",
+        rove_i18n::zh_cn::OUTLINE_EMPTY,
     ),
 ];
 

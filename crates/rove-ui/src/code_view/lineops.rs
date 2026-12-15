@@ -1130,7 +1130,7 @@ fn camel_case(text: &str, pascal: bool) -> String {
             continue;
         }
         let mut chars = word.chars();
-        let head = chars.next().expect("非空");
+        let head = chars.next().expect("non-empty");
         if first_word && !pascal {
             out.extend(head.to_lowercase());
         } else {

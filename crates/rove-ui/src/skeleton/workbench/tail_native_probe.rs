@@ -33,7 +33,7 @@ fn replay(encoded: Option<(String, String)>) {
     let writer = temp.path().join("append-log.py");
     let root = temp.path().to_owned();
     let user = tempfile::tempdir().unwrap();
-    let row = "日志测试行 ABC\r\n";
+    let row = concat!(include_str!("tail_probe_row.txt"), "\r\n");
     let source_bytes = if let Some((encoding, size)) = encoded.as_ref() {
         let threshold = if size == "huge" {
             4096
@@ -196,7 +196,7 @@ fn replay(encoded: Option<(String, String)>) {
                             let document = view.active_large_file_document().unwrap();
                             let lines = document.text.lines().known;
                             let follows = view.shell.status_bar.get(crate::follow_tail::FOLLOW_STATUS)
-                                .is_some_and(|entry| entry.text == "跟随末尾");
+                                .is_some_and(|entry| entry.text == rove_i18n::zh_cn::FOLLOW_TAIL_ACTIVE);
                             let code = view.code_view();
                             let at_end = code.read(cx).viewport().is_some_and(|vp| vp.last_line + 1 >= lines);
                             let frames = code.update(cx, |code, _| code.take_frame_samples());
@@ -317,7 +317,7 @@ fn replay(encoded: Option<(String, String)>) {
                         let Some(document) = view.active_large_file_document() else { return false; };
                         let expected = Resource::Workspace(WorkspacePath::new("replay-rove.log").unwrap());
                         let follows = view.shell.status_bar.get(crate::follow_tail::FOLLOW_STATUS)
-                            .is_some_and(|entry| entry.text == "跟随末尾");
+                            .is_some_and(|entry| entry.text == rove_i18n::zh_cn::FOLLOW_TAIL_ACTIVE);
                         let lines = document.text.lines();
                         let at_end = view.code_view().read(cx).viewport()
                             .is_some_and(|viewport| viewport.last_line + 1 >= lines.known);

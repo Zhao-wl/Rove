@@ -1653,3 +1653,39 @@ fn r66_real_unity_manifest_opens_a_formatted_readonly_copy(cx: &mut TestAppConte
 }
 
 mod m4_size;
+
+#[gpui::test]
+fn locale_english_large_file_actions_fit_the_banner(cx: &mut TestAppContext) {
+    let f = Fixture::new(r#"{"rove.largeFile.threshold":4096,"rove.locale":"en"}"#);
+    let (view, cx) = f.open(cx);
+    open_file(&view, "big.log", cx);
+    let bar = view.read_with(cx, |v, _| {
+        let bar = v.shell.feedback.all_editor_bars()[0].clone();
+        assert!(v
+            .strings
+            .text(&bar.message)
+            .unwrap()
+            .starts_with("Very large file"));
+        bar
+    });
+    for width in [960., 800.] {
+        cx.simulate_resize(size(px(width), px(650.)));
+        settle(cx);
+        cx.update(|window, _| {
+            let bounds = |prefix: &str| {
+                window
+                    .debug_painted_bounds(&format!("{prefix}-{}", bar.key))
+                    .unwrap()
+            };
+            let banner = bounds("editor-bar");
+            let suppress = bounds("bar-never");
+            let close = bounds("bar-close");
+            assert!(suppress.size.width > px(0.) && close.size.width > px(0.));
+            assert!(suppress.left() >= banner.left() && suppress.right() <= close.left());
+            assert!(
+                close.right() <= banner.right(),
+                "{width}: {close:?} outside {banner:?}"
+            );
+        });
+    }
+}

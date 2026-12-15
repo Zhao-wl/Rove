@@ -413,3 +413,9 @@ cargo xtask check-release-gate      # 预算没有 pending；验收报告逐行�
 2026-11-18 按 [PROJECT_CHARTER.md](docs/PROJECT_CHARTER.md) §6 取消发布包 30 MB 上限。
 本条更新 §10 和 §8.7 的体积判定说明。`cargo xtask check-size` 报告发布包体积、资产分项以及主程序相对 M0 基线的变化。
 CI 和发布流水线继续采集这些数据。包体大小不影响检查结果。
+
+<!-- #68 追加：双语检查 -->
+
+### 界面文案与双语检查（#68）
+
+新增界面文案时，在负责模块登记稳定的键，中文常量放在 `crates/rove-i18n/src/zh_cn.rs`，并在 `crates/rove-i18n/en.json` 同步补齐英文。两种语言的占位符名称和个数必须相同。提交前运行 `cargo xtask i18n-check`，维护方式见 [docs/I18N.md](docs/I18N.md)。

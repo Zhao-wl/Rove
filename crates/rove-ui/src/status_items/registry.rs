@@ -50,6 +50,7 @@ pub const ITEMS: [(&str, &str, i32, Option<&str>); 6] = [
 // ------------------------------------------------------------------ 命令 ID
 
 /// #24 登记（转到行/列）；这里只作为光标位置条目的点击目标。
+pub const CONFIGURE_LOCALE: &str = "workbench.action.configureLocale";
 pub const GOTO_LINE: &str = "workbench.action.gotoLine";
 /// #49 登记（更改行尾序列）；带参数 `"\n"` / `"\r\n"` 时直接统一，不带参数时打开选择器。
 pub const CHANGE_EOL: &str = "workbench.action.editor.changeEOL";
@@ -68,34 +69,43 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     (
         CHANGE_INDENTATION,
         "status.command.changeIndentation",
-        "更改缩进",
+        rove_i18n::zh_cn::STATUS_COMMAND_CHANGE_INDENTATION,
     ),
     (
         INDENT_USING_SPACES,
         "status.command.indentUsingSpaces",
-        "使用空格缩进",
+        rove_i18n::zh_cn::STATUS_COMMAND_INDENT_USING_SPACES,
     ),
     (
         INDENT_USING_TABS,
         "status.command.indentUsingTabs",
-        "使用制表符缩进",
+        rove_i18n::zh_cn::STATUS_COMMAND_INDENT_USING_TABS,
     ),
     (
         DETECT_INDENTATION,
         "status.command.detectIndentation",
-        "从内容中检测缩进",
+        rove_i18n::zh_cn::STATUS_COMMAND_DETECT_INDENTATION,
     ),
     (
         CHANGE_ENCODING,
         "status.command.changeEncoding",
-        "更改文件编码",
+        rove_i18n::zh_cn::STATUS_COMMAND_CHANGE_ENCODING,
     ),
     (
         CHANGE_LANGUAGE_MODE,
         "status.command.changeLanguageMode",
-        "更改语言模式",
+        rove_i18n::zh_cn::STATUS_COMMAND_CHANGE_LANGUAGE_MODE,
     ),
-    (DETECT_LANGUAGE, "status.command.detectLanguage", "检测语言"),
+    (
+        DETECT_LANGUAGE,
+        "status.command.detectLanguage",
+        rove_i18n::zh_cn::STATUS_COMMAND_DETECT_LANGUAGE,
+    ),
+    (
+        CONFIGURE_LOCALE,
+        "locale.configure",
+        rove_i18n::zh_cn::LOCALE_CONFIGURE,
+    ),
 ];
 
 pub const CATEGORY_KEY: &str = "status.category";
@@ -143,112 +153,268 @@ pub fn register_commands(registry: &mut CommandRegistry) -> Result<()> {
 
 /// 界面字符串（UX_SPEC §1.5、§3.4–§3.6；文字与 VS Code 中文版一致）。
 pub const STRINGS: &[(&str, &str)] = &[
-    (CATEGORY_KEY, "编辑器"),
+    (CATEGORY_KEY, rove_i18n::zh_cn::CODE_VIEW_CATEGORY),
+    ("locale.choose", rove_i18n::zh_cn::LOCALE_CHOOSE),
+    ("locale.zh", rove_i18n::zh_cn::LOCALE_ZH),
+    ("locale.en", "English"),
+    ("locale.auto", rove_i18n::zh_cn::LOCALE_AUTO),
+    ("locale.restart", rove_i18n::zh_cn::LOCALE_RESTART),
+    ("locale.failed", rove_i18n::zh_cn::LOCALE_FAILED),
     // 条目的无障碍名称（悬停提示缺省值）。
-    ("status.cursor.name", "编辑器中的行与列"),
-    ("status.indent.name", "编辑器缩进"),
-    ("status.encoding.name", "编辑器编码"),
-    ("status.eol.name", "编辑器行尾序列"),
-    ("status.language.name", "编辑器语言模式"),
-    ("status.readOnly.name", "文件状态"),
+    ("status.cursor.name", rove_i18n::zh_cn::STATUS_CURSOR_NAME),
+    ("status.indent.name", rove_i18n::zh_cn::STATUS_INDENT_NAME),
+    (
+        "status.encoding.name",
+        rove_i18n::zh_cn::STATUS_ENCODING_NAME,
+    ),
+    ("status.eol.name", rove_i18n::zh_cn::STATUS_EOL_NAME),
+    (
+        "status.language.name",
+        rove_i18n::zh_cn::STATUS_LANGUAGE_NAME,
+    ),
+    (
+        "status.readOnly.name",
+        rove_i18n::zh_cn::STATUS_READ_ONLY_NAME,
+    ),
     // 光标位置。
-    ("status.unicode.invisible", "不可见字符 {code}"),
-    ("status.unicode.bidi", "双向控制字符 {code}"),
-    ("status.unicode.ambiguous", "易混淆字符 {code}"),
-    ("status.unicode.terminator", "异常行终止符 {code}"),
-    ("status.cursor.position", "行 {line}，列 {column}"),
+    (
+        "status.cursor.position",
+        rove_i18n::zh_cn::STATUS_CURSOR_POSITION,
+    ),
+    (
+        "status.unicode.invisible",
+        rove_i18n::zh_cn::V11_STATUS_UNICODE_INVISIBLE,
+    ),
+    (
+        "status.unicode.bidi",
+        rove_i18n::zh_cn::V11_STATUS_UNICODE_BIDI,
+    ),
+    (
+        "status.unicode.ambiguous",
+        rove_i18n::zh_cn::V11_STATUS_UNICODE_AMBIGUOUS,
+    ),
+    (
+        "status.unicode.terminator",
+        rove_i18n::zh_cn::V11_STATUS_UNICODE_TERMINATOR,
+    ),
     (
         "status.cursor.positionSelected",
-        "行 {line}，列 {column}（已选择 {count}）",
+        rove_i18n::zh_cn::STATUS_CURSOR_POSITION_SELECTED,
     ),
-    ("status.cursor.selections", "{count} 个选择"),
+    (
+        "status.cursor.selections",
+        rove_i18n::zh_cn::STATUS_CURSOR_SELECTIONS,
+    ),
     (
         "status.cursor.selectionsCharacters",
-        "{count} 个选择（已选择 {characters} 个字符）",
+        rove_i18n::zh_cn::STATUS_CURSOR_SELECTIONS_CHARACTERS,
     ),
-    ("status.cursor.tooltip", "转到行/列"),
+    (
+        "status.cursor.tooltip",
+        rove_i18n::zh_cn::STATUS_CURSOR_TOOLTIP,
+    ),
     // 缩进。
-    ("status.indent.spaces", "空格: {size}"),
-    ("status.indent.tabs", "制表符长度: {size}"),
-    ("status.indent.tooltip", "选择缩进"),
-    ("status.indent.detected", "缩进由文件内容检测得出。"),
-    ("status.indent.pick.useSpaces", "使用空格缩进"),
-    ("status.indent.pick.useTabs", "使用制表符缩进"),
-    ("status.indent.pick.detect", "从内容中检测缩进"),
-    ("status.indent.pick.toSpaces", "将缩进转换为空格"),
-    ("status.indent.pick.toTabs", "将缩进转换为制表符"),
+    (
+        "status.indent.spaces",
+        rove_i18n::zh_cn::STATUS_INDENT_SPACES,
+    ),
+    ("status.indent.tabs", rove_i18n::zh_cn::STATUS_INDENT_TABS),
+    (
+        "status.indent.tooltip",
+        rove_i18n::zh_cn::STATUS_INDENT_TOOLTIP,
+    ),
+    (
+        "status.indent.detected",
+        rove_i18n::zh_cn::STATUS_INDENT_DETECTED,
+    ),
+    (
+        "status.indent.pick.useSpaces",
+        rove_i18n::zh_cn::STATUS_COMMAND_INDENT_USING_SPACES,
+    ),
+    (
+        "status.indent.pick.useTabs",
+        rove_i18n::zh_cn::STATUS_COMMAND_INDENT_USING_TABS,
+    ),
+    (
+        "status.indent.pick.detect",
+        rove_i18n::zh_cn::STATUS_COMMAND_DETECT_INDENTATION,
+    ),
+    (
+        "status.indent.pick.toSpaces",
+        rove_i18n::zh_cn::CODE_VIEW_COMMAND_INDENTATION_TO_SPACES,
+    ),
+    (
+        "status.indent.pick.toTabs",
+        rove_i18n::zh_cn::CODE_VIEW_COMMAND_INDENTATION_TO_TABS,
+    ),
     ("status.indent.pick.size", "{size}"),
-    ("status.indent.placeholder", "选择此文件的缩进方式"),
-    ("status.indent.group.view", "更改此文件的缩进视图"),
-    ("status.indent.group.convert", "转换文件内容"),
+    (
+        "status.indent.placeholder",
+        rove_i18n::zh_cn::STATUS_INDENT_PLACEHOLDER,
+    ),
+    (
+        "status.indent.group.view",
+        rove_i18n::zh_cn::STATUS_INDENT_GROUP_VIEW,
+    ),
+    (
+        "status.indent.group.convert",
+        rove_i18n::zh_cn::STATUS_INDENT_GROUP_CONVERT,
+    ),
     // 编码。
-    ("status.encoding.tooltip", "选择编码"),
+    (
+        "status.encoding.tooltip",
+        rove_i18n::zh_cn::STATUS_ENCODING_TOOLTIP,
+    ),
     (
         "status.encoding.tooltipGuessed",
-        "选择编码（编码为自动识别）",
+        rove_i18n::zh_cn::STATUS_ENCODING_TOOLTIP_GUESSED,
     ),
     ("status.encoding.bomSuffix", "{name} with BOM"),
-    ("status.encoding.placeholder", "选择文件编码"),
-    ("status.encoding.reopen", "通过编码重新打开"),
-    ("status.encoding.save", "通过编码保存"),
+    (
+        "status.encoding.placeholder",
+        rove_i18n::zh_cn::STATUS_ENCODING_PLACEHOLDER,
+    ),
+    (
+        "status.encoding.reopen",
+        rove_i18n::zh_cn::STATUS_ENCODING_REOPEN,
+    ),
+    (
+        "status.encoding.save",
+        rove_i18n::zh_cn::STATUS_ENCODING_SAVE,
+    ),
     (
         "status.encoding.reopenPlaceholder",
-        "选择要用来重新打开的编码",
+        rove_i18n::zh_cn::STATUS_ENCODING_REOPEN_PLACEHOLDER,
     ),
-    ("status.encoding.group.configured", "已配置"),
-    ("status.encoding.group.guessed", "候选编码"),
-    ("status.encoding.group.common", "常用编码"),
-    ("status.encoding.reopened", "已用 {name} 重新打开"),
+    (
+        "status.encoding.group.configured",
+        rove_i18n::zh_cn::STATUS_ENCODING_GROUP_CONFIGURED,
+    ),
+    (
+        "status.encoding.group.guessed",
+        rove_i18n::zh_cn::STATUS_ENCODING_GROUP_GUESSED,
+    ),
+    (
+        "status.encoding.group.common",
+        rove_i18n::zh_cn::STATUS_ENCODING_GROUP_COMMON,
+    ),
+    (
+        "status.encoding.reopened",
+        rove_i18n::zh_cn::STATUS_ENCODING_REOPENED,
+    ),
     (
         "status.encoding.reopenFailed",
-        "无法用 {name} 重新打开该文件。",
+        rove_i18n::zh_cn::STATUS_ENCODING_REOPEN_FAILED,
     ),
     // 换行符。
-    ("status.eol.mixed", "混合"),
-    ("status.eol.tooltip", "选择行尾序列"),
+    ("status.eol.mixed", rove_i18n::zh_cn::STATUS_EOL_MIXED),
+    (
+        "status.eol.tooltip",
+        rove_i18n::zh_cn::STATUS_EOL_PLACEHOLDER,
+    ),
     (
         "status.eol.tooltipMixed",
-        "文件中同时存在 LF 与 CRLF，已保持原样。",
+        rove_i18n::zh_cn::STATUS_EOL_TOOLTIP_MIXED,
     ),
-    ("status.eol.placeholder", "选择行尾序列"),
-    ("status.eol.toLf", "统一为 LF"),
-    ("status.eol.toCrlf", "统一为 CRLF"),
+    (
+        "status.eol.placeholder",
+        rove_i18n::zh_cn::STATUS_EOL_PLACEHOLDER,
+    ),
+    ("status.eol.toLf", rove_i18n::zh_cn::STATUS_EOL_TO_LF),
+    ("status.eol.toCrlf", rove_i18n::zh_cn::STATUS_EOL_TO_CRLF),
     // 语言模式。
-    ("status.language.tooltip", "选择语言模式"),
-    ("status.language.placeholder", "选择文件的语言模式"),
-    (LANGUAGE_NOT_DETECTED, "未能识别此文件的语言"),
+    (
+        "status.language.tooltip",
+        rove_i18n::zh_cn::STATUS_LANGUAGE_TOOLTIP,
+    ),
+    (
+        "status.language.placeholder",
+        rove_i18n::zh_cn::STATUS_LANGUAGE_PLACEHOLDER,
+    ),
+    (
+        LANGUAGE_NOT_DETECTED,
+        rove_i18n::zh_cn::STATUS_LANGUAGE_NOT_DETECTED,
+    ),
     ("status.language.csharp", "C#"),
     ("status.language.json", "JSON"),
-    ("status.language.jsonc", "带注释的 JSON"),
+    (
+        "status.language.jsonc",
+        rove_i18n::zh_cn::STATUS_LANGUAGE_JSONC,
+    ),
     ("status.language.markdown", "Markdown"),
     ("status.language.xml", "XML"),
     ("status.language.yaml", "YAML"),
-    ("status.language.plaintext", "纯文本"),
+    (
+        "status.language.plaintext",
+        rove_i18n::zh_cn::STATUS_LANGUAGE_PLAINTEXT,
+    ),
     ("status.language.hlsl", "HLSL"),
     ("status.language.shaderlab", "ShaderLab"),
     ("status.language.lua", "Lua"),
     ("status.language.proto", "Protobuf"),
     // 只读与超大文件。
-    ("status.readOnly.text", "只读"),
-    ("status.readOnly.hugeText", "超大文件 · 只读"),
-    ("status.readOnly.largeText", "大文件"),
+    (
+        "status.readOnly.text",
+        rove_i18n::zh_cn::CODE_VIEW_READONLY_LOCK,
+    ),
+    (
+        "status.readOnly.hugeText",
+        rove_i18n::zh_cn::STATUS_READ_ONLY_HUGE_TEXT,
+    ),
+    (
+        "status.readOnly.largeText",
+        rove_i18n::zh_cn::STATUS_READ_ONLY_LARGE_TEXT,
+    ),
     (
         "status.readOnly.noneDisabled",
-        "这个文件没有因为体积关闭任何功能。",
+        rove_i18n::zh_cn::STATUS_READ_ONLY_NONE_DISABLED,
     ),
-    ("status.readOnly.disabled", "已关闭的功能：{features}"),
+    (
+        "status.readOnly.disabled",
+        rove_i18n::zh_cn::STATUS_READ_ONLY_DISABLED,
+    ),
     ("status.readOnly.separator", "、"),
     // 按文件大小关闭的功能名（清单与顺序来自 #8 的 `rove_buffer::disabled_features`）。
-    ("status.feature.minimap", "缩略图"),
-    ("status.feature.stickyScroll", "粘性滚动"),
-    ("status.feature.bracketPairColorization", "括号对着色"),
-    ("status.feature.occurrencesHighlight", "同名高亮"),
-    ("status.feature.semanticHighlighting", "语义高亮"),
-    ("status.feature.syntaxFolding", "基于语法的折叠"),
-    ("status.feature.syntaxHighlighting", "语法高亮"),
-    ("status.feature.folding", "折叠"),
-    ("status.feature.wordWrap", "软换行"),
-    ("status.feature.replace", "替换"),
+    (
+        "status.feature.minimap",
+        rove_i18n::zh_cn::CODE_VIEW_FEATURE_MINIMAP,
+    ),
+    (
+        "status.feature.stickyScroll",
+        rove_i18n::zh_cn::CODE_VIEW_FEATURE_STICKY_SCROLL,
+    ),
+    (
+        "status.feature.bracketPairColorization",
+        rove_i18n::zh_cn::CODE_VIEW_FEATURE_BRACKET_PAIR_COLORIZATION,
+    ),
+    (
+        "status.feature.occurrencesHighlight",
+        rove_i18n::zh_cn::CODE_VIEW_FEATURE_OCCURRENCES_HIGHLIGHT,
+    ),
+    (
+        "status.feature.semanticHighlighting",
+        rove_i18n::zh_cn::CODE_VIEW_FEATURE_SEMANTIC_HIGHLIGHTING,
+    ),
+    (
+        "status.feature.syntaxFolding",
+        rove_i18n::zh_cn::CODE_VIEW_FEATURE_SYNTAX_FOLDING,
+    ),
+    (
+        "status.feature.syntaxHighlighting",
+        rove_i18n::zh_cn::CODE_VIEW_FEATURE_SYNTAX_HIGHLIGHTING,
+    ),
+    (
+        "status.feature.folding",
+        rove_i18n::zh_cn::CODE_VIEW_COMMAND_FOLD,
+    ),
+    (
+        "status.feature.wordWrap",
+        rove_i18n::zh_cn::CODE_VIEW_FEATURE_WORD_WRAP,
+    ),
+    (
+        "status.feature.replace",
+        rove_i18n::zh_cn::FIND_BUTTON_REPLACE,
+    ),
 ];
 
 pub fn register_strings(table: &mut StringTable) -> Result<()> {

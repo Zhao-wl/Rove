@@ -15,6 +15,9 @@ type Register = fn(&mut SettingRegistry) -> Result<()>;
 fn modules() -> &'static [(&'static str, Register)] {
     &[
         ("shell", crate::shell::catalog::register_settings),
+        ("locale", |registry| {
+            register_catalog_keys(registry, [crate::skeleton::locale::KEY])
+        }),
         ("rove-buffer", rove_buffer::settings::register),
         ("code_view", crate::code_view::options::register),
         ("minimap", crate::code_view::minimap::register_settings),

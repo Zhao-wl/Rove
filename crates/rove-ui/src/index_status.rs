@@ -78,112 +78,190 @@ pub fn register_contributions(r: &mut ContributionRegistry) -> Result<()> {
 }
 
 const STRINGS: &[(&str, &str)] = &[
-    ("index.status.name", "C# 索引状态"),
+    ("index.status.name", rove_i18n::zh_cn::INDEX_STATUS_NAME),
     ("index.status.checking", "$(sync~spin) C#"),
-    ("index.status.notInstalled", "$(info) C# 基础导航"),
-    ("index.status.incompatible", "$(warning) C# 组件需更新"),
-    ("index.status.disabled", "$(circle-slash) C# 基础导航"),
-    ("index.status.building", "$(sync~spin) C# 索引 {percent}%"),
+    (
+        "index.status.notInstalled",
+        rove_i18n::zh_cn::INDEX_STATUS_NOT_INSTALLED,
+    ),
+    (
+        "index.status.incompatible",
+        rove_i18n::zh_cn::INDEX_STATUS_INCOMPATIBLE,
+    ),
+    (
+        "index.status.disabled",
+        rove_i18n::zh_cn::INDEX_STATUS_DISABLED,
+    ),
+    (
+        "index.status.building",
+        rove_i18n::zh_cn::INDEX_STATUS_BUILDING,
+    ),
     ("index.status.ready", "$(check) C#"),
     ("index.status.updating", "$(sync~spin) C#"),
-    ("index.status.missingProjects","$(warning) C# 缺少 Unity 项目文件"),
-    ("index.hint.missingProjects","缺少 Unity 项目文件。请在 Unity 中执行 Assets → Open C# Project 生成 .csproj，Rove 将自动重建索引。"),
-    ("index.status.failed", "$(error) C# 索引失败"),
-    ("index.tooltip.checking", "正在检查 C# 索引缓存…"),
+    ("index.status.failed", rove_i18n::zh_cn::INDEX_STATUS_FAILED),
+    (
+        "index.tooltip.checking",
+        rove_i18n::zh_cn::INDEX_TOOLTIP_CHECKING,
+    ),
+    (
+        "index.status.missingProjects",
+        rove_i18n::zh_cn::V11_INDEX_STATUS_MISSINGPROJECTS,
+    ),
+    (
+        "index.hint.missingProjects",
+        rove_i18n::zh_cn::V11_INDEX_HINT_MISSINGPROJECTS,
+    ),
     (
         "index.tooltip.notInstalled",
-        "跳转和引用是近似结果。安装语义组件后可以获得精确结果。",
+        rove_i18n::zh_cn::INDEX_TOOLTIP_NOT_INSTALLED,
     ),
     (
         "index.tooltip.incompatible.old",
-        "已安装的 C# 语义组件（{version}）版本过旧，Rove 无法使用它。请安装更新的语义组件。跳转和引用暂时是近似结果。",
+        rove_i18n::zh_cn::INDEX_TOOLTIP_INCOMPATIBLE_OLD,
     ),
     (
         "index.tooltip.incompatible.new",
-        "已安装的 C# 语义组件（{version}）比当前 Rove 新，Rove 无法使用它。请更新 Rove，或安装与之配套的语义组件。跳转和引用暂时是近似结果。",
+        rove_i18n::zh_cn::INDEX_TOOLTIP_INCOMPATIBLE_NEW,
     ),
     (
         "index.tooltip.componentIssue.old",
-        "C# 语义组件版本过旧，无法进行增量更新。请安装更新的语义组件。",
+        rove_i18n::zh_cn::INDEX_TOOLTIP_COMPONENT_ISSUE_OLD,
     ),
     (
         "index.tooltip.componentIssue.new",
-        "C# 语义组件比当前 Rove 新，无法进行增量更新。请更新 Rove，或安装与之配套的语义组件。",
+        rove_i18n::zh_cn::INDEX_TOOLTIP_COMPONENT_ISSUE_NEW,
     ),
     (
         "index.tooltip.disabled",
-        "语义索引已在设置中禁用，跳转和引用是近似结果。",
+        rove_i18n::zh_cn::INDEX_TOOLTIP_DISABLED,
     ),
-    ("index.tooltip.building", "{progress}，{eta}。构建期间的结果是近似的。"),
-    ("index.tooltip.rebuilding", "{progress}，{eta}。重建期间继续使用旧索引。"),
-    ("index.progress.files", "已处理 {done} / {total} 个文件"),
-    ("index.progress.percent", "已完成 {percent}%"),
-    ("index.eta.seconds", "预计还需 {n} 秒"),
-    ("index.eta.minutes", "预计还需 {n} 分钟"),
-    ("index.eta.unknown", "正在估算剩余时间"),
     (
-        "index.tooltip.ready",
-        "上次构建：{time}\n文件数：{files}，符号数：{symbols}\n缓存：{dir}（{size}）",
+        "index.tooltip.building",
+        rove_i18n::zh_cn::INDEX_TOOLTIP_BUILDING,
     ),
-    ("index.tooltip.updating", "正在更新 {files} 个文件"),
     (
-        "index.tooltip.stale",
-        "{count} 个文件在建立索引后被修改，它们的结果是近似的。",
+        "index.tooltip.rebuilding",
+        rove_i18n::zh_cn::INDEX_TOOLTIP_REBUILDING,
     ),
+    (
+        "index.progress.files",
+        rove_i18n::zh_cn::INDEX_PROGRESS_FILES,
+    ),
+    (
+        "index.progress.percent",
+        rove_i18n::zh_cn::INDEX_PROGRESS_PERCENT,
+    ),
+    ("index.eta.seconds", rove_i18n::zh_cn::INDEX_ETA_SECONDS),
+    ("index.eta.minutes", rove_i18n::zh_cn::INDEX_ETA_MINUTES),
+    ("index.eta.unknown", rove_i18n::zh_cn::INDEX_ETA_UNKNOWN),
+    ("index.tooltip.ready", rove_i18n::zh_cn::INDEX_TOOLTIP_READY),
+    (
+        "index.tooltip.updating",
+        rove_i18n::zh_cn::INDEX_TOOLTIP_UPDATING,
+    ),
+    ("index.tooltip.stale", rove_i18n::zh_cn::INDEX_TOOLTIP_STALE),
     (
         "index.tooltip.inferred",
-        "未找到项目文件，正在使用推断的项目结构。在 Unity 中执行 Assets → Open C# Project 可以生成项目文件。",
+        rove_i18n::zh_cn::INDEX_TOOLTIP_INFERRED,
     ),
     (
         "index.failure.cacheDir",
-        "索引缓存目录不可用，请检查 rove.index.cacheDir 设置与目录权限。",
+        rove_i18n::zh_cn::INDEX_FAILURE_CACHE_DIR,
     ),
-    ("index.failure.spawnFailed", "无法启动 C# 索引进程。"),
-    ("index.failure.crashed", "C# 索引进程意外退出。"),
-    ("index.failure.exitCode", "C# 索引进程未能完成索引。"),
-    ("index.failure.invalidOutput", "C# 索引进程生成的索引无法使用。"),
+    (
+        "index.failure.spawnFailed",
+        rove_i18n::zh_cn::INDEX_FAILURE_SPAWN_FAILED,
+    ),
+    (
+        "index.failure.crashed",
+        rove_i18n::zh_cn::INDEX_FAILURE_CRASHED,
+    ),
+    (
+        "index.failure.exitCode",
+        rove_i18n::zh_cn::INDEX_FAILURE_EXIT_CODE,
+    ),
+    (
+        "index.failure.invalidOutput",
+        rove_i18n::zh_cn::INDEX_FAILURE_INVALID_OUTPUT,
+    ),
     (
         "index.notification.failed",
-        "{reason}跳转和引用暂时使用近似结果。",
+        rove_i18n::zh_cn::INDEX_NOTIFICATION_FAILED,
     ),
-    ("index.action.details", "查看详情"),
-    ("index.action.retry", "重试"),
-    ("index.action.rebuild", "重建索引"),
-    ("index.action.openLog", "打开索引日志"),
-    ("index.details.title", "C# 索引"),
-    ("index.hint.install", "安装语义组件以获得精确导航"),
+    (
+        "index.action.details",
+        rove_i18n::zh_cn::INDEX_ACTION_DETAILS,
+    ),
+    ("index.action.retry", rove_i18n::zh_cn::COMMON_RETRY),
+    (
+        "index.action.rebuild",
+        rove_i18n::zh_cn::INDEX_ACTION_REBUILD,
+    ),
+    (
+        "index.action.openLog",
+        rove_i18n::zh_cn::COMMAND_ROVE_INDEX_OPEN_LOG,
+    ),
+    ("index.details.title", rove_i18n::zh_cn::INDEX_DETAILS_TITLE),
+    ("index.hint.install", rove_i18n::zh_cn::INDEX_HINT_INSTALL),
     (
         "index.details.notInstalled",
-        "没有找到 C# 语义组件（rove-indexer-cs）。跳转和引用来自快速索引与语法分析，是近似结果。\n安装方法：\n1. 从 Rove 的发布页面下载 C# 语义组件包（rove-indexer-cs-<版本>-win-x64.zip）。Rove 不会自己联网下载。\n2. 把压缩包解压到 %LOCALAPPDATA%\\Rove\\components\\indexer-cs\\（压缩包里已带版本文件夹，解压后应得到 %LOCALAPPDATA%\\Rove\\components\\indexer-cs\\<版本>\\rove-indexer-cs.exe）；便携版也可以解压到 rove.exe 同目录的 components\\indexer-cs\\。\n3. 执行“重建 C# 语义索引”，不需要安装 .NET。\n同时存在多个版本时使用版本最高的兼容版本。",
+        rove_i18n::zh_cn::INDEX_DETAILS_NOT_INSTALLED,
     ),
     (
         "index.details.incompatible.old",
-        "已安装的 C# 语义组件（{version}）版本过旧，与当前 Rove 的协议或索引格式对不上。跳转和引用是近似结果。\n请安装更新的语义组件（解压到 %LOCALAPPDATA%\\Rove\\components\\indexer-cs\\，旧版本可以保留或删除）。",
+        rove_i18n::zh_cn::INDEX_DETAILS_INCOMPATIBLE_OLD,
     ),
     (
         "index.details.incompatible.new",
-        "已安装的 C# 语义组件（{version}）比当前 Rove 新，与当前 Rove 的协议或索引格式对不上。跳转和引用是近似结果。\n请更新 Rove，或安装与当前 Rove 配套的语义组件版本（可与新版本并存）。",
+        rove_i18n::zh_cn::INDEX_DETAILS_INCOMPATIBLE_NEW,
     ),
     (
         "index.details.disabled",
-        "语义索引已在设置中禁用（rove.index.enabled 为 false），跳转和引用是近似结果。\n在 settings.json 中把 rove.index.enabled 改为 true 即可启用。",
+        rove_i18n::zh_cn::INDEX_DETAILS_DISABLED,
     ),
-    ("index.details.reason", "原因：{detail}"),
-    ("index.details.builtAt", "上次构建：{time}"),
-    ("index.details.counts", "文件数：{files}，符号数：{symbols}"),
-    ("index.details.cacheDir", "缓存位置：{dir}"),
-    ("index.details.cacheSize", "缓存大小：{size}"),
-    ("index.details.log", "索引日志：{path}"),
-    ("index.details.prefetchRunning", "预读：正在后台顺序读取索引文件"),
-    ("index.details.prefetchDone", "预读：{size}，用时 {ms} 毫秒"),
-    ("index.details.prefetchSkipped", "预读：刚构建的索引已在系统缓存中"),
-    ("index.details.prefetchCancelled", "预读：已取消"),
-    ("index.time.justNow", "刚刚"),
-    ("index.time.minutes", "{n} 分钟前"),
-    ("index.time.hours", "{n} 小时前"),
-    ("index.time.days", "{n} 天前"),
-    ("index.time.unknown", "未知"),
-    ("index.noLog", "还没有索引日志。"),
+    (
+        "index.details.reason",
+        rove_i18n::zh_cn::INDEX_DETAILS_REASON,
+    ),
+    (
+        "index.details.builtAt",
+        rove_i18n::zh_cn::INDEX_DETAILS_BUILT_AT,
+    ),
+    (
+        "index.details.counts",
+        rove_i18n::zh_cn::INDEX_DETAILS_COUNTS,
+    ),
+    (
+        "index.details.cacheDir",
+        rove_i18n::zh_cn::INDEX_DETAILS_CACHE_DIR,
+    ),
+    (
+        "index.details.cacheSize",
+        rove_i18n::zh_cn::INDEX_DETAILS_CACHE_SIZE,
+    ),
+    ("index.details.log", rove_i18n::zh_cn::INDEX_DETAILS_LOG),
+    (
+        "index.details.prefetchRunning",
+        rove_i18n::zh_cn::INDEX_DETAILS_PREFETCH_RUNNING,
+    ),
+    (
+        "index.details.prefetchDone",
+        rove_i18n::zh_cn::INDEX_DETAILS_PREFETCH_DONE,
+    ),
+    (
+        "index.details.prefetchSkipped",
+        rove_i18n::zh_cn::INDEX_DETAILS_PREFETCH_SKIPPED,
+    ),
+    (
+        "index.details.prefetchCancelled",
+        rove_i18n::zh_cn::INDEX_DETAILS_PREFETCH_CANCELLED,
+    ),
+    ("index.time.justNow", rove_i18n::zh_cn::INDEX_TIME_JUST_NOW),
+    ("index.time.minutes", rove_i18n::zh_cn::INDEX_TIME_MINUTES),
+    ("index.time.hours", rove_i18n::zh_cn::INDEX_TIME_HOURS),
+    ("index.time.days", rove_i18n::zh_cn::INDEX_TIME_DAYS),
+    ("index.time.unknown", rove_i18n::zh_cn::ABOUT_UNKNOWN),
+    ("index.noLog", rove_i18n::zh_cn::INDEX_NO_LOG),
 ];
 
 pub fn register_strings(t: &mut StringTable) -> Result<()> {
@@ -232,7 +310,11 @@ fn ago(strings: &dyn Strings, at_ms: Option<u64>, now_ms: u64) -> String {
         ),
         _ => s(
             strings,
-            "index.time.days",
+            if minutes / 1440 == 1 {
+                "index.time.days.single"
+            } else {
+                "index.time.days"
+            },
             &[("n", (minutes / 1440).to_string())],
         ),
     }

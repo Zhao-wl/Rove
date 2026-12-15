@@ -57,6 +57,9 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Check registered UI strings
+        run: cargo xtask i18n-check
+
       - name: cargo test
         # RUST_TEST_NOCAPTURE：让被跳过的 Unity 测试把「已跳过」写进 CI 日志。
         env:

@@ -77,11 +77,11 @@ pub fn follow_update(updater: &Updater, manifest: &Manifest, roots: &cs::Roots) 
     let target = match component::plan(manifest.indexer_component(), &installed) {
         // 验收：未安装时不下载。
         component::Plan::NotInstalled => {
-            log.line("component: 没有安装索引组件，不下载");
+            log.line("component: indexer not installed, skipping download");
             return Followed::Skipped;
         }
         component::Plan::UpToDate => {
-            log.line("component: 清单里没有更新的组件");
+            log.line("component: no newer component in manifest");
             return Followed::UpToDate;
         }
         component::Plan::Update(target) => target,
@@ -94,7 +94,7 @@ pub fn follow_update(updater: &Updater, manifest: &Manifest, roots: &cs::Roots) 
         Err(error) => return failed(log, &error.reason()),
     };
     log.line(&format!(
-        "component download start: {} ({} 字节)",
+        "component download start: {} ({} bytes)",
         target.file, target.size
     ));
     match component::install(transport.as_ref(), target, &staging, &installed) {
@@ -107,7 +107,9 @@ pub fn follow_update(updater: &Updater, manifest: &Manifest, roots: &cs::Roots) 
 }
 
 fn failed(log: &rove_update::log::UpdateLog, reason: &str) -> Followed {
-    log.line(&format!("component failed: {reason}（主程序更新不受影响）"));
+    log.line(&format!(
+        "component failed: {reason} (application update unaffected)"
+    ));
     Followed::Failed(reason.to_string())
 }
 

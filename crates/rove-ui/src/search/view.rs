@@ -1048,7 +1048,14 @@ impl SearchView {
                     let matches = self.results.match_count().to_string();
                     let files = self.results.file_count();
                     let text = if files == 1 {
-                        self.text("search.summary.one", &[("matches", matches)])
+                        self.text(
+                            if matches == "1" {
+                                "search.summary.one.single"
+                            } else {
+                                "search.summary.one"
+                            },
+                            &[("matches", matches)],
+                        )
                     } else {
                         self.text(
                             "search.summary",

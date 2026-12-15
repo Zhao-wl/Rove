@@ -464,7 +464,7 @@ impl EditorOptions {
 impl Default for EditorOptions {
     fn default() -> Self {
         let mut registry = SettingRegistry::default();
-        register(&mut registry).expect("内置设置表");
+        register(&mut registry).expect("built-in settings");
         Self::read(&rove_config::DefaultSettings(registry), None)
     }
 }

@@ -1,4 +1,4 @@
-//! Keyed Chinese UI strings. #67 adds English; no hard-coded user-visible prose in UI modules.
+//! Keyed UI strings; no hard-coded user-visible prose in UI modules.
 use rove_base::*;
 use std::sync::Arc;
 /// Registration uses stable keys. O(log keys), Send + Sync after assembly. Duplicate => Duplicate.
@@ -143,3 +143,5 @@ mod template_tests {
         }
     }
 }
+
+pub mod zh_cn;

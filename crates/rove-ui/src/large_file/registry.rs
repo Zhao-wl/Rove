@@ -46,35 +46,47 @@ const STRINGS: &[(&str, &str)] = &[
     // --- 提示条（UX_SPEC §3.2 原文） ---
     (
         super::notice::NOTICE_HUGE,
-        "超大文件（{size}）：只读，已关闭语法高亮等功能。",
+        rove_i18n::zh_cn::LARGE_FILE_NOTICE_HUGE,
     ),
     // --- 状态栏 ---
-    ("largeFile.status.indexName", "行索引进度"),
-    (super::progress::STATUS_KEY, "行索引 {percent}%"),
+    (
+        "largeFile.status.indexName",
+        rove_i18n::zh_cn::LARGE_FILE_STATUS_INDEX_NAME,
+    ),
+    (
+        super::progress::STATUS_KEY,
+        rove_i18n::zh_cn::LARGE_FILE_STATUS_INDEXING,
+    ),
     (
         super::progress::STATUS_TOOLTIP_KEY,
-        "正在后台建立行索引（{percent}%）。文件已经可以阅读和查找，索引建完后行号与滚动条才完全准确。",
+        rove_i18n::zh_cn::LARGE_FILE_TOOLTIP_INDEXING,
     ),
     // --- 转到行的等待（界面在 #24） ---
     (
         super::goto::WAIT_HINT_KEY,
-        "正在建立行索引，完成后跳转（{percent}%）",
+        rove_i18n::zh_cn::LARGE_FILE_GOTO_LINE_WAITING,
     ),
-    (super::goto::CANCEL_KEY, "取消"),
-    (super::goto::CANCEL_HINT_KEY, "按 {key} 取消等待"),
+    (super::goto::CANCEL_KEY, rove_i18n::zh_cn::COMMON_CANCEL),
+    (
+        super::goto::CANCEL_HINT_KEY,
+        rove_i18n::zh_cn::LARGE_FILE_GOTO_LINE_CANCEL_HINT,
+    ),
     // --- 超长行 ---
     (
         super::long_line::MARK_KEY,
-        "…（已截断，共 {chars} 个字符）",
+        rove_i18n::zh_cn::LARGE_FILE_LONG_LINE_TRUNCATED,
     ),
-    (super::long_line::TAB_TITLE_KEY, "超长行 {line}：{name}"),
+    (
+        super::long_line::TAB_TITLE_KEY,
+        rove_i18n::zh_cn::LARGE_FILE_LONG_LINE_TAB_TITLE,
+    ),
     (
         super::long_line::TAB_NOTE_KEY,
-        "只读的临时视图：第 {line} 行共 {chars} 个字符，已按每行 {columns} 个字符断开显示。",
+        rove_i18n::zh_cn::LARGE_FILE_LONG_LINE_NOTE,
     ),
     (
         super::long_line::NO_LONG_LINE_KEY,
-        "当前行没有被截断，不需要在临时标签中查看。",
+        rove_i18n::zh_cn::LARGE_FILE_LONG_LINE_NONE,
     ),
 ];
 

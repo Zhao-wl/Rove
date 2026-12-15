@@ -2218,3 +2218,30 @@ fn explorer_batch_recycle_persists_the_confirmation_choice_without_reformatting(
         rows == ["First.txt", "Second.txt", "Untouched.txt"]
     });
 }
+
+#[gpui::test]
+fn locale_english_permanent_delete_uses_singular_and_waits_for_confirmation(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::new(
+        r#"{"rove.locale":"en","files.enableTrash":false,"explorer.confirmDelete":false}"#,
+        &["Delete.txt"],
+    );
+    let (view, cx) = fixture.open(cx);
+    focus_row(&view, 0, cx);
+    cx.simulate_keystrokes("shift-delete");
+    cx.run_until_parked();
+    assert!(fixture.path("Delete.txt").exists());
+    view.read_with(cx, |v, _| {
+        let modal = v.shell.feedback.modal().expect("permanent confirmation");
+        assert_eq!(
+            modal.message.key.as_ref(),
+            "explorer.delete.permanent.single"
+        );
+        assert_eq!(
+            v.strings.text(&modal.message).unwrap().to_string(),
+            "Permanently delete 1 item? This cannot be undone."
+        );
+        assert!(modal.checkbox.is_none());
+    });
+}

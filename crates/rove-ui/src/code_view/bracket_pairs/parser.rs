@@ -223,7 +223,7 @@ impl Parser<'_, '_> {
     }
 
     fn parse_child(&mut self, opened: KindSet, depth: u32) -> Node {
-        let token = self.tokenizer.read().expect("调用前已经 peek 过");
+        let token = self.tokenizer.read().expect("peeked before call");
         self.stats.constructed += 1;
         match token {
             Token::Text(length) => Node::Leaf(Leaf::Text(length)),
@@ -242,7 +242,7 @@ impl Parser<'_, '_> {
                             Some(Token::Close { length, kind }) => {
                                 Some(Leaf::Bracket { length, kind })
                             }
-                            _ => unreachable!("刚 peek 到右括号"),
+                            _ => unreachable!("peeked closing bracket"),
                         }
                     }
                     _ => None,

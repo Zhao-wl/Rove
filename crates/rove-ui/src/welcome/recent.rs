@@ -134,7 +134,7 @@ impl RecentList {
     pub fn save(&self, path: Option<&Path>) {
         let Some(path) = path else { return };
         if let Err(e) = crate::shell::layout::write_json(path, &self.to_json()) {
-            eprintln!("welcome: 无法保存最近打开列表：{e}");
+            eprintln!("welcome: cannot save recent items: {e}");
         }
     }
 }

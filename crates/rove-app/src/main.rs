@@ -6,7 +6,7 @@ fn main() {
     match rove_update::install::restore_launch_arguments() {
         Ok(true) => return,
         Ok(false) => {}
-        Err(error) => eprintln!("恢复更新前的启动参数失败：{error}"),
+        Err(error) => eprintln!("failed to restore startup arguments after update: {error}"),
     }
     let started = process_start();
     println!(

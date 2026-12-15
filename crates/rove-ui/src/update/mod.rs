@@ -36,7 +36,7 @@ use std::{path::PathBuf, sync::Arc};
 /// 版本号的唯一来源：工作区的 `version`（与「关于」对话框同一个）。
 pub fn current_version() -> Version {
     Version::parse(crate::about::info::VERSION)
-        .unwrap_or_else(|_| Version::parse("0.0.1").expect("兜底版本号"))
+        .unwrap_or_else(|_| Version::parse("0.0.1").expect("fallback version"))
 }
 
 /// 从设置里读 `rove.update.mode`。读不到或取值认不出来时用默认值 `default`
@@ -111,13 +111,13 @@ impl UpdateService {
         if updater.mode().may_connect() {
             // #380：「检测到新版本却一直不升级」时，一眼看出是不是被判成了便携版。
             updater.log().line(&format!(
-                "install kind: {}（exe 目录 {}，安装器登记的目录 {}）",
-                if portable { "便携版" } else { "安装版" },
+                "install kind: {} (exe directory {}, registered directory {})",
+                if portable { "portable" } else { "installed" },
                 exe.parent()
                     .map_or_else(String::new, |d| d.display().to_string()),
                 registered
                     .as_deref()
-                    .map_or_else(|| "无".to_string(), |d| d.display().to_string()),
+                    .map_or_else(|| "none".to_string(), |d| d.display().to_string()),
             ));
         }
         let mut service = Self::with_updater(updater, portable);

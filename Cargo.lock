@@ -7001,6 +7001,7 @@ dependencies = [
  "futures-lite 2.6.1",
  "getrandom 0.4.3",
  "gpui",
+ "proc-macro2",
  "rove-base",
  "rove-buffer",
  "rove-commands",
@@ -7018,6 +7019,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "syn 2.0.119",
  "tempfile",
  "toml 0.8.23",
 ]

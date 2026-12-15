@@ -37,70 +37,127 @@ pub const TOC_BEHAVIOR: rove_config::Key<String> =
     rove_config::Key::new("workbench.settings.settingsSearchTocBehavior");
 
 const COMMANDS: &[(&str, &str, &str)] = &[
-    (OPEN_UI, "settings.command.openUI", "打开设置界面"),
+    (
+        OPEN_UI,
+        "settings.command.openUI",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_OPEN_UI,
+    ),
     (
         OPEN_JSON,
         "settings.command.openJSON",
-        "打开用户设置（JSON）",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_OPEN_JSON,
     ),
-    (SWITCH_JSON, "settings.command.switchJSON", "在 JSON 中打开"),
-    (CLEAR_SEARCH, "settings.command.clearSearch", "清除设置搜索"),
-    (LEVEL_UP, "settings.command.levelUp", "返回上一级"),
+    (
+        SWITCH_JSON,
+        "settings.command.switchJSON",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_SWITCH_JSON,
+    ),
+    (
+        CLEAR_SEARCH,
+        "settings.command.clearSearch",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_CLEAR_SEARCH,
+    ),
+    (
+        LEVEL_UP,
+        "settings.command.levelUp",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_LEVEL_UP,
+    ),
     (
         SEARCH_FROM_ROW,
         "settings.command.searchFromRow",
-        "返回设置搜索",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_SEARCH_FROM_ROW,
     ),
     (
         FOCUS_CONTROL,
         "settings.command.focusControl",
-        "聚焦设置控件",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_FOCUS_CONTROL,
     ),
     (
         LIST_FROM_SEARCH,
         "settings.command.listFromSearch",
-        "从搜索定位设置",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_LIST_FROM_SEARCH,
     ),
     (
         LIST_FROM_SEARCH_ENTER,
         "settings.command.listFromSearchEnter",
-        "打开首个设置结果",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_LIST_FROM_SEARCH_ENTER,
     ),
-    (FOCUS_LIST, "settings.command.focusList", "聚焦设置列表"),
-    (FOCUS_TOC, "settings.command.focusToc", "聚焦设置目录"),
-    (SEARCH, "settings.command.search", "搜索设置"),
-    (SHOW_MENU, "settings.command.showMenu", "打开当前设置的菜单"),
+    (
+        FOCUS_LIST,
+        "settings.command.focusList",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_FOCUS_LIST,
+    ),
+    (
+        FOCUS_TOC,
+        "settings.command.focusToc",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_FOCUS_TOC,
+    ),
+    (
+        SEARCH,
+        "settings.command.search",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_SEARCH,
+    ),
+    (
+        SHOW_MENU,
+        "settings.command.showMenu",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_SHOW_MENU,
+    ),
     (
         PREVIOUS_SEARCH,
         "settings.command.previousSearch",
-        "上一条设置搜索",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_PREVIOUS_SEARCH,
     ),
-    (FOCUS_FILE, "settings.command.focusFile", "聚焦设置文件"),
+    (
+        FOCUS_FILE,
+        "settings.command.focusFile",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_FOCUS_FILE,
+    ),
 ];
 
 const STRINGS: &[(&str, &str)] = &[
-    (TAB_TITLE, "设置"),
-    ("settings.searchPlaceholder", "搜索设置"),
-    ("settings.category.all", "全部设置"),
+    (TAB_TITLE, rove_i18n::zh_cn::SETTINGS_TAB_TITLE),
+    (
+        "settings.searchPlaceholder",
+        rove_i18n::zh_cn::SETTINGS_COMMAND_SEARCH,
+    ),
+    (
+        "settings.category.all",
+        rove_i18n::zh_cn::SETTINGS_CATEGORY_ALL,
+    ),
     (
         "settings.category.roveDescription",
-        "VS Code 会忽略这些项。",
+        rove_i18n::zh_cn::SETTINGS_CATEGORY_ROVE_DESCRIPTION,
     ),
-    ("settings.openJSON", "在 settings.json 中编辑"),
-    ("settings.roveDefault", "Rove 默认值与 VS Code 不同"),
-    ("settings.languageOverrides", "有语言级覆盖，在 JSON 中编辑"),
-    ("settings.reset", "重置为默认值"),
-    ("settings.copyId", "复制设置 ID"),
-    ("settings.copyJson", "复制设置为 JSON"),
-    ("settings.noResults", "没有匹配的设置。"),
+    ("settings.openJSON", rove_i18n::zh_cn::SETTINGS_OPEN_JSON),
+    (
+        "settings.roveDefault",
+        rove_i18n::zh_cn::SETTINGS_ROVE_DEFAULT,
+    ),
+    (
+        "settings.languageOverrides",
+        rove_i18n::zh_cn::SETTINGS_LANGUAGE_OVERRIDES,
+    ),
+    ("settings.reset", rove_i18n::zh_cn::SETTINGS_RESET),
+    ("settings.copyId", rove_i18n::zh_cn::SETTINGS_COPY_ID),
+    ("settings.copyJson", rove_i18n::zh_cn::SETTINGS_COPY_JSON),
+    ("settings.noResults", rove_i18n::zh_cn::SETTINGS_NO_RESULTS),
     (
         "settings.invalidFile",
-        "设置文件第 {line} 行、第 {column} 列有错误。已显示上一份有效设置。",
+        rove_i18n::zh_cn::SETTINGS_INVALID_FILE,
     ),
-    ("settings.apply", "应用"),
-    ("settings.invalidValue", "请输入有效的设置值。"),
-    ("settings.writeFailed", "无法写入设置（{error}）。"),
-    ("settings.unavailable", "无法访问共享设置文件。"),
+    ("settings.apply", rove_i18n::zh_cn::SETTINGS_APPLY),
+    (
+        "settings.invalidValue",
+        rove_i18n::zh_cn::SETTINGS_INVALID_VALUE,
+    ),
+    (
+        "settings.writeFailed",
+        rove_i18n::zh_cn::SETTINGS_WRITE_FAILED,
+    ),
+    (
+        "settings.unavailable",
+        rove_i18n::zh_cn::SETTINGS_UNAVAILABLE,
+    ),
 ];
 
 pub const COLORS: &[&str] = &[

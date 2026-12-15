@@ -38,62 +38,112 @@ pub const KEY_FAILED: &str = "update.failed";
 
 /// (命令 ID, 标题 key, 中文标题)
 pub const COMMANDS: &[(&str, &str, &str)] = &[
-    (CHECK_FOR_UPDATES, "update.command.check", "检查更新"),
+    (
+        CHECK_FOR_UPDATES,
+        "update.command.check",
+        rove_i18n::zh_cn::UPDATE_COMMAND_CHECK,
+    ),
     (
         RESTART_TO_UPDATE,
         "update.command.restart",
-        "重启以更新 Rove",
+        rove_i18n::zh_cn::UPDATE_COMMAND_RESTART,
     ),
 ];
 
 pub const STRINGS: &[(&str, &str)] = &[
     // 「关于」对话框里的那一行（state::UpdateState::string_key）。
-    ("update.label", "更新"),
-    ("update.state.idle", "尚未检查"),
-    ("update.state.disabled", "已关闭（rove.update.mode = none）"),
-    ("update.state.checking", "正在检查…"),
-    ("update.state.upToDate", "已是最新（上次检查 {time}）"),
-    ("update.state.available", "发现新版本 {version}"),
-    ("update.state.downloading", "正在下载 {version}"),
-    ("update.state.ready", "已下载 {version}，重启后安装"),
-    ("update.state.failed", "上次检查失败（{time}）：{reason}"),
+    ("update.label", rove_i18n::zh_cn::UPDATE_LABEL),
+    ("update.state.idle", rove_i18n::zh_cn::UPDATE_STATE_IDLE),
+    (
+        "update.state.disabled",
+        rove_i18n::zh_cn::UPDATE_STATE_DISABLED,
+    ),
+    (
+        "update.state.checking",
+        rove_i18n::zh_cn::UPDATE_STATE_CHECKING,
+    ),
+    (
+        "update.state.upToDate",
+        rove_i18n::zh_cn::UPDATE_STATE_UP_TO_DATE,
+    ),
+    (
+        "update.state.available",
+        rove_i18n::zh_cn::UPDATE_STATE_AVAILABLE,
+    ),
+    (
+        "update.state.downloading",
+        rove_i18n::zh_cn::UPDATE_STATE_DOWNLOADING,
+    ),
+    ("update.state.ready", rove_i18n::zh_cn::UPDATE_STATE_READY),
+    ("update.state.failed", rove_i18n::zh_cn::UPDATE_STATE_FAILED),
     (
         "update.state.installFailed",
-        "{version} 上次安装失败（{time}）：{reason}",
+        rove_i18n::zh_cn::UPDATE_STATE_INSTALL_FAILED,
     ),
     // 提示条与通知。
-    ("update.prompt.restart", "已下载 Rove {version}，重启以更新"),
-    ("update.prompt.available", "发现新版本 Rove {version}"),
+    (
+        "update.prompt.restart",
+        rove_i18n::zh_cn::UPDATE_PROMPT_RESTART,
+    ),
+    (
+        "update.prompt.available",
+        rove_i18n::zh_cn::UPDATE_PROMPT_AVAILABLE,
+    ),
     (
         "update.prompt.required",
-        "发现新版本 Rove {version}，当前版本已不再受支持",
+        rove_i18n::zh_cn::UPDATE_PROMPT_REQUIRED,
     ),
-    ("update.action.restart", "重启"),
-    ("update.action.download", "下载"),
-    ("update.action.later", "稍后"),
-    ("update.action.retry", "重试"),
+    (
+        "update.action.restart",
+        rove_i18n::zh_cn::UPDATE_ACTION_RESTART,
+    ),
+    (
+        "update.action.download",
+        rove_i18n::zh_cn::UPDATE_ACTION_DOWNLOAD,
+    ),
+    ("update.action.later", rove_i18n::zh_cn::UPDATE_ACTION_LATER),
+    ("update.action.retry", rove_i18n::zh_cn::COMMON_RETRY),
     // 命令的即时回执（第 1 级反馈：状态栏临时消息）。
-    ("update.status.checking", "正在检查更新…"),
-    ("update.status.upToDate", "已经是最新版本 {version}"),
-    ("update.status.disabled", "更新已关闭（rove.update.mode）"),
-    ("update.status.downloading", "正在后台下载 {version}…"),
+    (
+        "update.status.checking",
+        rove_i18n::zh_cn::UPDATE_STATUS_CHECKING,
+    ),
+    (
+        "update.status.upToDate",
+        rove_i18n::zh_cn::UPDATE_STATUS_UP_TO_DATE,
+    ),
+    (
+        "update.status.disabled",
+        rove_i18n::zh_cn::UPDATE_STATUS_DISABLED,
+    ),
+    (
+        "update.status.downloading",
+        rove_i18n::zh_cn::UPDATE_STATUS_DOWNLOADING,
+    ),
     (
         "update.status.portable",
-        "便携版不自动更新：发现新版本 {version}，请到发布页下载",
+        rove_i18n::zh_cn::UPDATE_STATUS_PORTABLE,
     ),
-    ("update.status.restarting", "正在保存并重启以安装更新…"),
+    (
+        "update.status.restarting",
+        rove_i18n::zh_cn::UPDATE_STATUS_RESTARTING,
+    ),
     // 通知（第 4 级）：要让用户知道的失败。
-    ("update.notify.failed", "更新失败：{reason}"),
+    (
+        "update.notify.failed",
+        rove_i18n::zh_cn::UPDATE_NOTIFY_FAILED,
+    ),
     (
         "update.notify.installFailed",
-        "Rove {version} 没有安装成功，仍在使用当前版本（{reason}）",
+        rove_i18n::zh_cn::UPDATE_NOTIFY_INSTALL_FAILED,
     ),
 ];
 
 const MENU_ITEMS: &[(&str, i32, &str, &str)] =
     &[("3_help", 5, CHECK_FOR_UPDATES, "update.menu.check")];
 
-const MENU_STRINGS: &[(&str, &str)] = &[("update.menu.check", "检查更新")];
+const MENU_STRINGS: &[(&str, &str)] =
+    &[("update.menu.check", rove_i18n::zh_cn::UPDATE_COMMAND_CHECK)];
 
 pub fn register_commands(registry: &mut CommandRegistry) -> Result<()> {
     for (id, title, _) in COMMANDS {
