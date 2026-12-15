@@ -32,13 +32,19 @@ impl ExplorerView {
             .rounded(px(4.0))
             .shadow_md()
             .on_mouse_down_out(cx.listener(|view, _, _, cx| view.dismiss_file_menu(cx)));
-        let has_items = !self.operation_targets(false, cx).is_empty();
+        let target_count = self.operation_targets(false, cx).len();
+        let has_items = target_count != 0;
+        let file_focus = self.focused_row(cx).is_some_and(|row| !row.expandable);
         let writable = !self.operation_targets(true, cx).is_empty();
         let can_create = self.creation_parent(cx).is_some();
         for &(id, expected) in registry::FILE_CONTEXT_MENU {
             use registry::MenuWhen::*;
             let enabled = match expected {
                 Create => can_create,
+                Item if id == registry::COMPARE_PAIR => file_focus && target_count == 2,
+                Item if matches!(id, registry::SELECT_COMPARE | registry::COMPARE_WITH) => {
+                    file_focus && target_count == 1
+                }
                 Item => has_items,
                 Writable => writable,
                 Recycle => writable && self.files_enable_trash && cfg!(windows),

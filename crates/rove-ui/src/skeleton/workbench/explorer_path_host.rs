@@ -18,7 +18,15 @@ const RELATIVE_SEPARATOR: Key<String> = Key::new("explorer.copyRelativePathSepar
 pub(super) fn handles(id: &str) -> bool {
     matches!(
         id,
-        COPY_PATH | COPY_RELATIVE_PATH | COPY_ACTIVE_PATH | REVEAL_PATH | REVEAL_ACTIVE_PATH
+        registry::COMPARE_SAVED
+            | registry::COMPARE_PAIR
+            | registry::SELECT_COMPARE
+            | registry::COMPARE_WITH
+            | COPY_PATH
+            | COPY_RELATIVE_PATH
+            | COPY_ACTIVE_PATH
+            | REVEAL_PATH
+            | REVEAL_ACTIVE_PATH
     )
 }
 
@@ -56,6 +64,9 @@ impl Workbench {
                 .into_iter()
                 .collect()
         };
+        if self.compare_command(id, &paths, cx) {
+            return;
+        }
         if paths.is_empty() {
             return;
         }

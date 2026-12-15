@@ -144,6 +144,7 @@ mod tail_native_probe;
 mod tail_read;
 mod tail_state;
 // #60：侧边「引用」视图（面板）与 references-view.* 命令。
+mod file_compare;
 mod history_panel;
 #[cfg(test)]
 mod nav_extra_tests;
@@ -355,6 +356,7 @@ pub struct Workbench {
     /// #60：侧边「引用」视图的结果、历史与面板列表（见 `references_host.rs`）。
     references: references_host::References,
     pins: pinned_results::PinnedResults,
+    comparison: file_compare::Panel,
     history_panel: history_panel::Panel,
     reference_lenses: reference_lens_host::ReferenceLenses,
     /// #76：「关于」对话框的状态（见 `about_host.rs`）。
@@ -643,6 +645,7 @@ impl Workbench {
             pending_cursors: None,
             references: Default::default(),
             pins: Default::default(),
+            comparison: Default::default(),
             history_panel: Default::default(),
             reference_lenses: Default::default(),
         };
@@ -1024,6 +1027,7 @@ impl Workbench {
                             cx.notify();
                         }
                         view.quick_files_changed(quick, cx);
+                        view.note_compare_changes(&nav, cx);
                         view.nav_files_changed(&nav, cx);
                         view.apply_explorer_workspace_events(nav, cx);
                     })
@@ -2333,6 +2337,7 @@ impl Render for Workbench {
         // #28：颜色主题 / 打开最近的快速选择。
         let welcome = self.welcome_overlay(cx);
         // #76：「关于」浮层（在最上层，命令面板与欢迎页之上）。
+        let comparison = self.compare_overlay(window, cx);
         let about = self.about_overlay(cx);
         // #302：快速输入、菜单及 tooltip 按实际相交区域裁切。
         self.sync_markdown_overlays(
@@ -2505,6 +2510,7 @@ impl Render for Workbench {
             .children(hover)
             .children(basket_menu)
             .children(welcome)
+            .children(comparison)
     }
 }
 /// 工作台窗口的选项：标题、自绘标题栏（`window.titleBarStyle`），以及按这个工作区上次保存的
