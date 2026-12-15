@@ -779,6 +779,35 @@ impl Workbench {
 
     // ------------------------------------------------------------------ 转到定义 / 声明 / 实现
 
+    pub(super) fn unity_file_target(
+        &self,
+        group: EditorGroupId,
+        secondary: bool,
+        position: Option<Position>,
+        cx: &App,
+    ) -> Option<Target> {
+        use rove_docview::Structure;
+        let doc = self.shown_document(group, secondary)?;
+        let entry = self.structured.documents.get(&doc.id)?;
+        if entry.snapshot.version() != doc.text.version() || entry.resource != doc.resource {
+            return None;
+        }
+        let at = position.or_else(|| {
+            Some(
+                self.group_code(group, secondary)?
+                    .read(cx)
+                    .selection()
+                    .active,
+            )
+        })?;
+        let selection = entry.snapshot.unity_definition(at)?;
+        Some(Target {
+            resource: doc.resource.clone(),
+            range: selection.clone(),
+            selection,
+        })
+    }
+
     fn origin(
         &self,
         group: EditorGroupId,
@@ -818,6 +847,13 @@ impl Workbench {
         peek: bool,
         cx: &mut Context<Self>,
     ) {
+        if matches!(kind, NavKind::Definition) && !peek {
+            if let Some(target) = self.unity_file_target(group, secondary, position, cx) {
+                self.jump(&target, aside, group, None);
+                cx.notify();
+                return;
+            }
+        }
         let link = position.and_then(|pos| self.link_intent(group, secondary, pos, cx));
         let Some(origin) = self.origin(group, secondary, position, cx) else {
             if let Some((source, link)) = link {

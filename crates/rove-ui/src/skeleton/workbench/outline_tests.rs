@@ -745,3 +745,33 @@ fn structured_format_on_save_preserves_utf16_bom_and_existing_line_endings(
     assert!(after.contains("\"中\": 10,\n"), "{after:?}");
     assert!(after.ends_with("]\r}\r\n"), "{after:?}");
 }
+
+#[gpui::test]
+fn unity_outline_f12_and_back_follow_the_local_object(cx: &mut TestAppContext) {
+    let fx = Fixture::new("{}");
+    let source="--- !u!1 &12\nGameObject:\n  m_Name: Hero\n--- !u!4 &21\nTransform:\n  m_GameObject: {fileID: 12}\n  m_Father: {fileID: 0}\n";
+    std::fs::write(fx.folder.path().join("Hero.prefab"), source).unwrap();
+    let (view, cx) = fx.open(cx);
+    let at = pos(5, source.lines().nth(5).unwrap().find("12").unwrap() as u64);
+    open_file(&view, "Hero.prefab", Some(at), cx);
+    assert!(outline_rows(&view, cx).iter().any(|s| s.contains("Hero")));
+    let press = |key: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        refresh(cx);
+        refresh(cx);
+    };
+    refresh(cx);
+    view.read_with(cx, |v, cx| {
+        let selected = v.outline.list.read(cx).widget.selected_ids();
+        let id = crate::outline::structure::node_id(&selected[0]).unwrap();
+        assert_eq!(&*v.structured.nodes[&id.0].symbol.name, "Transform");
+    });
+    let code = view.read_with(cx, |v, _| v.code_view().clone());
+    cx.update(|window, cx| window.focus(&code.focus_handle(cx)));
+    refresh(cx);
+    press("f12", cx);
+    assert_eq!(cursor(&view, cx), pos(0, 10));
+    press("alt-left", cx);
+    assert_eq!(cursor(&view, cx), at);
+}

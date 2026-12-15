@@ -348,7 +348,16 @@ impl Workbench {
                     .snapshot
             } else {
                 let text = document_text(&*document.text, None, &cancel)?;
-                ParsedStructure::parse(language, version, text.into(), limit, &cancel)?
+                let path = match &document.resource {
+                    Resource::Workspace(path) => Some(std::path::Path::new(path.as_str())),
+                    Resource::File(path) => Some(path.as_path()),
+                    _ => None,
+                };
+                if let Some(path) = path.filter(|_| language == StructuredLanguage::Yaml) {
+                    ParsedStructure::parse_asset(path, version, text.into(), limit, &cancel)?
+                } else {
+                    ParsedStructure::parse(language, version, text.into(), limit, &cancel)?
+                }
             };
             Ok::<_, Error>(snapshot)
         });
@@ -753,16 +762,48 @@ impl Workbench {
                 .map(|candidate| (candidate.path.len(), s::item_id(candidate.id)))
                 .collect();
             ancestors.sort_unstable_by_key(|(depth, _)| std::cmp::Reverse(*depth));
-            self.outline.list.update(cx, |list, cx| {
+            let mut reveal_unity = false;
+            // Unity components and descendants occupy separate YAML documents.
+            if let Some(entry) = self
+                .structured
+                .documents
+                .get(&requested.0)
+                .filter(|e| e.snapshot.is_unity())
+            {
+                reveal_unity = true;
+                ancestors.clear();
+                let mut parent = entry.snapshot.unity_parent(node.id);
+                while let Some(id) = parent {
+                    ancestors.push((0, s::item_id(id)));
+                    parent = entry.snapshot.unity_parent(id);
+                }
+            }
+            // Only open the next visible ancestor. On completion the current cursor
+            // is re-evaluated, so a newer selection supersedes the remaining path.
+            let expand = self.outline.list.update(cx, |list, cx| {
                 let item = s::item_id(node.id);
                 if let Some(item) = std::iter::once(item)
                     .chain(ancestors.into_iter().map(|(_, item)| item))
                     .find(|item| list.widget.focus_id(item).is_ok())
                 {
-                    list.widget.select_ids(&[item]);
+                    list.widget.select_ids(std::slice::from_ref(&item));
+                    if reveal_unity
+                        && s::node_id(&item) != Some(node.id)
+                        && list.widget.expand_id(&item, true).unwrap_or(false)
+                    {
+                        list.widget.take_events();
+                        cx.notify();
+                        return Some(item);
+                    }
                 }
                 cx.notify();
+                None
             });
+            if let Some(item) = expand {
+                if let Some(id) = s::node_id(&item) {
+                    self.request_structured_children(requested.0, requested.1, id, item, cx);
+                }
+            }
         }
         cx.notify();
     }
