@@ -159,6 +159,19 @@ fn build_index() -> TestIndex {
     let impl_run = m(&mut t, "Impl.Run", "Run");
     let impl_stop = m(&mut t, "Impl.Stop", "Stop");
     let big = ty(&mut t, "Big", "Big");
+    let caller = m(&mut t, "Big.Use(Game.IShape)", "Use");
+    occurrences(&mut t, caller, shapes, SHAPES_CS, "Use", 0, 1, 0);
+    let site = word(SHAPES_CS, "Draw", 3);
+    use rove_lang_cs::relations::{Usage, UsageRecord};
+    t.usages.insert(
+        (
+            shapes,
+            site.line.0 as u32,
+            site.column.0 as u32,
+            ishape_draw,
+        ),
+        UsageRecord::new(Some(caller), Usage::Invocation).unwrap(),
+    );
     // Shapes.cs 中各单词的出现顺序：IShape ×3（声明、两次基类型），Draw ×4（接口、Circle、Square、调用）。
     occurrences(&mut t, ishape, shapes, SHAPES_CS, "IShape", 0, 1, 3);
     occurrences(&mut t, ishape_draw, shapes, SHAPES_CS, "Draw", 0, 1, 0);
@@ -1123,6 +1136,59 @@ fn type_hierarchy_drills_previews_jumps_and_invalidates(cx: &mut TestAppContext)
         (0, 0, false, true)
     );
     run(reg::SUBTYPES, cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.type_panel_state()),
+        (0, 0, false, true)
+    );
+}
+
+#[gpui::test]
+fn call_hierarchy_previews_drills_and_returns_to_the_static_target(cx: &mut TestAppContext) {
+    use crate::references::registry as reg;
+    let p = Project::new();
+    let (view, cx) = p.open(p.exact(), cx);
+    let run = |id: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|w, cx| view.update(cx, |v, cx| v.references_command(id, w, cx)));
+        cx.run_until_parked();
+        refresh(cx);
+    };
+    let click = |id: &'static str, cx: &mut VisualTestContext| {
+        let at = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center();
+        cx.simulate_click(at, Modifiers::default());
+        refresh(cx);
+    };
+    open_file(&view, "Assets/Shapes.cs", cx);
+    let start = word(SHAPES_CS, "Use", 0);
+    caret(&view, start, cx);
+    run(reg::OUTGOING, cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.type_panel_state()),
+        (1, 1, false, false)
+    );
+    click("type-open-0", cx);
+    assert_eq!(location(&view, cx).1, word(SHAPES_CS, "Draw", 0));
+    press("alt-left", cx);
+    assert_eq!(location(&view, cx).1, start);
+    click("call-jump-0-0", cx);
+    assert_eq!(location(&view, cx).1, word(SHAPES_CS, "Draw", 3));
+    press("alt-left", cx);
+    assert_eq!(location(&view, cx).1, start);
+    click("type-expand-0", cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.type_panel_state()),
+        (2, 0, false, false)
+    );
+    click("type-parent", cx);
+    click("call-preview-0-0", cx);
+    assert_eq!(location(&view, cx).1, word(SHAPES_CS, "Draw", 3));
+    run(reg::INCOMING, cx);
+    click("type-open-0", cx);
+    assert_eq!(location(&view, cx).1, start);
+    view.update(cx, |v, cx| v.attach_semantic(Some(Project::building()), cx));
+    refresh(cx);
     assert_eq!(
         view.read_with(cx, |v, _| v.type_panel_state()),
         (0, 0, false, true)

@@ -92,7 +92,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if reg::is_type_command(id) {
+        if reg::is_type_command(id) || reg::is_call_command(id) {
             self.type_hierarchy_command(id, window, cx);
             return;
         }

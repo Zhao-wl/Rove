@@ -718,6 +718,40 @@ impl CsIndex {
             .unwrap_or_default()
     }
 
+    // Incoming calls use the reverse index. For outgoing calls only decode
+    // positions whose packed caller id matches the expanded method.
+    pub(crate) fn visit_call_candidates(
+        &self,
+        symbol: u32,
+        incoming: bool,
+        cancel: &rove_base::Cancellation,
+        mut visit: impl FnMut(Occurrence, crate::relations::UsageRecord) -> rove_base::Result<()>,
+    ) -> rove_base::Result<()> {
+        let mut emit = |i| {
+            visit(
+                self.occurrence(i).ok_or(rove_base::Error::Stale)?,
+                self.usage_record(i).ok_or(rove_base::Error::Stale)?,
+            )
+        };
+        if incoming {
+            for id in self.symbol_refs(symbol).chunks_exact(self.ref_width) {
+                cancel.check()?;
+                emit(read_reference_id(id, self.ref_width) as usize)?;
+            }
+        } else {
+            let caller = symbol.to_le_bytes();
+            for (i, row) in self.bytes(Section::Usages).chunks_exact(8).enumerate() {
+                if i % 1024 == 0 {
+                    cancel.check()?;
+                }
+                if row[..4] == caller {
+                    emit(i)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn reference_count(&self, symbol: u32) -> usize {
         self.symbol_refs(symbol).len() / self.ref_width
     }

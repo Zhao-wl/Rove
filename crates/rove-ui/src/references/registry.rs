@@ -39,13 +39,19 @@ pub const TREE_RESET_VIEW_LOCATION: &str = "references-view.tree.resetViewLocati
 pub const SUBTYPES: &str = "references-view.showSubtypes";
 pub const SUPERTYPES: &str = "references-view.showSupertypes";
 pub const REMOVE_TYPE: &str = "references-view.removeTypeItem";
+pub const INCOMING: &str = "references-view.showIncomingCalls";
+pub const OUTGOING: &str = "references-view.showOutgoingCalls";
+pub const REMOVE_CALL: &str = "references-view.removeCallItem";
+pub fn is_call_command(id: &str) -> bool {
+    matches!(id, INCOMING | OUTGOING | REMOVE_CALL)
+}
 pub fn is_type_command(id: &str) -> bool {
     matches!(id, SUBTYPES | SUPERTYPES | REMOVE_TYPE)
 }
-/// 类型层级已接入。调用层级由 #453 接入。
+/// 类型与调用层级共用引用面板。
 pub const HIERARCHY: &[(&str, &str, &str)] = &[
     (
-        "references-view.removeCallItem",
+        REMOVE_CALL,
         "references.command.removeCallItem",
         rove_i18n::zh_cn::REFERENCES_COMMAND_REMOVE_CALL_ITEM,
     ),
@@ -55,12 +61,12 @@ pub const HIERARCHY: &[(&str, &str, &str)] = &[
         rove_i18n::zh_cn::REFERENCES_COMMAND_REMOVE_TYPE_ITEM,
     ),
     (
-        "references-view.showIncomingCalls",
+        INCOMING,
         "references.command.showIncomingCalls",
         rove_i18n::zh_cn::REFERENCES_COMMAND_SHOW_INCOMING_CALLS,
     ),
     (
-        "references-view.showOutgoingCalls",
+        OUTGOING,
         "references.command.showOutgoingCalls",
         rove_i18n::zh_cn::REFERENCES_COMMAND_SHOW_OUTGOING_CALLS,
     ),
@@ -185,6 +191,11 @@ pub const STRINGS: &[(&str, &str)] = &[
         "references.title.references",
         rove_i18n::zh_cn::REFERENCES_TITLE_REFERENCES,
     ),
+    ("calls.static", rove_i18n::zh_cn::CALLS_STATIC),
+    ("calls.empty", rove_i18n::zh_cn::CALLS_EMPTY),
+    ("calls.unavailable", rove_i18n::zh_cn::CALLS_UNAVAILABLE),
+    ("calls.recursive", rove_i18n::zh_cn::CALLS_RECURSIVE),
+    ("calls.jump", rove_i18n::zh_cn::CALLS_JUMP),
     ("types.empty", rove_i18n::zh_cn::TYPES_EMPTY),
     ("types.unavailable", rove_i18n::zh_cn::TYPES_UNAVAILABLE),
     (
@@ -279,7 +290,7 @@ pub struct ReferencesAction(pub &'static str);
 pub fn action_for(id: &str) -> Option<Box<dyn Action>> {
     COMMANDS
         .iter()
-        .chain(HIERARCHY.iter().filter(|(cmd, _, _)| is_type_command(cmd)))
+        .chain(HIERARCHY)
         .find(|(cmd, _, _)| *cmd == id)
         .map(|(cmd, _, _)| Box::new(ReferencesAction(cmd)) as Box<dyn Action>)
 }
@@ -362,9 +373,9 @@ mod tests {
         assert_eq!(view.command.as_deref(), Some(VIEW));
     }
 
-    /// 类型层级三条可用，调用层级三条仍隐藏。
+    /// 两种层级的命令都有可执行入口。
     #[test]
-    fn only_type_hierarchy_commands_are_active() {
+    fn all_hierarchy_commands_are_active() {
         assert_eq!(HIERARCHY.len(), 6);
         let mut r = CommandRegistry::default();
         register_commands(&mut r).unwrap();
@@ -373,11 +384,7 @@ mod tests {
         for (id, key, _) in HIERARCHY {
             assert!(r.get(id).is_some(), "{id}");
             assert!(t.get(key).is_some(), "{key}");
-            assert_eq!(
-                action_for(id).is_some(),
-                matches!(*id, SUBTYPES | SUPERTYPES | REMOVE_TYPE),
-                "{id}"
-            );
+            assert!(action_for(id).is_some(), "{id}");
         }
     }
 

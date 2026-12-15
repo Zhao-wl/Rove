@@ -7,6 +7,8 @@ use rove_lang_cs::{query::QueryPoint, router::hierarchy::TypeNode};
 pub(super) struct Hierarchy {
     pub(super) active: bool,
     up: bool,
+    calls: bool,
+    rows: Vec<(usize, Option<usize>)>,
     epoch: u64,
     pending: Option<Cancellation>,
     path: Vec<TypeNode>,
@@ -16,6 +18,14 @@ pub(super) struct Hierarchy {
 }
 
 impl Hierarchy {
+    fn rebuild_rows(&mut self) {
+        self.rows.clear();
+        for (i, child) in self.children.iter().enumerate() {
+            self.rows.push((i, None));
+            self.rows
+                .extend((0..child.calls.len()).map(|k| (i, Some(k))));
+        }
+    }
     pub(super) fn reset(&mut self) {
         if let Some(token) = self.pending.take() {
             token.cancel()
@@ -34,10 +44,14 @@ impl Workbench {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if id == reg::REMOVE_TYPE {
+        if matches!(id, reg::REMOVE_TYPE | reg::REMOVE_CALL) {
             let h = &mut self.references.hierarchy;
+            if h.calls != (id == reg::REMOVE_CALL) {
+                return;
+            }
             if let Some(i) = h.selected.take() {
                 h.children.remove(i);
+                h.rebuild_rows();
             }
             cx.notify();
             return;
@@ -62,7 +76,8 @@ impl Workbench {
             });
         let h = &mut self.references.hierarchy;
         h.active = true;
-        h.up = id == reg::SUPERTYPES;
+        h.calls = reg::is_call_command(id);
+        h.up = matches!(id, reg::SUPERTYPES | reg::INCOMING);
         self.load_types(point, cx);
     }
 
@@ -78,6 +93,8 @@ impl Workbench {
         let epoch = h.epoch;
         let parent = h.path.last().cloned();
         let up = h.up;
+        let calls = h.calls;
+        h.rows.clear();
         h.children.clear();
         h.selected = None;
         h.unavailable = false;
@@ -85,9 +102,18 @@ impl Workbench {
             let node = if let Some(parent) = parent {
                 parent
             } else {
-                router.type_root(&point.ok_or(Error::NotReady)?, &cancel)?
+                let point = point.ok_or(Error::NotReady)?;
+                if calls {
+                    router.call_root(&point, &cancel)?
+                } else {
+                    router.type_root(&point, &cancel)?
+                }
             };
-            let children = router.type_children(&node, up, &cancel)?;
+            let children = if calls {
+                router.call_children(&node, up, &cancel)?
+            } else {
+                router.type_children(&node, up, &cancel)?
+            };
             Ok::<_, Error>((node, children))
         });
         cx.spawn(async move |this, cx| {
@@ -105,6 +131,7 @@ impl Workbench {
                             h.path.push(node)
                         }
                         h.children = children;
+                        h.rebuild_rows();
                     }
                     _ => {
                         h.unavailable = true;
@@ -125,7 +152,10 @@ impl Workbench {
             .last()
             .is_some_and(|node| !router.type_node_current(node))
         {
+            let (calls, up) = (h.calls, h.up);
             h.reset();
+            h.calls = calls;
+            h.up = up;
             h.active = true;
             h.unavailable = true;
         }
@@ -137,7 +167,12 @@ impl Workbench {
         let Some(node) = h.children.get(i) else {
             return;
         };
-        let Some(target) = node.definitions.get(k).cloned() else {
+        let Some(target) = (if h.calls && k > 0 {
+            node.calls.get(k - 1)
+        } else {
+            node.definitions.get(k)
+        })
+        .cloned() else {
             return;
         };
         h.selected = Some(i);
@@ -160,11 +195,55 @@ impl Workbench {
         cx.notify();
     }
 
-    fn type_row(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn type_row(&self, row: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(&(i, site)) = self.references.hierarchy.rows.get(row) else {
+            return div().into_any_element();
+        };
         let Some(node) = self.references.hierarchy.children.get(i) else {
             return div().into_any_element();
         };
         let hover = self.ui_color("list.hoverBackground");
+        if let Some(k) = site {
+            let target = &node.calls[k];
+            let Resource::Workspace(path) = &target.resource else {
+                return div().into_any_element();
+            };
+            let pos = target.selection.start();
+            return div()
+                .id(("call-site", row))
+                .flex()
+                .items_center()
+                .h(px(24. * self.shell.zoom()))
+                .pl_4()
+                .gap_2()
+                .hover(|s| s.bg(hover))
+                .child(
+                    div()
+                        .id(("call-preview", row))
+                        .debug_selector(move || format!("call-preview-{i}-{k}"))
+                        .cursor_pointer()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(format!(
+                            "{}:{}:{}",
+                            path.as_str(),
+                            pos.line.0 + 1,
+                            pos.column.0 + 1
+                        ))
+                        .on_click(cx.listener(move |v, _, _, cx| v.open_type(i, k + 1, true, cx))),
+                )
+                .child(
+                    div()
+                        .id(("call-jump", row))
+                        .debug_selector(move || format!("call-jump-{i}-{k}"))
+                        .cursor_pointer()
+                        .px_1()
+                        .child(self.label("calls.jump", &[]))
+                        .on_click(cx.listener(move |v, _, _, cx| v.open_type(i, k + 1, false, cx))),
+                )
+                .into_any_element();
+        }
         let mut row = div()
             .id(("type-node", i))
             .overflow_x_scroll()
@@ -185,10 +264,13 @@ impl Workbench {
                     .flex_shrink_0()
                     .debug_selector(move || format!("type-expand-{i}"))
                     .cursor_pointer()
-                    .child("›")
+                    .child(if node.recursive { "↻" } else { "›" })
                     .on_click(cx.listener(move |v, _, _, cx| {
                         let h = &mut v.references.hierarchy;
                         if let Some(n) = h.children.get(i).cloned() {
+                            if n.recursive {
+                                return;
+                            }
                             h.path.push(n);
                             v.load_types(None, cx);
                         }
@@ -203,6 +285,13 @@ impl Workbench {
                     .child(node.label.clone())
                     .on_click(cx.listener(move |v, _, _, cx| v.open_type(i, 0, false, cx))),
             );
+        if self.references.hierarchy.calls {
+            row = row.child(format!("({})", node.calls.len()));
+            if node.recursive {
+                row = row.child(self.label("calls.recursive", &[]));
+            }
+            return row.into_any_element();
+        }
         for (k, t) in node.definitions.iter().enumerate() {
             let label = match &t.resource {
                 Resource::Workspace(p) => {
@@ -228,7 +317,13 @@ impl Workbench {
         self.check_types();
         let h = &self.references.hierarchy;
         let title = self.label(
-            if h.up {
+            if h.calls {
+                if h.up {
+                    "references.command.showIncomingCalls"
+                } else {
+                    "references.command.showOutgoingCalls"
+                }
+            } else if h.up {
                 "references.command.showSupertypes"
             } else {
                 "references.command.showSubtypes"
@@ -272,14 +367,30 @@ impl Workbench {
             .flex_col()
             .size_full()
             .text_color(self.ui_color("sideBar.foreground"))
-            .child(header);
+            .child(header)
+            .when(h.calls, |d| {
+                d.child(
+                    div()
+                        .px_2()
+                        .text_color(self.ui_color("descriptionForeground"))
+                        .child(self.label("calls.static", &[])),
+                )
+            });
         if h.unavailable || h.pending.is_some() || h.children.is_empty() {
             let key = if h.pending.is_some() {
                 "references.loading"
             } else if h.unavailable {
-                "types.unavailable"
+                if h.calls {
+                    "calls.unavailable"
+                } else {
+                    "types.unavailable"
+                }
             } else {
-                "types.empty"
+                if h.calls {
+                    "calls.empty"
+                } else {
+                    "types.empty"
+                }
             };
             return panel
                 .child(div().px_2().child(self.label(key, &[])))
@@ -289,7 +400,7 @@ impl Workbench {
             .child(
                 gpui::uniform_list(
                     "type-children",
-                    h.children.len(),
+                    h.rows.len(),
                     cx.processor(|v, range: std::ops::Range<usize>, _, cx| {
                         range.map(|i| v.type_row(i, cx)).collect()
                     }),
