@@ -72,7 +72,15 @@ fn encode_fixture(sections: [&[u8]; SECTION_COUNT]) -> Vec<u8> {
     bytes[..8].copy_from_slice(MAGIC);
     bytes[8..12].copy_from_slice(&VERSION.to_le_bytes());
     bytes[12..16].copy_from_slice(&(SECTION_COUNT as u32).to_le_bytes());
+    let usages = crate::relations::UsageRecord::default()
+        .encode()
+        .repeat(sections[Section::Occurrences as usize].len() / 8);
     for (i, section) in sections.into_iter().enumerate() {
+        let section = if i == Section::Usages as usize && section.is_empty() {
+            usages.as_slice()
+        } else {
+            section
+        };
         let offset = bytes.len().next_multiple_of(8);
         bytes.resize(offset, 0);
         set_u64(&mut bytes, TABLE_OFFSET + i * 16, offset as u64);
@@ -88,6 +96,19 @@ fn encode_fixture(sections: [&[u8]; SECTION_COUNT]) -> Vec<u8> {
     set_u64(&mut bytes, 16, len);
     seal_header(&mut bytes);
     bytes
+}
+
+#[test]
+fn an_extra_usage_without_a_site_is_rejected_even_with_a_valid_header() {
+    let mut bytes = fixture_bytes(b"ab");
+    let at = TABLE_OFFSET + Section::Usages as usize * 16;
+    bytes.extend_from_slice(&crate::relations::UsageRecord::default().encode());
+    let len = bytes.len() as u64;
+    set_u64(&mut bytes, 16, len);
+    set_u64(&mut bytes, at + 8, 1);
+    seal_header(&mut bytes);
+    let err = Fixture::new().open_bytes(&bytes).err().unwrap();
+    assert!(err.to_string().contains("usage count"), "{err}");
 }
 
 #[test]

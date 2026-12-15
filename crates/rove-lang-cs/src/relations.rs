@@ -1,4 +1,4 @@
-//! v4 relation contract (#430). The live v3 reader and CsQueries remain unchanged.
+//! v4 relation contract (#430). Usage rows are joined by occurrence ordinal.
 use crate::index::{Occurrence, Role};
 
 /// A usage record has the same ordinal as its occurrence (including definitions).
@@ -35,7 +35,21 @@ pub struct UsageRecord {
     usage: Usage,
 }
 
+impl Default for UsageRecord {
+    fn default() -> Self {
+        Self {
+            caller: None,
+            usage: Usage::Unknown,
+        }
+    }
+}
+
 impl UsageRecord {
+    pub(crate) fn remap(mut self, map: impl FnOnce(u32) -> u32) -> Self {
+        self.caller = self.caller.map(map);
+        self
+    }
+
     /// u32::MAX is reserved. A method group is not an invocation.
     pub fn new(caller: Option<u32>, usage: Usage) -> Option<Self> {
         if caller.is_some() && (usage != Usage::Invocation || caller == Some(u32::MAX)) {
@@ -98,8 +112,8 @@ impl<'a> BoundUsage<'a> {
     }
 }
 
-/// Required at query entry and before publishing results. v3 still serves
-/// ordinary navigation, but cannot promise a complete list of call sites.
+/// Required at query entry and before publishing results. A v3 index lacks
+/// usage records and requires a rebuild.
 pub fn check_usage_table(
     format: u32,
     occurrences: u32,

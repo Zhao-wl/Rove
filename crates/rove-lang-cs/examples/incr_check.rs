@@ -265,7 +265,11 @@ fn merged(base: &Path, journal: &Path) -> (CsIndex, Option<Overlay>) {
 
 // ───────────── 比较 ─────────────
 
-type FileFacts = (u64, Vec<(u32, u32)>, Vec<(u32, u64, u32, u16, String, u8)>);
+type FileFacts = (
+    u64,
+    Vec<(u32, u32)>,
+    Vec<(u32, u64, u32, u16, String, u8, u32, Option<String>)>,
+);
 type Relations = BTreeSet<(String, String, u32)>;
 
 fn facts(view: &L2View) -> (BTreeMap<String, FileFacts>, Relations) {
@@ -275,9 +279,14 @@ fn facts(view: &L2View) -> (BTreeMap<String, FileFacts>, Relations) {
             continue;
         };
         let mut occs: Vec<_> = view
-            .file_occurrences(f)
+            .file_usages(f)
+            .expect("invalid usage table")
             .into_iter()
-            .map(|o| {
+            .map(|(o, record)| {
+                let bound = record.bind(&o, view.symbol_count()).expect("invalid usage");
+                let caller = bound
+                    .call()
+                    .map(|(id, _)| view.key_text(id).expect("missing caller key"));
                 (
                     o.line,
                     o.col.0,
@@ -285,6 +294,8 @@ fn facts(view: &L2View) -> (BTreeMap<String, FileFacts>, Relations) {
                     o.role,
                     view.key_text(o.symbol).unwrap_or_default(),
                     view.kind(o.symbol).unwrap_or(0),
+                    bound.usage() as u32,
+                    caller,
                 )
             })
             .collect();

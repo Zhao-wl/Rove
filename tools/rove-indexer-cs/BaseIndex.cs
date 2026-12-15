@@ -10,7 +10,7 @@ sealed unsafe class BaseIndex : IDisposable
 {
     const int TableOffset = 96;
     const uint LocalBit = 1u << 31;
-    enum S { StringOffsets, Files, Paths, Symbols, LocalKeys, Occurrences, WideOccurrences, References, RelationsFrom, RelationsTo, Inactive, Signatures, XmlDocs, MetadataViews, Strings, Count }
+    enum S { StringOffsets, Files, Paths, Symbols, LocalKeys, Occurrences, WideOccurrences, References, RelationsFrom, RelationsTo, Inactive, Signatures, XmlDocs, MetadataViews, Strings, Usages, Count }
 
     readonly MemoryMappedFile _file;
     readonly MemoryMappedViewAccessor _view;
@@ -38,6 +38,9 @@ sealed unsafe class BaseIndex : IDisposable
             throw new InvalidDataException($"not a RVCSIDX v{IndexWriter.Version} index: {path}");
         for (int i = 0; i < (int)S.Count; i++)
             _sections[i] = ((long)U64(TableOffset + i * 16), (long)U64(TableOffset + i * 16 + 8));
+        if (CountOf(S.Usages) != OccurrenceCount || Section(S.Usages) < 0 ||
+            OccurrenceCount < 0 || OccurrenceCount > (_length - Section(S.Usages)) / 8)
+            throw new InvalidDataException("Invalid usage section");
         _refWidth = OccurrenceCount <= 1 << 24 ? 3 : 4;
         Identity = IdentityOf(new ReadOnlySpan<byte>(_base, 96));
         int lo = 0, hi = SymbolCount;

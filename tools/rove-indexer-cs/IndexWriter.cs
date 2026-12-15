@@ -11,7 +11,7 @@ namespace Rove.Indexer;
 
 static class IndexWriter
 {
-    public const uint Version = 3;
+    public const uint Version = UsageRecord.FormatVersion;
     const uint None = uint.MaxValue;
     const uint LocalBit = 1u << 31;
     const int TableOffset = 96;
@@ -20,7 +20,7 @@ static class IndexWriter
     enum Section
     {
         StringOffsets, Files, Paths, Symbols, LocalKeys, Occurrences, WideOccurrences,
-        References, RelationsFrom, RelationsTo, Inactive, Signatures, XmlDocs, MetadataViews, Strings, Count,
+        References, RelationsFrom, RelationsTo, Inactive, Signatures, XmlDocs, MetadataViews, Strings, Usages, Count,
     }
 
     public static (long occurrences, long relations, long bytes, long symbols) Write(
@@ -108,6 +108,7 @@ static class IndexWriter
         // 2. 出现位置：文件内排序、打包，同时按符号计数
         long totalOccs = files.Sum(f => (long)f.Occs.Length);
         var occurrences = new ulong[totalOccs];
+        var usages = new ulong[totalOccs];
         var occSym = new int[totalOccs];
         var occDef = new BitArray(checked((int)totalOccs));
         var wide = new List<(uint file, Occ occ)>();
@@ -145,6 +146,9 @@ static class IndexWriter
                 if (def) defCounts[occ.Sym]++;
                 occSym[next] = occ.Sym;
                 occDef[next] = def;
+                var usage = occ.Usage;
+                if (usage.Caller is uint caller) usage = usage with { Caller = (uint)Final((int)caller) };
+                usage.Write(MemoryMarshal.AsBytes(usages.AsSpan(next, 1)));
                 occurrences[next++] = Pack((uint)fi, occ, wide);
             }
             file.Occs = [];
@@ -288,6 +292,8 @@ static class IndexWriter
         w.Write(viewBytes);
         Begin(Section.Strings, strings.Bytes.Length);
         strings.Bytes.WriteTo(fs);
+        Begin(Section.Usages, usages.Length);
+        Bulk<ulong>(usages);
         Align();
 
         long total = fs.Position;

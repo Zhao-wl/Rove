@@ -700,7 +700,12 @@ sealed class Engine : IDisposable
             });
         }
         var knowledge = new FileKnowledge { Hash = bound.Hash };
-        var occs = bound.Occs.Select(o => o with { Sym = Sym(byId[o.Sym]) }).ToArray();
+        var occs = bound.Occs.Select(o => o with
+        {
+            Sym = Sym(byId[o.Sym]),
+            Usage = o.Usage.Caller is uint caller
+                ? o.Usage with { Caller = (uint)Sym(byId[(int)caller]) } : o.Usage,
+        }).ToArray();
         Array.Sort(occs, static (a, b) =>
         {
             int c = a.Line.CompareTo(b.Line);

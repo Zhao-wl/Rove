@@ -309,6 +309,28 @@ fn format_version_change_rebuilds() {
 }
 
 #[test]
+fn v3_without_usages_is_rebuilt() {
+    let p = project(2);
+    let builder = Arc::new(FakeIndexer::default());
+    built(&p, &builder);
+    rewrite_cached(&p, |f| f.format_version = 3);
+    expect_rebuild(&p, &builder, "format version 3");
+}
+
+#[cfg(windows)]
+#[test]
+fn failed_v3_rebuild_never_exposes_a_precise_snapshot() {
+    let p = project(2);
+    let builder = Arc::new(FakeIndexer::default());
+    built(&p, &builder);
+    rewrite_cached(&p, |f| f.format_version = 3);
+    let lifecycle = process_lifecycle(&p, cmd(&["/c", "exit", "3"]));
+    let status = lifecycle.wait_until(WAIT, settled);
+    assert!(matches!(status.state, IndexState::Failed(_)), "{status:?}");
+    assert!(lifecycle.snapshot().is_none());
+}
+
+#[test]
 fn indexer_version_change_rebuilds() {
     let p = project(2);
     let builder = Arc::new(FakeIndexer::default());

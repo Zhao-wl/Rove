@@ -1,4 +1,4 @@
-//! 测试与基准辅助：写出带符号、出现位置、关系与文档的 RVCSIDX v3 索引（格式见
+//! 测试与基准辅助：写出带符号、出现位置、关系与文档的 RVCSIDX v4 索引（格式见
 //! `docs/CS_INDEX_FORMAT.md`），用真实读取端打开。不用于生产路径。
 //!
 //! 文件按给定顺序编号，写出时要求路径已按 UTF-8 字节序排好（与索引进程一致）。
@@ -262,7 +262,10 @@ impl TestIndex {
             }
         };
         let (offsets, payload) = strings.finish();
-        let sections: [(&[u8], usize); 15] = [
+        let usages = crate::relations::UsageRecord::default()
+            .encode()
+            .repeat(packed.len() / 8);
+        let sections: [(&[u8], usize); 16] = [
             (&offsets, 4),
             (&files, 24),
             (&paths, 1),
@@ -278,6 +281,7 @@ impl TestIndex {
             (&docs, 8),
             (&metadata, 1),
             (&payload, 1),
+            (&usages, 8),
         ];
         encode(sections, self.config_hash)
     }
@@ -320,8 +324,8 @@ impl Strings {
     }
 }
 
-fn encode(sections: [(&[u8], usize); 15], config_hash: [u8; 32]) -> Vec<u8> {
-    const HEADER: usize = 96 + 15 * 16;
+fn encode(sections: [(&[u8], usize); 16], config_hash: [u8; 32]) -> Vec<u8> {
+    const HEADER: usize = 96 + 16 * 16;
     let mut out = vec![0u8; HEADER];
     let mut table = Vec::new();
     for (data, size) in sections {
@@ -337,7 +341,7 @@ fn encode(sections: [(&[u8], usize); 15], config_hash: [u8; 32]) -> Vec<u8> {
     let total = out.len() as u64;
     out[..8].copy_from_slice(b"RVCSIDX\0");
     out[8..12].copy_from_slice(&EXPECTED_FORMAT.to_le_bytes());
-    out[12..16].copy_from_slice(&15u32.to_le_bytes());
+    out[12..16].copy_from_slice(&16u32.to_le_bytes());
     out[16..24].copy_from_slice(&total.to_le_bytes());
     for (i, v) in EXPECTED_INDEXER_VERSION.iter().enumerate() {
         out[24 + i * 2..26 + i * 2].copy_from_slice(&v.to_le_bytes());

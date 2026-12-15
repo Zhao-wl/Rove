@@ -1,4 +1,4 @@
-//! 测试辅助：写一份只含文件表的最小 RVCSIDX v3 索引（没有符号与出现位置），供生命周期与界面的
+//! 测试辅助：写一份只含文件表的最小 RVCSIDX v4 索引（没有符号与出现位置），供生命周期与界面的
 //! 测试模拟索引进程的产物。不用于生产路径。
 use super::{
     hash::xxh64,
@@ -34,7 +34,7 @@ impl FixtureIndex {
     }
 
     pub fn bytes(&self) -> Vec<u8> {
-        const HEADER: usize = 96 + 15 * 16;
+        const HEADER: usize = 96 + 16 * 16;
         let mut files = self.files.clone();
         files.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
         let mut paths = Vec::new();
@@ -46,7 +46,7 @@ impl FixtureIndex {
             paths.extend_from_slice(path.as_bytes());
         }
         // 段内容与元素数：0 字符串偏移（1 项）、1 文件、2 路径正文，其余为空。
-        let sections: [(Vec<u8>, usize); 15] = std::array::from_fn(|i| match i {
+        let sections: [(Vec<u8>, usize); 16] = std::array::from_fn(|i| match i {
             0 => (0u32.to_le_bytes().to_vec(), 1),
             1 => (records.clone(), files.len()),
             2 => (paths.clone(), paths.len()),
@@ -67,7 +67,7 @@ impl FixtureIndex {
         let total = out.len() as u64;
         out[..8].copy_from_slice(b"RVCSIDX\0");
         out[8..12].copy_from_slice(&self.format_version.to_le_bytes());
-        out[12..16].copy_from_slice(&15u32.to_le_bytes());
+        out[12..16].copy_from_slice(&16u32.to_le_bytes());
         out[16..24].copy_from_slice(&total.to_le_bytes());
         for (i, v) in self.indexer_version.iter().enumerate() {
             out[24 + i * 2..26 + i * 2].copy_from_slice(&v.to_le_bytes());

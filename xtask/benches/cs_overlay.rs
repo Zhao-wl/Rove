@@ -115,6 +115,7 @@ fn segment(s: &Setup, sequence: u64, file: u32) -> Segment {
             len: 8,
             symbol: id,
             role: if def { 2 } else { 1 },
+            usage: Default::default(),
         });
     }
     seg.files.push(SegFile {

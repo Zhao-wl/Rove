@@ -22,7 +22,7 @@ use std::{
 };
 
 pub const MAGIC: &[u8; 8] = b"RVCSOVL\0";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 const HEADER_LEN: usize = 48;
 
 /// 覆盖层里的符号键。
@@ -51,6 +51,7 @@ pub struct SegOccurrence {
     /// 本段符号表的下标。
     pub symbol: u32,
     pub role: u8,
+    pub usage: crate::relations::UsageRecord,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -181,11 +182,26 @@ impl Segment {
                     len: r.u32()?,
                     symbol: r.u32()?,
                     role: r.u8()?,
+                    usage: Default::default(),
                 };
                 if o.symbol >= n || o.role == 0 || o.role > 7 {
                     return None;
                 }
                 file.occurrences.push(o);
+            }
+            for o in &mut file.occurrences {
+                o.usage = crate::relations::UsageRecord::decode(r.take(8)?.try_into().ok()?)?;
+                o.usage.bind(
+                    &Occurrence {
+                        file: 0,
+                        line: o.line,
+                        col: Utf8Column(o.col.into()),
+                        len: o.len,
+                        symbol: o.symbol,
+                        role: o.role.into(),
+                    },
+                    n,
+                )?;
             }
             for _ in 0..r.count(8)? {
                 file.inactive.push(InactiveLines {
@@ -267,6 +283,9 @@ impl Segment {
                     u32s(&mut w, v);
                 }
                 w.push(o.role);
+            }
+            for o in &f.occurrences {
+                w.extend_from_slice(&o.usage.encode());
             }
             u32s(&mut w, f.inactive.len() as u32);
             for r in &f.inactive {
@@ -369,6 +388,7 @@ struct OvFile {
     hash: u64,
     /// 文件内按 (行, 列) 排序；symbol 是合并后的序号，file 是合并后的文件号。
     occurrences: Vec<Occurrence>,
+    usages: Vec<crate::relations::UsageRecord>,
     inactive: Vec<InactiveLines>,
 }
 
@@ -544,6 +564,7 @@ impl Overlay {
                 deleted: f.deleted,
                 hash: f.hash,
                 occurrences: Vec::new(),
+                usages: Vec::new(),
                 inactive: f.inactive.clone(),
             });
             ov.by_path.insert(f.path.clone(), slot);
@@ -591,26 +612,28 @@ impl Overlay {
                 continue;
             }
             let merged = ov.merged_file(slot);
-            let mut occs: Vec<Occurrence> =
-                Vec::with_capacity(segments[si].files[fi].occurrences.len());
+            let mut occs = Vec::with_capacity(segments[si].files[fi].occurrences.len());
             for o in &segments[si].files[fi].occurrences {
-                occs.push(Occurrence {
-                    file: merged,
-                    line: o.line,
-                    col: Utf8Column(u64::from(o.col)),
-                    symbol: r.symbol(&mut ov, si, o.symbol),
-                    len: o.len,
-                    role: u16::from(o.role),
-                });
+                occs.push((
+                    Occurrence {
+                        file: merged,
+                        line: o.line,
+                        col: Utf8Column(u64::from(o.col)),
+                        symbol: r.symbol(&mut ov, si, o.symbol),
+                        len: o.len,
+                        role: u16::from(o.role),
+                    },
+                    o.usage.remap(|caller| r.symbol(&mut ov, si, caller)),
+                ));
             }
-            occs.sort_unstable_by_key(|o| (o.line, o.col.0, o.role, o.len, o.symbol));
-            for (i, o) in occs.iter().enumerate() {
+            occs.sort_unstable_by_key(|(o, _)| (o.line, o.col.0, o.role, o.len, o.symbol));
+            for (i, (o, _)) in occs.iter().enumerate() {
                 ov.by_symbol
                     .entry(o.symbol)
                     .or_default()
                     .push((merged, i as u32));
             }
-            ov.files[slot].occurrences = occs;
+            (ov.files[slot].occurrences, ov.files[slot].usages) = occs.into_iter().unzip();
         }
         let mut by_symbol = std::mem::take(&mut ov.by_symbol);
         for list in by_symbol.values_mut() {
@@ -789,6 +812,26 @@ impl<'a> L2View<'a> {
             Some(f) => (!f.deleted).then_some(f.path.as_str()),
             None => self.base.file_path(file),
         }
+    }
+
+    /// 同一文件内按出现顺序读取，覆盖文件只使用本次重绑的记录。
+    pub fn file_usages(
+        &self,
+        file: u32,
+    ) -> Option<Vec<(Occurrence, crate::relations::UsageRecord)>> {
+        if let Some(f) = self.file_slot(file) {
+            return Some(
+                f.occurrences
+                    .iter()
+                    .cloned()
+                    .zip(f.usages.iter().copied())
+                    .collect(),
+            );
+        }
+        self.base
+            .file_occurrences(file)
+            .map(|i| Some((self.base.occurrence(i)?, self.base.usage_record(i)?)))
+            .collect()
     }
 
     /// 合并后的文件号上限（基础文件数 + 新文件数）；其中已清空的文件 `file_path` 返回 `None`。

@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 
 namespace Rove.Indexer;
 
-// #430. A parallel table indexed by occurrence ordinal. No changes to the v3 writer.
+// #430. A parallel table indexed by occurrence ordinal.
 enum Usage : uint { Unknown, Read, Write, ReadWrite, Invocation, MethodGroup, Type }
 
 readonly record struct UsageRecord(uint? Caller, Usage Kind)

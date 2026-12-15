@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 compile_error!("RVCSIDX requires a little-endian target");
 
 const MAGIC: &[u8; 8] = b"RVCSIDX\0";
-pub(crate) const VERSION: u32 = 3;
+pub(crate) const VERSION: u32 = crate::relations::USAGE_FORMAT_VERSION;
 const TABLE_OFFSET: usize = 96;
 const NONE: u32 = u32::MAX;
 const LOCAL_BIT: u32 = 1 << 31;
@@ -33,11 +33,12 @@ enum Section {
     XmlDocs,
     MetadataViews,
     Strings,
+    Usages,
 }
 
-const SECTION_COUNT: usize = Section::Strings as usize + 1;
+const SECTION_COUNT: usize = Section::Usages as usize + 1;
 const HEADER_LEN: usize = TABLE_OFFSET + SECTION_COUNT * 16;
-const SECTION_SIZES: [usize; SECTION_COUNT] = [4, 24, 1, 24, 8, 8, 24, 1, 12, 12, 8, 8, 8, 1, 1];
+const SECTION_SIZES: [usize; SECTION_COUNT] = [4, 24, 1, 24, 8, 8, 24, 1, 12, 12, 8, 8, 8, 1, 1, 8];
 
 pub use rove_base::{ByteOffset, Utf8Column};
 
@@ -289,6 +290,9 @@ impl CsIndex {
             return Err(invalid("unexpected data after final section"));
         }
         let occurrence_count = sections[Section::Occurrences as usize].len() / 8;
+        if sections[Section::Usages as usize].len() / 8 != occurrence_count {
+            return Err(invalid("usage count does not match occurrence count"));
+        }
         let ref_width = reference_width(occurrence_count);
         if occurrence_count.checked_mul(ref_width)
             != Some(sections[Section::References as usize].len())
@@ -648,6 +652,17 @@ impl CsIndex {
             len: wide.len,
             role: wide.role as u16,
         })
+    }
+
+    pub fn usage_record(&self, i: usize) -> Option<crate::relations::UsageRecord> {
+        let site = self.occurrence(i)?;
+        let bytes = self
+            .bytes(Section::Usages)
+            .get(i.checked_mul(8)?..)?
+            .first_chunk()?;
+        let row = crate::relations::UsageRecord::decode(*bytes)?;
+        row.bind(&site, self.symbols().len().try_into().ok()?)?;
+        Some(row)
     }
 
     pub fn occurrence(&self, i: usize) -> Option<Occurrence> {

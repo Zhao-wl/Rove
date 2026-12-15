@@ -37,7 +37,7 @@ sealed class ProjectBinder(IndexContext ctx, CSharpCompilation comp,
         var coordinates = treeFiles[tree].coordinates;
         var occs = new List<Occ>();
         long names = 0, unres = 0, cand = 0;
-        void Add(TextSpan span, ISymbol sym, Role role)
+        void Add(TextSpan span, ISymbol sym, Role role, UsageRecord usage = default)
         {
             var symId = GetSym(sym);
             var line = text.Lines.GetLineFromPosition(span.Start);
@@ -48,7 +48,7 @@ sealed class ProjectBinder(IndexContext ctx, CSharpCompilation comp,
                 Col = begin - coordinates.ByteOffset(line.Start),
                 Len = coordinates.ByteOffset(span.End) - begin,
                 Sym = symId,
-                Role = (ushort)role,
+                Role = (ushort)role, Usage = usage,
             });
         }
         void Unresolved(SimpleNameSyntax name)
@@ -81,7 +81,8 @@ sealed class ProjectBinder(IndexContext ctx, CSharpCompilation comp,
                 sym = Symbols.Norm(sym);
                 if (sym is IMethodSymbol { MethodKind: MethodKind.Constructor } ctor) sym = ctor.ContainingType; // new Foo() / [Foo] 计为类型引用
                 if (sym is IErrorTypeSymbol) { Unresolved(name); continue; }
-                Add(name.Identifier.Span, sym, role);
+                Add(name.Identifier.Span, sym, role, role == Role.Ref
+                    ? Classify(name, sym, model) : default);
             }
             else if (Symbols.DeclIdentifier(node) is { } tok && tok.Span.Length > 0)
             {
@@ -133,6 +134,40 @@ sealed class ProjectBinder(IndexContext ctx, CSharpCompilation comp,
         };
         Stats.Add(ref Stats.BindTotal, start);
         return result;
+    }
+
+    UsageRecord Classify(SimpleNameSyntax name, ISymbol symbol, SemanticModel model)
+    {
+        if (symbol is ITypeSymbol) return new(null, Usage.Type);
+        ExpressionSyntax expression = name;
+        if (name.Parent is MemberAccessExpressionSyntax member && member.Name == name) expression = member;
+        if (name.Parent is MemberBindingExpressionSyntax binding) expression = binding;
+        while (expression.Parent is ParenthesizedExpressionSyntax parens) expression = parens;
+        if (symbol is IMethodSymbol)
+        {
+            if (expression.Parent is not InvocationExpressionSyntax call || call.Expression != expression)
+                return new(null, Usage.MethodGroup);
+            if (model.GetSymbolInfo(call).Symbol is not IMethodSymbol target ||
+                !SymbolEqualityComparer.Default.Equals(Symbols.Norm(target), symbol)) return default;
+            var caller = model.GetEnclosingSymbol(name.SpanStart) as IMethodSymbol;
+            return new(caller is null ? null : (uint)GetSym(Symbols.Norm(caller)), Usage.Invocation);
+        }
+        if (symbol is not (IFieldSymbol or ILocalSymbol or IParameterSymbol or IPropertySymbol or IEventSymbol))
+            return default;
+        while (expression.Parent is ArgumentSyntax { Parent: TupleExpressionSyntax tuple }) expression = tuple;
+        var kind = expression.Parent switch
+        {
+            AssignmentExpressionSyntax a when a.Left == expression =>
+                a.IsKind(SyntaxKind.SimpleAssignmentExpression) ? Usage.Write : Usage.ReadWrite,
+            ArgumentSyntax a when a.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) => Usage.Write,
+            ArgumentSyntax a when a.RefKindKeyword.IsKind(SyntaxKind.RefKeyword) => Usage.ReadWrite,
+            PrefixUnaryExpressionSyntax p when p.IsKind(SyntaxKind.PreIncrementExpression)
+                || p.IsKind(SyntaxKind.PreDecrementExpression) => Usage.ReadWrite,
+            PostfixUnaryExpressionSyntax p when p.IsKind(SyntaxKind.PostIncrementExpression)
+                || p.IsKind(SyntaxKind.PostDecrementExpression) => Usage.ReadWrite,
+            _ => Usage.Read,
+        };
+        return new(null, kind);
     }
 
     int GetSym(ISymbol s)
