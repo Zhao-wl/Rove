@@ -36,8 +36,13 @@ pub const REMOVE_REFERENCE_ITEM: &str = "references-view.removeReferenceItem";
 pub const TREE_FOCUS: &str = "references-view.tree.focus";
 pub const TREE_RESET_VIEW_LOCATION: &str = "references-view.tree.resetViewLocation";
 
-/// 调用层级与类型层级（P2）：**只登记命令，行为为空**，并且不出现在命令面板里
-/// （[`action_for`] 不给它们 action，`keys::is_implemented` 据此判定）。
+pub const SUBTYPES: &str = "references-view.showSubtypes";
+pub const SUPERTYPES: &str = "references-view.showSupertypes";
+pub const REMOVE_TYPE: &str = "references-view.removeTypeItem";
+pub fn is_type_command(id: &str) -> bool {
+    matches!(id, SUBTYPES | SUPERTYPES | REMOVE_TYPE)
+}
+/// 类型层级已接入。调用层级由 #453 接入。
 pub const HIERARCHY: &[(&str, &str, &str)] = &[
     (
         "references-view.removeCallItem",
@@ -45,7 +50,7 @@ pub const HIERARCHY: &[(&str, &str, &str)] = &[
         rove_i18n::zh_cn::REFERENCES_COMMAND_REMOVE_CALL_ITEM,
     ),
     (
-        "references-view.removeTypeItem",
+        REMOVE_TYPE,
         "references.command.removeTypeItem",
         rove_i18n::zh_cn::REFERENCES_COMMAND_REMOVE_TYPE_ITEM,
     ),
@@ -60,12 +65,12 @@ pub const HIERARCHY: &[(&str, &str, &str)] = &[
         rove_i18n::zh_cn::REFERENCES_COMMAND_SHOW_OUTGOING_CALLS,
     ),
     (
-        "references-view.showSubtypes",
+        SUBTYPES,
         "references.command.showSubtypes",
         rove_i18n::zh_cn::REFERENCES_COMMAND_SHOW_SUBTYPES,
     ),
     (
-        "references-view.showSupertypes",
+        SUPERTYPES,
         "references.command.showSupertypes",
         rove_i18n::zh_cn::REFERENCES_COMMAND_SHOW_SUPERTYPES,
     ),
@@ -180,6 +185,8 @@ pub const STRINGS: &[(&str, &str)] = &[
         "references.title.references",
         rove_i18n::zh_cn::REFERENCES_TITLE_REFERENCES,
     ),
+    ("types.empty", rove_i18n::zh_cn::TYPES_EMPTY),
+    ("types.unavailable", rove_i18n::zh_cn::TYPES_UNAVAILABLE),
     (
         "references.title.implementations",
         rove_i18n::zh_cn::PEEK_TITLE_IMPLEMENTATIONS,
@@ -264,7 +271,7 @@ pub fn register_contributions(r: &mut ContributionRegistry) -> Result<()> {
 }
 
 /// 本模块命令的 GPUI action；由工作台的引用视图宿主处理，键位服务按 when 解析后分发。
-/// **层级相关的 6 条（[`HIERARCHY`]）不给 action**：它们只登记，不出现在命令面板里。
+/// 层级命令按实现范围提供 action。
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = references, no_json)]
 pub struct ReferencesAction(pub &'static str);
@@ -272,6 +279,7 @@ pub struct ReferencesAction(pub &'static str);
 pub fn action_for(id: &str) -> Option<Box<dyn Action>> {
     COMMANDS
         .iter()
+        .chain(HIERARCHY.iter().filter(|(cmd, _, _)| is_type_command(cmd)))
         .find(|(cmd, _, _)| *cmd == id)
         .map(|(cmd, _, _)| Box::new(ReferencesAction(cmd)) as Box<dyn Action>)
 }
@@ -354,9 +362,9 @@ mod tests {
         assert_eq!(view.command.as_deref(), Some(VIEW));
     }
 
-    /// 层级相关的 6 条只登记：有命令、有标题，但没有 action（因此不出现在命令面板里）。
+    /// 类型层级三条可用，调用层级三条仍隐藏。
     #[test]
-    fn the_six_hierarchy_commands_are_registered_but_not_implemented() {
+    fn only_type_hierarchy_commands_are_active() {
         assert_eq!(HIERARCHY.len(), 6);
         let mut r = CommandRegistry::default();
         register_commands(&mut r).unwrap();
@@ -365,7 +373,11 @@ mod tests {
         for (id, key, _) in HIERARCHY {
             assert!(r.get(id).is_some(), "{id}");
             assert!(t.get(key).is_some(), "{key}");
-            assert!(action_for(id).is_none(), "{id} 不应出现在命令面板里");
+            assert_eq!(
+                action_for(id).is_some(),
+                matches!(*id, SUBTYPES | SUPERTYPES | REMOVE_TYPE),
+                "{id}"
+            );
         }
     }
 

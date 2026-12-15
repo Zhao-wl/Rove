@@ -38,6 +38,7 @@ const ROW_HEIGHT: f32 = 22.0;
 /// 窗口里引用视图的状态。
 #[derive(Default)]
 pub(super) struct References {
+    pub(super) hierarchy: super::type_panel::Hierarchy,
     pub(super) state: ReferencesState,
     /// 当前结果树的数据源（片段按需读入）。
     tree: Option<Arc<ResultsTree>>,
@@ -91,6 +92,22 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if reg::is_type_command(id) {
+            self.type_hierarchy_command(id, window, cx);
+            return;
+        }
+        if self.references.hierarchy.active
+            && !matches!(
+                id,
+                reg::VIEW | reg::TREE_FOCUS | reg::TREE_RESET_VIEW_LOCATION
+            )
+        {
+            self.references.hierarchy.reset();
+            cx.notify();
+            if id == reg::CLEAR {
+                return;
+            }
+        }
         if self.reference_selection() != 0 {
             match id {
                 reg::CLEAR => {
@@ -230,6 +247,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.select_pin(true, 0, cx);
+        self.references.hierarchy.reset();
         self.show_references_panel(cx);
         self.references.epoch += 1;
         self.references.loading = true;
@@ -662,6 +680,9 @@ impl Workbench {
     // ------------------------------------------------------------------ 绘制与每帧
 
     pub(super) fn render_references(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if self.references.hierarchy.active {
+            return self.type_panel(cx);
+        }
         let content = self.reference_content();
         self.with_result_groups(true, content, cx)
     }

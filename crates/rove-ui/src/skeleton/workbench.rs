@@ -2933,3 +2933,5 @@ mod settings_tests;
 #[cfg(test)]
 #[path = "workbench_index_tests.rs"]
 mod index_tests;
+
+mod type_panel;

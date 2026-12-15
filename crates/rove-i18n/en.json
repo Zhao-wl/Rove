@@ -1299,6 +1299,8 @@
   "symbolKind.variable": "Variable",
   "tree.closed": "▸ {name}",
   "tree.open": "▾ {name}",
+  "types.empty": "No more directly related types.",
+  "types.unavailable": "Exact type information is unavailable. Place the caret on a type name and wait for indexing to finish.",
   "update.action.download": "Download",
   "update.action.later": "Later",
   "update.action.restart": "Restart",

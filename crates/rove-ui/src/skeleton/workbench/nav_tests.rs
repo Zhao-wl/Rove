@@ -1072,3 +1072,59 @@ fn open_buffers_are_registered_with_the_router(cx: &mut TestAppContext) {
         .read_with(cx, |v, _| v.cs_buffers().get("Assets/Hero.cs"))
         .is_none());
 }
+
+#[gpui::test]
+fn type_hierarchy_drills_previews_jumps_and_invalidates(cx: &mut TestAppContext) {
+    use crate::references::registry as reg;
+    let p = Project::new();
+    let (view, cx) = p.open(p.exact(), cx);
+    let run = |id: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.update(cx, |v, cx| v.references_command(id, window, cx)));
+        cx.run_until_parked();
+        refresh(cx);
+    };
+    let click = |id: &'static str, cx: &mut VisualTestContext| {
+        let at = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center();
+        cx.simulate_click(at, Modifiers::default());
+        refresh(cx);
+    };
+    open_file(&view, "Assets/Shapes.cs", cx);
+    let start = word(SHAPES_CS, "IShape", 0);
+    caret(&view, start, cx);
+    run(reg::SUBTYPES, cx);
+    assert!(cx.debug_bounds("type-open-1").is_some());
+    click("type-expand-0", cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.type_panel_state()),
+        (2, 0, false, false)
+    );
+    click("type-parent", cx);
+    click("type-open-0", cx);
+    assert_eq!(location(&view, cx).1, word(SHAPES_CS, "Circle", 0));
+    press("alt-left", cx);
+    assert_eq!(location(&view, cx).1, start);
+    click("type-preview-1-0", cx);
+    assert_eq!(location(&view, cx).1, word(SHAPES_CS, "Square", 0));
+    run(reg::REMOVE_TYPE, cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.type_panel_state()),
+        (1, 1, false, false)
+    );
+    run(reg::SUPERTYPES, cx);
+    click("type-open-0", cx);
+    assert_eq!(location(&view, cx).1, start);
+    view.update(cx, |v, cx| v.attach_semantic(Some(Project::building()), cx));
+    refresh(cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.type_panel_state()),
+        (0, 0, false, true)
+    );
+    run(reg::SUBTYPES, cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.type_panel_state()),
+        (0, 0, false, true)
+    );
+}
