@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 pub const EXPLORER: &str = "workbench.view.explorer";
 pub const SEARCH: &str = "workbench.view.search";
+pub const OPEN_EDITORS: &str = "workbench.explorer.openEditorsView";
 pub const FILE_VIEW: &str = "workbench.explorer.fileView";
 pub const PROBLEMS: &str = "workbench.panel.markers";
 pub const STATUS_PROBLEMS: &str = "status.problems";
@@ -47,7 +48,18 @@ pub fn register_contributions(r: &mut ContributionRegistry) -> Result<()> {
             Some("workbench.view.search"),
             CONTAINER_FACTORY,
         ),
-        // 资源管理器的小节顺序：打开的编辑器（P2）0、文件夹 10、大纲 20（UX_SPEC §1.3）。
+        // 资源管理器的小节顺序：打开的编辑器 0、文件夹 10、大纲 20（UX_SPEC §1.3）。
+        (
+            OPEN_EDITORS,
+            "view.openEditors",
+            Placement::Sidebar {
+                container: EXPLORER.into(),
+            },
+            0,
+            None,
+            None,
+            OPEN_EDITORS,
+        ),
         (
             FILE_VIEW,
             "view.folders",
@@ -112,6 +124,16 @@ const COMMANDS: &[(&str, &str, Option<&str>)] = &[
     (
         "workbench.action.toggleSidebarVisibility",
         rove_i18n::zh_cn::COMMAND_WORKBENCH_ACTION_TOGGLE_SIDEBAR_VISIBILITY,
+        Some("view"),
+    ),
+    (
+        "workbench.action.toggleAuxiliaryBar",
+        rove_i18n::zh_cn::V11_COMMAND_WORKBENCH_ACTION_TOGGLEAUXILIARYBAR,
+        Some("view"),
+    ),
+    (
+        "workbench.action.focusAuxiliaryBar",
+        rove_i18n::zh_cn::V11_COMMAND_WORKBENCH_ACTION_FOCUSAUXILIARYBAR,
         Some("view"),
     ),
     (
@@ -632,6 +654,13 @@ const MENU_ITEMS: &[(MenuId, &str, i32, &str, &str)] = &[
         10,
         "workbench.action.toggleSidebarVisibility",
         "menu.toggleSidebar",
+    ),
+    (
+        MenuId::View,
+        "4_appearance",
+        15,
+        "workbench.action.toggleAuxiliaryBar",
+        "menu.toggleAuxiliary",
     ),
     (
         MenuId::View,
@@ -1404,6 +1433,23 @@ const STRINGS: &[(&str, &str)] = &[
     (
         "status.problems.name",
         rove_i18n::zh_cn::COMMAND_WORKBENCH_ACTIONS_VIEW_PROBLEMS,
+    ),
+    (
+        "menu.toggleAuxiliary",
+        rove_i18n::zh_cn::V11_MENU_TOGGLEAUXILIARY,
+    ),
+    (
+        "layout.toggleAuxiliary",
+        rove_i18n::zh_cn::V11_LAYOUT_TOGGLEAUXILIARY,
+    ),
+    ("view.openEditors", rove_i18n::zh_cn::V11_VIEW_OPENEDITORS),
+    (
+        "view.openEditors.group",
+        rove_i18n::zh_cn::V11_VIEW_OPENEDITORS_GROUP,
+    ),
+    (
+        "view.openEditors.preview",
+        rove_i18n::zh_cn::V11_VIEW_OPENEDITORS_PREVIEW,
     ),
     (
         "status.problems.text",

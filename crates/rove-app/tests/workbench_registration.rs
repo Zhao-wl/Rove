@@ -50,7 +50,7 @@ fn outline_registers_a_section_in_the_explorer() {
         .collect();
     sections.sort_by_key(|(_, c)| c.order);
     let ids: Vec<_> = sections.iter().map(|(id, _)| *id).collect();
-    assert_eq!(ids, [catalog::FILE_VIEW, "outline"]);
+    assert_eq!(ids, [catalog::OPEN_EDITORS, catalog::FILE_VIEW, "outline"]);
     // 重复登记被拒绝，不覆盖。
     assert!(views
         .register("outline", contribution(Placement::Panel, 0, "x"))

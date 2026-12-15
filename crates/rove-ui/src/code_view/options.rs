@@ -136,6 +136,15 @@ pub const SETTINGS: &[(&str, DefaultValue)] = &[
     ),
     ("editor.guides.indentation", DefaultValue::Bool(true)),
     ("editor.renderWhitespace", DefaultValue::Str("selection")),
+    (
+        "editor.unicodeHighlight.invisibleCharacters",
+        DefaultValue::Bool(true),
+    ),
+    (
+        "editor.unicodeHighlight.ambiguousCharacters",
+        DefaultValue::Bool(true),
+    ),
+    ("editor.unusualLineTerminators", DefaultValue::Str("prompt")),
     ("editor.largeFileOptimizations", DefaultValue::Bool(true)),
     // #47：编辑交互（制表位、改写模式、自动空白）。
     ("editor.insertSpaces", DefaultValue::Bool(true)),
@@ -412,6 +421,7 @@ pub struct EditorOptions {
     pub sticky_scroll_model: super::sticky::StickyModel,
     /// 水平滚动时粘性行是否跟着横向滚动。
     pub sticky_scroll_with_editor: bool,
+    pub unicode_highlight: rove_syntax::unicode_highlight::Options,
     pub render_whitespace: super::guides::RenderWhitespace,
     pub large_file_optimizations: bool,
     // #47
@@ -908,6 +918,12 @@ impl EditorOptions {
                 &r.str("editor.stickyScroll.defaultModel"),
             ),
             sticky_scroll_with_editor: r.bool("editor.stickyScroll.scrollWithEditor"),
+            unicode_highlight: rove_syntax::unicode_highlight::Options {
+                invisible: r.bool("editor.unicodeHighlight.invisibleCharacters"),
+                ambiguous: r.bool("editor.unicodeHighlight.ambiguousCharacters"),
+                // 只做阅读提示，绝不自动删除行终止符。
+                terminators: r.str("editor.unusualLineTerminators") != "off",
+            },
             render_whitespace: match r.str("editor.renderWhitespace").as_str() {
                 "none" => super::guides::RenderWhitespace::None,
                 "boundary" => super::guides::RenderWhitespace::Boundary,

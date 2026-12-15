@@ -182,6 +182,22 @@ pub const STRINGS: &[(&str, &str)] = &[
         rove_i18n::zh_cn::STATUS_CURSOR_POSITION,
     ),
     (
+        "status.unicode.invisible",
+        rove_i18n::zh_cn::V11_STATUS_UNICODE_INVISIBLE,
+    ),
+    (
+        "status.unicode.bidi",
+        rove_i18n::zh_cn::V11_STATUS_UNICODE_BIDI,
+    ),
+    (
+        "status.unicode.ambiguous",
+        rove_i18n::zh_cn::V11_STATUS_UNICODE_AMBIGUOUS,
+    ),
+    (
+        "status.unicode.terminator",
+        rove_i18n::zh_cn::V11_STATUS_UNICODE_TERMINATOR,
+    ),
+    (
         "status.cursor.positionSelected",
         rove_i18n::zh_cn::STATUS_CURSOR_POSITION_SELECTED,
     ),

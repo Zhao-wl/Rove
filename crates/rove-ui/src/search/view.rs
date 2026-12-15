@@ -195,6 +195,7 @@ pub struct SearchView {
     cancel: Option<Cancellation>,
     /// 上一次真正发起的查询（刷新、限制到文件夹、“包含排除的文件再搜索一次”用）。
     last_query: Option<SearchQuery>,
+    snapshot: bool,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -301,6 +302,7 @@ impl SearchView {
             generation: 0,
             cancel: None,
             last_query: None,
+            snapshot: false,
             _subscriptions: subscriptions,
         }
     }
@@ -327,6 +329,52 @@ impl SearchView {
         self.replace.open = state.replace_open;
         self.replace.preserve_case = state.preserve_case;
         cx.notify();
+    }
+
+    pub(crate) fn completed_query(&self) -> Option<&SearchQuery> {
+        match self.state {
+            State::Done(_) if self.has_results() => self.last_query.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Snapshot result nodes share immutable file data but own independent list state.
+    pub(crate) fn snapshot_from(&mut self, original: &Entity<Self>, cx: &mut Context<Self>) {
+        self.snapshot = true;
+        let source = original.read(cx);
+        let list = source.list.clone();
+        self.results = source.results.clone();
+        self.state = source.state.clone();
+        self.last_query = source.last_query.clone();
+        self.refresh_rows(cx);
+        self.list.update(cx, |target, cx| {
+            let from = &list.read(cx).widget;
+            target.widget.set_focus(from.focus());
+            target
+                .widget
+                .set_selection(from.selection_indices().to_vec());
+            target.widget.set_scroll_top(from.scroll_top());
+            target.widget.take_events();
+        });
+    }
+
+    pub(crate) fn rerun_snapshot(&mut self, query: SearchQuery, cx: &mut Context<Self>) {
+        self.restore_session(
+            SearchSession {
+                query: query.pattern.clone(),
+                includes: query.includes.clone(),
+                excludes: query.excludes.clone(),
+                toggles: Toggles {
+                    regex: query.is_regex,
+                    case_sensitive: query.case_sensitive,
+                    whole_word: query.whole_word,
+                    use_exclude_settings: query.use_exclude_settings,
+                },
+                ..Default::default()
+            },
+            cx,
+        );
+        self.run(query, cx);
     }
 
     pub fn state(&self) -> &State {
@@ -1438,9 +1486,9 @@ impl gpui::Render for SearchView {
             .flex()
             .flex_col()
             .text_color(paint(c.fg))
-            .children(progress)
-            .child(inputs)
-            .children(message)
+            .when(!self.snapshot, |d| {
+                d.children(progress).child(inputs).children(message)
+            })
             .child(list)
     }
 }

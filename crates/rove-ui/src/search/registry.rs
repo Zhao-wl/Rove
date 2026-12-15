@@ -27,6 +27,7 @@ pub const COPY_ALL: &str = "search.action.copyAll";
 pub const RESTRICT_TO_FOLDER: &str = "search.action.restrictSearchToFolder";
 pub const CANCEL: &str = "search.action.cancel";
 pub const CLEAR: &str = "search.action.clearSearchResults";
+pub const PIN: &str = "rove.search.pinResults";
 pub const REFRESH: &str = "search.action.refreshSearchResults";
 pub const COLLAPSE_ALL: &str = "search.action.collapseSearchResults";
 pub const EXPAND_ALL: &str = "search.action.expandSearchResults";
@@ -143,6 +144,11 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         rove_i18n::zh_cn::CODE_VIEW_COMMAND_UNFOLD_ALL,
     ),
     (
+        PIN,
+        "search.command.pinResults",
+        rove_i18n::zh_cn::V11_SEARCH_COMMAND_PINRESULTS,
+    ),
+    (
         FOCUS_FROM_RESULTS,
         "search.command.focusFromResults",
         rove_i18n::zh_cn::SEARCH_COMMAND_FOCUS_FROM_RESULTS,
@@ -230,6 +236,24 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("search.placeholder", rove_i18n::zh_cn::MENU_SEARCH),
     ("search.includes", rove_i18n::zh_cn::SEARCH_INCLUDES),
     ("search.excludes", rove_i18n::zh_cn::SEARCH_EXCLUDES),
+    (
+        "resultGroups.current",
+        rove_i18n::zh_cn::V11_RESULTGROUPS_CURRENT,
+    ),
+    ("resultGroups.pin", rove_i18n::zh_cn::V11_RESULTGROUPS_PIN),
+    (
+        "resultGroups.refresh",
+        rove_i18n::zh_cn::V11_RESULTGROUPS_REFRESH,
+    ),
+    (
+        "resultGroups.close",
+        rove_i18n::zh_cn::V11_RESULTGROUPS_CLOSE,
+    ),
+    (
+        "resultGroups.stale",
+        rove_i18n::zh_cn::V11_RESULTGROUPS_STALE,
+    ),
+    ("resultGroups.group", "{number} · {name}"),
     (
         "search.includes.placeholder",
         rove_i18n::zh_cn::SEARCH_INCLUDES_PLACEHOLDER,

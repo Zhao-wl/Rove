@@ -1,7 +1,7 @@
 use super::*;
 use crate::code_view::{ScrollPosition, Selection};
 use crate::documents::{EditorTabKind, EditorTabState, OpenEvent, OpenTarget};
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use gpui::{TestAppContext, VisualTestContext};
 use rove_base::{Position, TextRange, Utf8Column};
 use std::sync::Mutex;
 
@@ -30,7 +30,7 @@ fn caller_reveals_utf8_selection_and_markdown_uses_source_for_locations(cx: &mut
     let folder = tempfile::tempdir().unwrap();
     std::fs::write(folder.path().join("Readme.md"), "a你好b\n".repeat(300)).unwrap();
     let (view, cx) = window(cx, folder.path().into());
-    cx.simulate_click(point(px(128.0), px(104.0)), Modifiers::default());
+    click_tree_row(cx, 0);
     cx.run_until_parked();
     view.read_with(cx, |v, _| {
         assert!(matches!(
@@ -141,12 +141,12 @@ fn open_preview_keep_split_pin_and_restore_use_the_real_window(cx: &mut TestAppC
             .is_some());
         v.editor.focused
     });
-    cx.simulate_click(point(px(128.0), px(104.0)), Modifiers::default());
+    click_tree_row(cx, 0);
     cx.run_until_parked();
     let discarded = view.read_with(cx, |v, _| {
         Arc::downgrade(&v.editor.find(&resource("A.cs")).unwrap())
     });
-    cx.simulate_click(point(px(128.0), px(128.0)), Modifiers::default());
+    click_tree_row(cx, 1);
     cx.run_until_parked();
     view.read_with(cx, |v, _| {
         assert_eq!(v.editor.active().tabs.len(), 1);
@@ -157,7 +157,7 @@ fn open_preview_keep_split_pin_and_restore_use_the_real_window(cx: &mut TestAppC
         );
     });
     cx.simulate_keystrokes("ctrl-k enter");
-    cx.simulate_click(point(px(128.0), px(152.0)), Modifiers::default());
+    click_tree_row(cx, 2);
     cx.run_until_parked();
     view.read_with(cx, |v, _| {
         assert_eq!(v.editor.active().tabs.len(), 2);
@@ -877,4 +877,42 @@ fn ready_for_a_background_tab_waits_until_its_code_view_shows_the_location(
             "{viewport:?}"
         );
     });
+}
+
+#[gpui::test]
+fn middle_mouse_closes_a_tab_without_starting_a_text_scroll(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("Read.txt"), "read\n".repeat(250)).unwrap();
+    let (view, cx) = window(cx, folder.path().into());
+    view.update(cx, |v, cx| {
+        v.open_documents()
+            .open(
+                resource("Read.txt"),
+                OpenOptions::default(),
+                Cancellation::default(),
+            )
+            .unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let selector = view.read_with(cx, |v, _| {
+        format!(
+            "editor-tab-{}-{}",
+            v.editor.focused.0,
+            v.editor.active().current().unwrap().id
+        )
+    });
+    let at = cx
+        .debug_bounds(Box::leak(selector.into_boxed_str()))
+        .unwrap()
+        .center();
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Middle,
+        position: at,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.editor.active().tabs.is_empty()));
 }

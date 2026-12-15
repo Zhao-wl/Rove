@@ -19,20 +19,28 @@ impl Workbench {
     ) -> Entity<SearchView> {
         let strings: Arc<dyn Strings> = Arc::new(appearance::strings().unwrap());
         let view = cx.new(|cx| SearchView::new(root, settings, theme, strings, cx));
-        cx.subscribe(&view, |this, _, event: &SearchViewEvent, cx| {
-            this.search_event(event, cx)
+        cx.subscribe(&view, |this, sender, event: &SearchViewEvent, cx| {
+            if this.pins.search.active().unwrap_or(&this.search) == &sender {
+                this.search_event(event, cx)
+            }
         })
         .detach();
-        cx.subscribe(&view, |this, _, event: &ReplacementEvent, cx| {
-            this.replacement_event(event, cx);
+        cx.subscribe(&view, |this, sender, event: &ReplacementEvent, cx| {
+            if sender == this.search {
+                this.replacement_event(event, cx);
+            }
         })
         .detach();
         view
     }
 
     /// 搜索视图的小节内容。
-    pub(super) fn render_search(&mut self) -> AnyElement {
-        self.search.clone().into_any_element()
+    pub(super) fn render_search(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let body = match self.pins.search.active() {
+            Some(pin) => pin.clone().into_any_element(),
+            None => self.search.clone().into_any_element(),
+        };
+        self.with_result_groups(false, body, cx)
     }
 
     /// 键位服务分发来的 `search.action.*` / `toggleSearch*`：焦点在编辑器里时（`f4`）也走这里。
@@ -42,7 +50,47 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::search::registry as reg;
         let id = action.0;
+        if id == reg::PIN {
+            self.pin_search(cx);
+            self.focus_result_group(false, window, cx);
+            return;
+        }
+        if let Some(pin) = self.pins.search.active().cloned() {
+            match id {
+                reg::REFRESH => {
+                    self.refresh_pin(false, cx);
+                    self.focus_result_group(false, window, cx);
+                    return;
+                }
+                reg::CLEAR => {
+                    self.close_pin(false, cx);
+                    self.focus_result_group(false, window, cx);
+                    return;
+                }
+                reg::OPEN_RESULT
+                | reg::OPEN_RESULT_TO_SIDE
+                | reg::ADD_CURSORS
+                | reg::NEXT_RESULT
+                | reg::PREVIOUS_RESULT
+                | reg::COPY_MATCH
+                | reg::COPY_PATH
+                | reg::COPY_ALL
+                | reg::COLLAPSE_ALL
+                | reg::EXPAND_ALL => {
+                    pin.update(cx, |s, cx| s.command(id, window, cx));
+                    return;
+                }
+                // 固定快照只读，不能把它的选中范围交给当前查询的替换流程。
+                reg::REMOVE
+                | reg::REPLACE_MATCH
+                | reg::REPLACE_FILE
+                | reg::REPLACE_FOLDER
+                | reg::REPLACE_ALL => return,
+                _ => self.select_pin(false, 0, cx),
+            }
+        }
         if id == crate::search::registry::REPLACE_IN_FILES {
             self.shell.layout.active_container = Some(crate::shell::catalog::SEARCH.into());
             self.shell.layout.sidebar_visible = true;
@@ -56,8 +104,9 @@ impl Workbench {
     pub(super) fn sync_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let visible = self.shell.layout.sidebar_visible
             && self.shell.active_container() == crate::shell::catalog::SEARCH;
-        let has_results = self.search.read(cx).has_results();
-        let replacing = self.search.read(cx).replace_active(cx);
+        let pinned = self.pins.search.active();
+        let has_results = pinned.unwrap_or(&self.search).read(cx).has_results();
+        let replacing = pinned.is_none() && self.search.read(cx).replace_active(cx);
         if let Some(keys) = cx.try_global::<crate::keys::Keys>() {
             let _ = keys
                 .context
@@ -71,6 +120,7 @@ impl Workbench {
             );
         }
         if visible && self.shell.sidebar_focus().is_focused(window) {
+            self.select_pin(false, 0, cx);
             let seed = self.code_view().read(cx).selected_text();
             self.search.update(cx, |search, cx| {
                 if let Some(text) = seed {
@@ -96,6 +146,9 @@ impl Workbench {
 
     pub(super) fn search_theme_changed(&mut self, cx: &mut Context<Self>) {
         let theme = self.theme.clone();
+        for pin in self.pins.search.values() {
+            pin.update(cx, |s, cx| s.set_theme(theme.clone(), cx));
+        }
         self.search.update(cx, |s, cx| s.set_theme(theme, cx));
     }
 

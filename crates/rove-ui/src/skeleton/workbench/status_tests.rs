@@ -1059,3 +1059,47 @@ fn locale_command_switches_an_empty_window_and_preserves_user_files(cx: &mut Tes
         before
     );
 }
+
+#[gpui::test]
+fn unicode_readonly_status_and_settings(cx: &mut TestAppContext) {
+    let path = "Library/PackageCache/com.unity.foo/Runtime/Foo.cs";
+    let source = "// 中文 e\u{301}\t\u{202e}x\u{200b}а\u{2028}\r\n";
+    for enabled in [true, false] {
+        let fx = Fixture::new(if enabled {
+            "{}"
+        } else {
+            r#"{"editor.unicodeHighlight.invisibleCharacters":false,"editor.unicodeHighlight.ambiguousCharacters":false,"editor.unusualLineTerminators":"off"}"#
+        });
+        fx.file(path, source);
+        let (view, cx) = fx.open(cx);
+        open_file(&view, cx, path);
+        assert_eq!(text_of(&view, cx, ids::READ_ONLY), "只读");
+        let code = view.read_with(cx, |v, _| v.code_view().clone());
+        for (ch, expected) in [
+            ('中', ""),
+            ('e', ""),
+            ('\t', ""),
+            ('\u{202e}', "双向控制字符 U+202E"),
+            ('\u{200b}', "不可见字符 U+200B"),
+            ('а', "易混淆字符 U+0430"),
+            ('\u{2028}', "异常行终止符 U+2028"),
+        ] {
+            let col = source.find(ch).unwrap() as u64;
+            code.update(cx, |c, cx| {
+                c.set_selection(
+                    crate::code_view::Selection::caret(crate::code_view::selection::pos(0, col)),
+                    None,
+                    cx,
+                )
+            });
+            refresh(cx);
+            let text = text_of(&view, cx, ids::CURSOR);
+            if enabled && !expected.is_empty() {
+                assert!(text.contains(expected), "{ch:?}: {text}");
+            } else {
+                assert!(!text.contains("U+"), "{ch:?}: {text}");
+            }
+        }
+        assert_eq!(std::fs::read(fx.path(path)).unwrap(), source.as_bytes());
+    }
+}

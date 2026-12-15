@@ -812,3 +812,54 @@ fn empty_line_table_does_not_panic_during_analysis_or_refresh() {
         Err(Error::OutOfBounds)
     ));
 }
+
+#[test]
+fn recovered_markup_and_malformed_sequence_keep_precise_source_ranges() {
+    let service = TreeSitterSyntax::default();
+    for (language, text, part, scope) in [
+        (
+            "xml",
+            r#"<Node Поле="abc"/>"#,
+            "Поле",
+            "entity.other.attribute-name.xml",
+        ),
+        (
+            "xml",
+            r#"<Node Поле="abc"/>"#,
+            r#""abc""#,
+            "string.quoted.double.xml",
+        ),
+        (
+            "markdown",
+            "<pre><code>text</code></pre>",
+            "code",
+            "entity.name.tag.html",
+        ),
+        ("markdown", "math $x$", "x", "meta.embedded.math.markdown"),
+        (
+            "yaml",
+            "- key: 1\n- key: 2\n invalid: 3",
+            "-",
+            "meta.block.sequence.yaml",
+        ),
+    ] {
+        let update = parse(&service, language, text, 1);
+        let tokens = update.snapshot.tokens(Line(0)).unwrap();
+        let start = text.find(part).unwrap() as u64;
+        let end = start + part.len() as u64;
+        for pos in start..end {
+            assert!(
+                tokens.iter().any(|t| t.range.start().0 <= pos
+                    && t.range.end().0 > pos
+                    && t.scopes.iter().any(|s| s.as_ref() == scope)),
+                "{text} {part} {tokens:?}"
+            );
+        }
+        if part == "x" {
+            assert!(tokens
+                .iter()
+                .all(|t| !t.scopes.iter().any(|s| s.as_ref() == scope)
+                    || (t.range.start().0 == start && t.range.end().0 == end)));
+        }
+    }
+}

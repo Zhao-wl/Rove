@@ -104,6 +104,14 @@ const STRINGS: &[(&str, &str)] = &[
         rove_i18n::zh_cn::INDEX_TOOLTIP_CHECKING,
     ),
     (
+        "index.status.missingProjects",
+        rove_i18n::zh_cn::V11_INDEX_STATUS_MISSINGPROJECTS,
+    ),
+    (
+        "index.hint.missingProjects",
+        rove_i18n::zh_cn::V11_INDEX_HINT_MISSINGPROJECTS,
+    ),
+    (
         "index.tooltip.notInstalled",
         rove_i18n::zh_cn::INDEX_TOOLTIP_NOT_INSTALLED,
     ),
@@ -358,6 +366,10 @@ pub fn status_entry(
     let info = &status.info;
     let (text, mut tooltip) = match &status.state {
         IndexState::NoCSharp => return None,
+        IndexState::MissingProjectFiles => (
+            s(strings, "index.status.missingProjects", &[]),
+            s(strings, "index.hint.missingProjects", &[]),
+        ),
         IndexState::Checking => (
             s(strings, "index.status.checking", &[]),
             s(strings, "index.tooltip.checking", &[]),
@@ -479,6 +491,9 @@ pub fn details_lines(status: &IndexStatus, strings: &dyn Strings, now_ms: u64) -
     lines.push(icons::strip_icons(&entry.text).trim().to_owned());
     let info = &status.info;
     match &status.state {
+        IndexState::MissingProjectFiles => {
+            lines.push(s(strings, "index.hint.missingProjects", &[]))
+        }
         IndexState::NotInstalled => {
             lines.push(s(strings, "index.hint.install", &[]));
             lines.extend(

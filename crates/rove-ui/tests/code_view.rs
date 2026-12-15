@@ -1706,3 +1706,101 @@ fn shared_shape_for_tab_and_spaces_keeps_per_line_boundaries(cx: &mut TestAppCon
         );
     }
 }
+
+fn middle(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Middle,
+        position: at,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_event(MouseUpEvent {
+        button: MouseButton::Middle,
+        position: at,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    });
+    cx.run_until_parked();
+}
+
+fn auto_move(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_event(MouseMoveEvent {
+        position: at,
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    });
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(48));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn middle_scroll_obeys_boundaries_selection_escape_and_focus(cx: &mut TestAppContext) {
+    for scale in [1., 1.25, 1.5, 2.] {
+        let (view, cx) = open(
+            cx,
+            &format!("{}\n", "a".repeat(400)).repeat(160),
+            vec![
+                ("editor.wordWrap", Value::String("off".into())),
+                ("editor.cursorBlinking", Value::String("solid".into())),
+            ],
+        );
+        cx.simulate_scale_factor_change(scale);
+        settle(cx);
+        let selection = Selection::new(pos(0, 2), pos(0, 6));
+        view.update(cx, |v, cx| v.set_selection(selection, None, cx));
+        settle(cx);
+        let at = mid(&view, cx, pos(5, 12));
+        let down = at + point(px(72.), px(64.));
+        middle(cx, at);
+        auto_move(cx, at - point(px(36.), px(32.)));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.scroll_position()),
+            ScrollPosition::default()
+        );
+        auto_move(cx, down);
+        let moved = view.read_with(cx, |v, _| v.scroll_position());
+        assert!(moved.x > 0. && moved.top > 0., "{scale}: {moved:?}");
+        cx.simulate_keystrokes("escape");
+        auto_move(cx, down);
+        assert_eq!(view.read_with(cx, |v, _| v.scroll_position()), moved);
+        assert_eq!(view.read_with(cx, |v, _| v.selection()), selection);
+        middle(cx, at);
+        auto_move(cx, down);
+        middle(cx, at);
+        let stopped = view.read_with(cx, |v, _| v.scroll_position());
+        assert!(stopped.top > moved.top);
+        auto_move(cx, down);
+        assert_eq!(view.read_with(cx, |v, _| v.scroll_position()), stopped);
+        middle(cx, at);
+        auto_move(cx, down);
+        cx.update(|window, _| window.blur());
+        cx.run_until_parked();
+        let blurred = view.read_with(cx, |v, _| v.scroll_position());
+        auto_move(cx, down);
+        assert_eq!(view.read_with(cx, |v, _| v.scroll_position()), blurred);
+    }
+}
+
+#[gpui::test]
+fn middle_scroll_wrap_keeps_the_left_edge_and_stops_on_left_click(cx: &mut TestAppContext) {
+    let (view, cx) = open(
+        cx,
+        &"word ".repeat(5000),
+        vec![("editor.wordWrap", Value::String("on".into()))],
+    );
+    let at = mid(&view, cx, pos(0, 10));
+    let down = at + point(px(80.), px(90.));
+    middle(cx, at);
+    auto_move(cx, down);
+    let moved = view.read_with(cx, |v, _| v.scroll_position());
+    assert!(moved.top > 0.);
+    assert_eq!(moved.x, 0.);
+    let selection = view.read_with(cx, |v, _| v.selection());
+    cx.simulate_click(down, Modifiers::default());
+    auto_move(cx, down);
+    assert_eq!(view.read_with(cx, |v, _| v.scroll_position()), moved);
+    assert_eq!(view.read_with(cx, |v, _| v.selection()), selection);
+}

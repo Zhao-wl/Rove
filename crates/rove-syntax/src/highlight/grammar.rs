@@ -1,4 +1,6 @@
 use super::source::Source;
+#[path = "markup.rs"]
+mod markup;
 use rove_base::{Cancellation, Error, Result};
 use std::{
     collections::BTreeMap,
@@ -528,10 +530,64 @@ impl Highlighter<'_, '_> {
                 if span.is_empty() {
                     continue;
                 }
+                if matches!(
+                    grammar,
+                    Grammar::Xml | Grammar::Markdown | Grammar::MarkdownInline
+                ) {
+                    let name = highlights.query.capture_names()[c.index as usize];
+                    if matches!(name, "_xml_attribute" | "_html_tags") {
+                        if span.len() <= 64 * 1024 {
+                            let text = self.source.text(span.clone());
+                            markup::recover(name, &text, |range, scopes| {
+                                let start = span.start + range.start;
+                                let end = span.start + range.end;
+                                if end <= scan.start || start >= scan.end {
+                                    return;
+                                }
+                                if !included.is_empty()
+                                    && !included
+                                        .get(included.partition_point(|r| r.end_byte <= start))
+                                        .is_some_and(|r| r.start_byte <= start && r.end_byte >= end)
+                                {
+                                    return;
+                                }
+                                output.push(Capture {
+                                    start,
+                                    end,
+                                    priority: (depth, m.pattern_index, index),
+                                    scopes,
+                                });
+                            });
+                        }
+                        continue;
+                    }
+                }
                 let Some((pattern, scopes)) =
                     highlights.capture_scope(m.pattern_index, c.index, self.source, &span)
                 else {
                     continue;
+                };
+                let span = if grammar == Grammar::MarkdownInline
+                    && scopes
+                        .first()
+                        .is_some_and(|s| s.as_ref() == "meta.embedded.math.markdown")
+                {
+                    let (Some(first), Some(last)) = (
+                        c.node.named_child(0),
+                        c.node
+                            .named_child(c.node.named_child_count().saturating_sub(1)),
+                    ) else {
+                        continue;
+                    };
+                    if first.kind() != "latex_span_delimiter"
+                        || last.kind() != "latex_span_delimiter"
+                        || first.end_byte() >= last.start_byte()
+                    {
+                        continue;
+                    }
+                    first.end_byte()..last.start_byte()
+                } else {
+                    span
                 };
                 let include_indent = scopes.first().is_some_and(|scope| match grammar {
                     Grammar::Csharp => scope.starts_with("comment.line"),

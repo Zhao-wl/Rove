@@ -30,6 +30,7 @@ pub const COPY_ALL: &str = "references-view.copyAll";
 pub const COPY_PATH: &str = "references-view.copyPath";
 pub const PICK_FROM_HISTORY: &str = "references-view.pickFromHistory";
 pub const REFIND: &str = "references-view.refind";
+pub const PIN: &str = "rove.references.pinResults";
 pub const REFRESH: &str = "references-view.refresh";
 pub const REMOVE_REFERENCE_ITEM: &str = "references-view.removeReferenceItem";
 pub const TREE_FOCUS: &str = "references-view.tree.focus";
@@ -136,6 +137,11 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         REFRESH,
         "references.command.refresh",
         rove_i18n::zh_cn::REFERENCES_COMMAND_REFRESH,
+    ),
+    (
+        PIN,
+        "references.command.pinResults",
+        rove_i18n::zh_cn::V11_REFERENCES_COMMAND_PINRESULTS,
     ),
     (
         REMOVE_REFERENCE_ITEM,

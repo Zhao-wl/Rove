@@ -113,6 +113,7 @@ pub fn parse_id(id: &ItemId) -> Option<Target> {
 }
 
 /// 可变的结果集（UI 线程持有）。
+#[derive(Clone)]
 pub struct Results {
     files: Vec<Arc<FileNode>>,
     sort: SortOrder,
