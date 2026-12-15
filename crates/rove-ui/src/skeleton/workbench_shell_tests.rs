@@ -1163,3 +1163,128 @@ fn zen_honors_the_user_keybinding(cx: &mut TestAppContext) {
         .read_with(cx, |view, _| view.shell.zen_context())
         .is_some());
 }
+
+#[gpui::test]
+fn auxiliary_outline_toggles_drags_and_restores_without_moving_the_editor(cx: &mut TestAppContext) {
+    let folder = csharp_folder();
+    let storage = tempfile::tempdir().unwrap();
+    let store = LayoutStore::with_base(Some(storage.path().into()), folder.path());
+    let other = LayoutStore::with_base(Some(storage.path().into()), storage.path());
+    {
+        let (view, cx) = open_workbench(cx, folder.path(), store.clone());
+        cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+        redraw(cx);
+        assert!(cx.debug_bounds("auxiliary").is_none());
+        open_first_file(cx);
+        let code = view.read_with(cx, |v, _| v.code_view().clone());
+        let pos = rove_base::Position {
+            line: Line(0),
+            column: rove_base::Utf8Column(7),
+        };
+        let click = code.update(cx, |v, _| v.point_for_position(pos).unwrap());
+        cx.simulate_click(click, Modifiers::default());
+        cx.simulate_keystrokes("shift-right");
+        let selection = code.read_with(cx, |v, _| v.selection());
+        assert_ne!(selection.anchor, selection.active);
+        cx.simulate_keystrokes("ctrl-alt-b");
+        redraw(cx);
+        let aux = cx
+            .debug_bounds("auxiliary")
+            .expect("Ctrl+Alt+B 应显示独立大纲");
+        let primary = cx.debug_bounds("sidebar").unwrap();
+        assert!(aux.left() > primary.right());
+        let sash = cx.debug_bounds("sash-auxiliary").unwrap().center();
+        let dest = point(sash.x - px(40.), sash.y);
+        cx.simulate_mouse_down(sash, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(dest, Some(MouseButton::Left), Modifiers::default());
+        cx.simulate_mouse_up(dest, MouseButton::Left, Modifiers::default());
+        redraw(cx);
+        assert_eq!(
+            cx.debug_bounds("auxiliary").unwrap().size.width,
+            aux.size.width + px(40.)
+        );
+        assert_eq!(
+            cx.debug_bounds("sidebar").unwrap().size.width,
+            primary.size.width
+        );
+        let before_close = cx.debug_bounds("shell-editor-area").unwrap().size.width;
+        cx.simulate_keystrokes("ctrl-0 f6");
+        assert_eq!(part(&view, cx), Part::Auxiliary);
+        cx.simulate_keystrokes("ctrl-alt-b");
+        redraw(cx);
+        // GPUI's Frame::clear retains debug_bounds for absent selectors.
+        // Verify the reclaimed editor geometry, not last frame's auxiliary rect.
+        view.read_with(cx, |v, _| assert!(!v.shell.layout.auxiliary_visible));
+        assert_eq!(
+            cx.debug_bounds("shell-editor-area").unwrap().size.width,
+            before_close + px(340.)
+        );
+        assert_eq!(part(&view, cx), Part::Editor);
+        assert_eq!(code.read_with(cx, |v, _| v.selection()), selection);
+        cx.simulate_keystrokes("ctrl-alt-b");
+        redraw(cx);
+        view.update(cx, |v, _| v.shell.save_now());
+    }
+    assert!(!other.load().auxiliary_visible);
+    let (_view, cx) = open_workbench(cx, folder.path(), store);
+    cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    redraw(cx);
+    assert_eq!(cx.debug_bounds("auxiliary").unwrap().size.width, px(340.));
+}
+
+#[gpui::test]
+fn auxiliary_outline_survives_split_scale_narrow_window_and_zen(cx: &mut TestAppContext) {
+    let folder = csharp_folder();
+    let (view, cx) = open_workbench(cx, folder.path(), LayoutStore::disabled());
+    cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    redraw(cx);
+    open_first_file(cx);
+    view.update(cx, |v, cx| {
+        v.editor.split(Direction::Right).unwrap();
+        cx.notify();
+    });
+    cx.update(|window, app| {
+        view.update(app, |v, cx| {
+            run_command(v, "workbench.action.toggleSidebarPosition", window, cx);
+            run_command(v, "workbench.action.focusAuxiliaryBar", window, cx);
+        })
+    });
+    redraw(cx);
+    assert_eq!(part(&view, cx), Part::Auxiliary);
+    for scale in [1., 1.25, 1.5, 2.] {
+        cx.simulate_scale_factor_change(scale);
+        redraw(cx);
+        let aux = cx.debug_bounds("auxiliary").unwrap();
+        let main = cx.debug_bounds("sidebar").unwrap();
+        assert!(aux.right() < main.left());
+        assert_eq!(aux.size.width, px(300.));
+        cx.simulate_keystrokes("ctrl-p");
+        redraw(cx);
+        let overlay = cx.debug_bounds("quick-input").unwrap();
+        let viewport = cx.update(|window, _| window.viewport_size());
+        assert!((overlay.center().x - viewport.width * 0.5).abs() < px(2.));
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+    }
+    cx.simulate_resize(gpui::size(px(600.), px(500.)));
+    redraw(cx);
+    assert!(cx
+        .update(|w, app| view.read(app).shell.auxiliary_width(w))
+        .is_none());
+    assert!(cx.debug_bounds("shell-editor-area").unwrap().left() <= px(2.));
+    view.read_with(cx, |v, _| assert!(v.shell.layout.auxiliary_visible));
+    cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    redraw(cx);
+    let expanded = cx.debug_bounds("shell-editor-area").unwrap();
+    assert!(expanded.left() >= px(300.));
+    cx.simulate_keystrokes("ctrl-k z");
+    redraw(cx);
+    assert!(cx
+        .update(|w, app| view.read(app).shell.auxiliary_width(w))
+        .is_none());
+    assert!(cx.debug_bounds("shell-editor-area").unwrap().size.width > expanded.size.width);
+    cx.simulate_keystrokes("ctrl-k z");
+    redraw(cx);
+    assert_eq!(cx.debug_bounds("shell-editor-area").unwrap(), expanded);
+    view.read_with(cx, |v, _| assert_eq!(v.editor.groups.len(), 2));
+}
