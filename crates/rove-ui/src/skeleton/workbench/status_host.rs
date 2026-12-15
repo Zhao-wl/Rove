@@ -74,6 +74,7 @@ struct Snapshot {
     document: DocumentId,
     version: Version,
     cursor: Position,
+    unicode: Option<(char, rove_syntax::unicode_highlight::Kind)>,
     selection: Option<TextRange>,
     indent: Indentation,
     language: Arc<str>,
@@ -170,6 +171,7 @@ impl Workbench {
         Some(Snapshot {
             document: document.id,
             version: document.text.version(),
+            unicode: self.code_view().read(cx).unicode_at(cursor),
             cursor,
             selection,
             indent: self.indentation_of(&document),
@@ -208,8 +210,22 @@ impl Workbench {
         }) {
             entry.tooltip = Some(self.label(crate::follow_tail::READONLY_REASON, &[]));
         }
+        let mut cursor_entry = model::cursor_entry(strings, &cursors);
+        if let Some((ch, kind)) = snapshot.unicode {
+            use rove_syntax::unicode_highlight::Kind;
+            let key = match kind {
+                Kind::Terminator => "status.unicode.terminator",
+                Kind::Invisible => "status.unicode.invisible",
+                Kind::Ambiguous => "status.unicode.ambiguous",
+                Kind::Bidi => "status.unicode.bidi",
+            };
+            cursor_entry.text.push_str(" · ");
+            cursor_entry
+                .text
+                .push_str(&self.label(key, &[("code", format!("U+{:04X}", ch as u32))]));
+        }
         let entries = [
-            (ids::CURSOR, Some(model::cursor_entry(strings, &cursors))),
+            (ids::CURSOR, Some(cursor_entry)),
             (
                 ids::INDENT,
                 Some(model::indent_entry(strings, snapshot.indent)),
