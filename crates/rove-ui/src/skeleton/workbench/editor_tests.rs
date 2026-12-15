@@ -878,3 +878,41 @@ fn ready_for_a_background_tab_waits_until_its_code_view_shows_the_location(
         );
     });
 }
+
+#[gpui::test]
+fn middle_mouse_closes_a_tab_without_starting_a_text_scroll(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("Read.txt"), "read\n".repeat(250)).unwrap();
+    let (view, cx) = window(cx, folder.path().into());
+    view.update(cx, |v, cx| {
+        v.open_documents()
+            .open(
+                resource("Read.txt"),
+                OpenOptions::default(),
+                Cancellation::default(),
+            )
+            .unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let selector = view.read_with(cx, |v, _| {
+        format!(
+            "editor-tab-{}-{}",
+            v.editor.focused.0,
+            v.editor.active().current().unwrap().id
+        )
+    });
+    let at = cx
+        .debug_bounds(Box::leak(selector.into_boxed_str()))
+        .unwrap()
+        .center();
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Middle,
+        position: at,
+        modifiers: gpui::Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.editor.active().tabs.is_empty()));
+}

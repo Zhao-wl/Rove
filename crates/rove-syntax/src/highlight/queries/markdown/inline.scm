@@ -17,3 +17,5 @@
 ; Rove 没有 TeX 语法，只给出同样的外层 scope，内部的 TeX 命令不再细分。
 (latex_block) @markup.math.inline.markdown @meta.embedded.math.markdown
 (latex_block (latex_span_delimiter) @punctuation.definition.math.markdown)
+
+(html_tag) @_html_tags

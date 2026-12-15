@@ -20,3 +20,6 @@
 "DOCTYPE" @keyword.other.doctype.xml
 "ENTITY" @keyword.other.entity.xml
 ["<?" "?>" "<!" "<" ">" "</" "/>"] @punctuation.definition.tag.xml
+
+; 仅在开始标签或自闭合标签内，尝试恢复完整的非 ASCII 属性。
+[(STag (ERROR) @_xml_attribute) (EmptyElemTag (ERROR) @_xml_attribute)]

@@ -165,6 +165,7 @@ pub const FEATURE_COLORS: &[&str] = &[
     "editorIndentGuide.background5",
     "editorIndentGuide.background6",
     "editorWhitespace.foreground",
+    "editorUnicodeHighlight.border",
     // #47：输入法组合串的下边框。
     "editor.compositionBorder",
     // #52：主光标与次光标（默认都派生自 `editorCursor.*`）。
@@ -308,6 +309,7 @@ pub struct Palette {
     /// #57：`editorBracketHighlight.foreground1`–`foreground6` 与未配对括号的颜色。
     pub bracket_pairs: super::bracket_pairs::BracketColors,
     pub whitespace: Option<Color>,
+    pub unicode_border: Option<Color>,
     /// #47：`editor.compositionBorder`（输入法组合串下方的线）。
     pub composition_border: Option<Color>,
     /// #52：主光标（`editorMultiCursor.primary.*`，默认派生自 `editorCursor.*`）。
@@ -444,6 +446,7 @@ impl Palette {
                 std::array::from_fn(|i| opaque(get(keys[i])).or(first))
             },
             whitespace: get("editorWhitespace.foreground"),
+            unicode_border: get("editorUnicodeHighlight.border"),
             composition_border: get("editor.compositionBorder"),
             multi_cursor_primary: get("editorMultiCursor.primary.foreground")
                 .unwrap_or_else(|| get("editorCursor.foreground").unwrap_or(foreground)),

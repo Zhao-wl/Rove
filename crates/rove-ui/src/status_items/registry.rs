@@ -152,6 +152,10 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("status.language.name", "编辑器语言模式"),
     ("status.readOnly.name", "文件状态"),
     // 光标位置。
+    ("status.unicode.invisible", "不可见字符 {code}"),
+    ("status.unicode.bidi", "双向控制字符 {code}"),
+    ("status.unicode.ambiguous", "易混淆字符 {code}"),
+    ("status.unicode.terminator", "异常行终止符 {code}"),
     ("status.cursor.position", "行 {line}，列 {column}"),
     (
         "status.cursor.positionSelected",
