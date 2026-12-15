@@ -1119,7 +1119,11 @@ impl ExplorerView {
             registry::REFRESH_FILES | registry::DELETE_FILE | registry::MOVE_TO_TRASH => {
                 cx.emit(ExplorerEvent::Command(Arc::from(id)));
             }
-            registry::COPY_PATH
+            registry::SELECT_COMPARE
+            | registry::COMPARE_WITH
+            | registry::COMPARE_PAIR
+            | registry::COMPARE_SAVED
+            | registry::COPY_PATH
             | registry::COPY_RELATIVE_PATH
             | registry::COPY_ACTIVE_PATH
             | registry::REVEAL_PATH

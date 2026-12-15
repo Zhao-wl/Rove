@@ -24,6 +24,10 @@ pub const SHOW_ACTIVE_FILE: &str = "workbench.files.action.showActiveFileInExplo
 /// 空状态按钮执行的命令（对话框由 #28 / #16 提供）。
 pub const OPEN_FOLDER: &str = "workbench.action.files.openFolder";
 
+pub const SELECT_COMPARE: &str = "selectForCompare";
+pub const COMPARE_WITH: &str = "compareFiles";
+pub const COMPARE_PAIR: &str = "compareSelected";
+pub const COMPARE_SAVED: &str = "workbench.files.action.compareWithSaved";
 pub const COPY_PATH: &str = "copyFilePath";
 pub const COPY_RELATIVE_PATH: &str = "copyRelativeFilePath";
 pub const COPY_ACTIVE_PATH: &str = "workbench.action.files.copyPathOfActiveFile";
@@ -84,6 +88,9 @@ pub const FILE_CONTEXT_MENU: &[(&str, MenuWhen)] = &[
     (CUT_FILES, MenuWhen::Writable),
     #[cfg(windows)]
     (PASTE_FILES, MenuWhen::Create),
+    (SELECT_COMPARE, MenuWhen::Item),
+    (COMPARE_WITH, MenuWhen::Item),
+    (COMPARE_PAIR, MenuWhen::Item),
     (COPY_PATH, MenuWhen::Item),
     (COPY_RELATIVE_PATH, MenuWhen::Item),
     (REVEAL_PATH, MenuWhen::Item),
@@ -170,6 +177,26 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         REFRESH_FILES,
         "explorer.command.refresh",
         rove_i18n::zh_cn::EXPLORER_COMMAND_REFRESH,
+    ),
+    (
+        SELECT_COMPARE,
+        "compare.selectForCompare",
+        rove_i18n::zh_cn::FILE_COMPARE_SELECT_COMPARE,
+    ),
+    (
+        COMPARE_WITH,
+        "compare.compareFiles",
+        rove_i18n::zh_cn::FILE_COMPARE_COMPARE_WITH,
+    ),
+    (
+        COMPARE_PAIR,
+        "compare.compareSelected",
+        rove_i18n::zh_cn::FILE_COMPARE_COMPARE_PAIR,
+    ),
+    (
+        COMPARE_SAVED,
+        "compare.workbench.files.action.compareWithSaved",
+        rove_i18n::zh_cn::FILE_COMPARE_COMPARE_SAVED,
     ),
     (
         COPY_PATH,
@@ -453,6 +480,22 @@ pub const STRINGS: &[(&str, &str)] = &[
         "explorer.git.modified",
         rove_i18n::zh_cn::EXPLORER_GIT_MODIFIED,
     ),
+    ("compare.loading", rove_i18n::zh_cn::FILE_COMPARE_LOADING),
+    ("compare.pick", rove_i18n::zh_cn::FILE_COMPARE_PICK),
+    ("compare.chosen", rove_i18n::zh_cn::FILE_COMPARE_CHOSEN),
+    ("compare.saved", rove_i18n::zh_cn::FILE_COMPARE_SAVED),
+    ("compare.current", rove_i18n::zh_cn::FILE_COMPARE_CURRENT),
+    ("compare.dirty", rove_i18n::zh_cn::FILE_COMPARE_DIRTY),
+    ("compare.failed", rove_i18n::zh_cn::FILE_COMPARE_FAILED),
+    ("compare.large", rove_i18n::zh_cn::FILE_COMPARE_LARGE),
+    ("compare.previous", rove_i18n::zh_cn::FILE_COMPARE_PREVIOUS),
+    ("compare.next", rove_i18n::zh_cn::FILE_COMPARE_NEXT),
+    ("compare.refresh", rove_i18n::zh_cn::FILE_COMPARE_REFRESH),
+    ("compare.close", rove_i18n::zh_cn::FILE_COMPARE_CLOSE),
+    ("compare.changed", rove_i18n::zh_cn::FILE_COMPARE_CHANGED),
+    ("compare.same", rove_i18n::zh_cn::FILE_COMPARE_SAME),
+    ("compare.coarse", rove_i18n::zh_cn::FILE_COMPARE_COARSE),
+    ("compare.readonly", rove_i18n::zh_cn::FILE_COMPARE_READONLY),
     ("explorer.git.staged", rove_i18n::zh_cn::EXPLORER_GIT_STAGED),
     (
         "explorer.git.stagedAndModified",
