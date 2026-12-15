@@ -316,6 +316,7 @@ impl Workbench {
         };
         let edited = &notice.0;
         if let Resource::Workspace(path) = &document.resource {
+            self.bookmark_edit(path, edited, cx);
             self.basket_text_edited(path, edited, cx);
         }
         if let Some(edit) = edited.combined() {

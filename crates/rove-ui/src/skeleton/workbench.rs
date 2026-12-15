@@ -144,6 +144,7 @@ mod tail_native_probe;
 mod tail_read;
 mod tail_state;
 // #60：侧边「引用」视图（面板）与 references-view.* 命令。
+mod history_panel;
 #[cfg(test)]
 mod nav_extra_tests;
 mod references_host;
@@ -193,6 +194,7 @@ mod basket_menu;
 #[cfg(test)]
 mod basket_tests;
 mod basket_view;
+mod bookmarks;
 mod link_host;
 mod startup_probe;
 // 代码视图（#19）的字号与行高来自 editor.fontSize / editor.lineHeight，
@@ -273,6 +275,7 @@ pub struct Workbench {
     editor: EditorService,
     root: PathBuf,
     basket: basket_host::WindowBasket,
+    bookmarks: bookmarks::Bookmarks,
     views: BTreeMap<EditorGroupId, GroupViews>,
     /// The group whose code view last received keyboard focus from the editor area.
     focus_group: Option<EditorGroupId>,
@@ -352,6 +355,7 @@ pub struct Workbench {
     /// #60：侧边「引用」视图的结果、历史与面板列表（见 `references_host.rs`）。
     references: references_host::References,
     pins: pinned_results::PinnedResults,
+    history_panel: history_panel::Panel,
     reference_lenses: reference_lens_host::ReferenceLenses,
     /// #76：「关于」对话框的状态（见 `about_host.rs`）。
     about: about_host::About,
@@ -506,6 +510,7 @@ impl Workbench {
                 .detach();
         };
         let find_history = store.find_history_path();
+        let bookmarks = bookmarks::Bookmarks::new(&store, &root, cx);
         // #28：空窗口（没有打开文件夹）。
         let has_folder = !root.as_os_str().is_empty();
         let store_for_welcome = store.clone();
@@ -579,6 +584,7 @@ impl Workbench {
             ),
             root: root.clone(),
             basket: basket_host::WindowBasket::new(&root),
+            bookmarks,
             views: BTreeMap::new(),
             focus_group: None,
             tab_drop: None,
@@ -637,6 +643,7 @@ impl Workbench {
             pending_cursors: None,
             references: Default::default(),
             pins: Default::default(),
+            history_panel: Default::default(),
             reference_lenses: Default::default(),
         };
         // #24：快速打开、命令面板与转到行已实现：菜单与命令中心据此显示。
@@ -667,6 +674,7 @@ impl Workbench {
         view.shell
             .mark_implemented(crate::status_items::registry::CHANGE_EOL);
         // #60：引用视图的命令（层级相关的 6 条只登记，不标记为已实现）。
+        view.shell.mark_implemented(crate::navigation_history::VIEW);
         for (id, _, _) in crate::references::registry::COMMANDS {
             view.shell.mark_implemented(*id);
         }
@@ -1108,7 +1116,7 @@ impl Workbench {
             self.status_command(id, &invocation.args, cx);
             return;
         }
-        if self.basket_command(id, cx) {
+        if self.bookmark_command(id, cx) || self.basket_command(id, cx) {
             return;
         }
         if id == crate::image_preview::registry::TOGGLE_ZOOM {
@@ -2053,8 +2061,9 @@ impl Workbench {
 }
 
 /// 骨架装配的工厂：视图容器与状态栏条目由工作台通用绘制，文件夹小节是骨架文件树，问题面板是空状态。
-const KNOWN_FACTORIES: [&str; 12] = [
+const KNOWN_FACTORIES: [&str; 14] = [
     crate::shell::catalog::OPEN_EDITORS,
+    crate::shell::catalog::BOOKMARKS,
     CONTAINER_FACTORY,
     STATUS_FACTORY,
     FILE_VIEW,
@@ -2066,6 +2075,7 @@ const KNOWN_FACTORIES: [&str; 12] = [
     crate::markdown::registry::TITLE_FACTORY,
     // #60：面板里的「引用」视图。
     crate::references::registry::VIEW,
+    crate::navigation_history::VIEW,
     crate::context_basket::registry::SECTION,
     crate::follow_tail::TITLE_FACTORY,
 ];
@@ -2108,12 +2118,14 @@ impl ShellHost for Workbench {
         match factory_key {
             crate::shell::catalog::OPEN_EDITORS => Some(self.render_open_editors(cx)),
             FILE_VIEW => Some(self.render_file_tree(cx)),
+            crate::shell::catalog::BOOKMARKS => Some(self.render_bookmarks(cx)),
             crate::context_basket::registry::SECTION => Some(self.render_basket(window, cx)),
             PROBLEMS => Some(self.render_structured_problems(cx)),
             crate::index_status::DETAILS_VIEW => Some(self.render_index_details(cx)),
             crate::outline::registry::OUTLINE_VIEW => Some(self.render_outline(cx)),
             search_host::SEARCH_FACTORY => Some(self.render_search(cx)),
             crate::references::registry::VIEW => Some(self.render_references(cx)),
+            crate::navigation_history::VIEW => Some(self.render_history_panel(window, cx)),
             _ => None,
         }
     }
@@ -2271,6 +2283,7 @@ impl Render for Workbench {
         // #60：引用视图的两个上下文键。
         self.sync_references(cx);
         self.sync_basket_editor_focus(window, cx);
+        self.track_bookmark_focus(window, cx);
         if self.focus_group != Some(self.editor.focused) {
             let moved = self.focus_group.is_some();
             self.focus_group = Some(self.editor.focused);
@@ -2454,6 +2467,11 @@ impl Render for Workbench {
             .on_action(cx.listener(
                 |v, a: &crate::settings_ui::registry::SettingsAction, window, cx| {
                     v.settings_command(a.0, window, cx)
+                },
+            ))
+            .on_action(cx.listener(
+                |v, _: &crate::navigation_history::ShowNavigationHistory, _, cx| {
+                    v.show_history_panel(cx)
                 },
             ))
             // #60：引用视图命令。

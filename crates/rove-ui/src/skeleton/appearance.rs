@@ -104,6 +104,7 @@ pub fn strings() -> Result<StringTable> {
     crate::status_items::registry::register_strings(&mut t)?;
     // #60：引用视图的命令标题、标题模板与空状态。
     crate::references::registry::register_strings(&mut t)?;
+    crate::navigation_history::register_strings(&mut t)?;
     // #60：转到工作区中的符号的命令标题、占位符与近似说明。
     crate::workspace_symbols::register_strings(&mut t)?;
     // #76：「关于」对话框。
@@ -181,6 +182,7 @@ pub fn contributions() -> Result<ContributionRegistry> {
     crate::large_file::registry::register_contributions(&mut r)?;
     // #60：面板里的「引用」视图（与「问题」并列，UX_SPEC §1.4）。
     crate::references::registry::register_contributions(&mut r)?;
+    crate::navigation_history::register_contributions(&mut r)?;
     crate::image_preview::registry::register_contributions(&mut r)?;
     crate::follow_tail::register_contributions(&mut r)?;
     Ok(r)

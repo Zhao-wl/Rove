@@ -229,12 +229,14 @@ struct Location {
 
 #[derive(Default)]
 struct History {
+    revision: u64,
     entries: Vec<Location>,
     index: usize,
 }
 
 impl History {
     fn push(&mut self, location: Location) {
+        self.revision = self.revision.wrapping_add(1);
         self.entries.truncate(self.index + 1);
         if self.entries.last() == Some(&location) {
             return;
@@ -768,6 +770,7 @@ impl EditorService {
                 remap(resource);
             }
         }
+        self.history.revision = self.history.revision.wrapping_add(1);
         for location in &mut self.history.entries {
             remap(&mut location.resource);
         }
@@ -1069,6 +1072,29 @@ impl EditorService {
             cursor: tab.view.cursor,
             selection: tab.view.selection.clone(),
         })
+    }
+
+    pub(crate) fn navigation_stamp(&self) -> (u64, usize) {
+        (self.history.revision, self.history.index)
+    }
+    pub(crate) fn navigation_entries(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (usize, &Resource, Position)> {
+        self.history
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| (i, &entry.resource, entry.cursor))
+    }
+    /// Replay the saved group, selection and position without truncating the forward stack.
+    pub(crate) fn replay_navigation(&mut self, revision: u64, index: usize) {
+        if self.history.revision != revision {
+            return;
+        }
+        if let Some(location) = self.history.entries.get(index).cloned() {
+            self.history.index = index;
+            self.open_location(location);
+        }
     }
 
     pub(crate) fn can_back(&self) -> bool {

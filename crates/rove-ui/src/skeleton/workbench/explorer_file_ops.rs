@@ -285,6 +285,7 @@ impl Workbench {
         self.follow_workspace_events(&events);
         self.note_disk_events(&events, cx);
         self.refresh_workspace_images(&events, cx);
+        self.bookmark_events(&events, cx);
         self.basket_workspace_files_changed(&events, cx);
         if self.editor.settings.close_on_delete {
             let mut changed = false;

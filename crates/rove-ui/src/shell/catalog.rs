@@ -18,6 +18,7 @@ pub const EXPLORER: &str = "workbench.view.explorer";
 pub const SEARCH: &str = "workbench.view.search";
 pub const OPEN_EDITORS: &str = "workbench.explorer.openEditorsView";
 pub const FILE_VIEW: &str = "workbench.explorer.fileView";
+pub const BOOKMARKS: &str = "rove.view.bookmarks";
 pub const PROBLEMS: &str = "workbench.panel.markers";
 pub const STATUS_PROBLEMS: &str = "status.problems";
 pub const STATUS_NOTIFICATIONS: &str = "status.notifications";
@@ -79,6 +80,15 @@ pub fn register_contributions(r: &mut ContributionRegistry) -> Result<()> {
             Some("warning"),
             Some("workbench.actions.view.problems"),
             PROBLEMS,
+        ),
+        (
+            BOOKMARKS,
+            "bookmarks.title",
+            Placement::Panel,
+            40,
+            None,
+            Some("rove.bookmarks.show"),
+            BOOKMARKS,
         ),
         (
             STATUS_PROBLEMS,
@@ -270,6 +280,26 @@ const COMMANDS: &[(&str, &str, Option<&str>)] = &[
         "notifications.hideList",
         rove_i18n::zh_cn::COMMAND_NOTIFICATIONS_HIDE_LIST,
         Some("notifications"),
+    ),
+    (
+        "rove.bookmarks.toggle",
+        rove_i18n::zh_cn::V11_COMMAND_ROVE_BOOKMARKS_TOGGLE,
+        Some("view"),
+    ),
+    (
+        "rove.bookmarks.next",
+        rove_i18n::zh_cn::V11_COMMAND_ROVE_BOOKMARKS_NEXT,
+        Some("view"),
+    ),
+    (
+        "rove.bookmarks.previous",
+        rove_i18n::zh_cn::V11_COMMAND_ROVE_BOOKMARKS_PREVIOUS,
+        Some("view"),
+    ),
+    (
+        "rove.bookmarks.show",
+        rove_i18n::zh_cn::V11_COMMAND_ROVE_BOOKMARKS_SHOW,
+        Some("view"),
     ),
     (
         "notifications.toggleList",
@@ -1451,6 +1481,37 @@ const STRINGS: &[(&str, &str)] = &[
         "view.openEditors.preview",
         rove_i18n::zh_cn::V11_VIEW_OPENEDITORS_PREVIEW,
     ),
+    ("bookmarks.title", rove_i18n::zh_cn::V11_BOOKMARKS_TITLE),
+    ("bookmarks.loading", rove_i18n::zh_cn::V11_BOOKMARKS_LOADING),
+    (
+        "bookmarks.noTarget",
+        rove_i18n::zh_cn::V11_BOOKMARKS_NOTARGET,
+    ),
+    ("bookmarks.added", rove_i18n::zh_cn::V11_BOOKMARKS_ADDED),
+    ("bookmarks.removed", rove_i18n::zh_cn::V11_BOOKMARKS_REMOVED),
+    ("bookmarks.group", rove_i18n::zh_cn::V11_BOOKMARKS_GROUP),
+    ("bookmarks.default", rove_i18n::zh_cn::V11_BOOKMARKS_DEFAULT),
+    ("bookmarks.toggle", rove_i18n::zh_cn::V11_BOOKMARKS_TOGGLE),
+    ("bookmarks.assign", rove_i18n::zh_cn::V11_BOOKMARKS_ASSIGN),
+    ("bookmarks.remove", rove_i18n::zh_cn::V11_BOOKMARKS_REMOVE),
+    ("bookmarks.next", rove_i18n::zh_cn::V11_BOOKMARKS_NEXT),
+    (
+        "bookmarks.previous",
+        rove_i18n::zh_cn::V11_BOOKMARKS_PREVIOUS,
+    ),
+    ("bookmarks.empty", rove_i18n::zh_cn::V11_BOOKMARKS_EMPTY),
+    ("bookmarks.missing", rove_i18n::zh_cn::V11_BOOKMARKS_MISSING),
+    (
+        "bookmarks.detached",
+        rove_i18n::zh_cn::V11_BOOKMARKS_DETACHED,
+    ),
+    ("bookmarks.moved", rove_i18n::zh_cn::V11_BOOKMARKS_MOVED),
+    (
+        "bookmarks.location",
+        rove_i18n::zh_cn::V11_BOOKMARKS_LOCATION,
+    ),
+    ("bookmarks.noFile", rove_i18n::zh_cn::V11_BOOKMARKS_NOFILE),
+    ("bookmarks.failed", rove_i18n::zh_cn::V11_BOOKMARKS_FAILED),
     (
         "status.problems.text",
         "$(error) {errors}  $(warning) {warnings}",

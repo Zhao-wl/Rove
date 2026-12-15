@@ -74,4 +74,5 @@ mod file_icons;
 pub(crate) mod context_basket;
 pub(crate) mod follow_tail;
 // #71: graphical editor for the shared user settings.
+mod navigation_history;
 pub mod settings_ui;
