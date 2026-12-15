@@ -224,6 +224,75 @@ struct DiskDiff {
     marks: Ranges,
 }
 
+fn head_blob_id(
+    repo: &git2::Repository,
+    path: &Path,
+    head: Option<git2::Oid>,
+) -> Option<git2::Oid> {
+    head.and_then(|id| repo.find_commit(id).ok())
+        .and_then(|commit| commit.tree().ok())
+        .and_then(|tree| tree.get_path(path).ok())
+        .filter(|entry| entry.kind() == Some(git2::ObjectType::Blob))
+        .map(|entry| entry.id())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum HeadError {
+    Outside,
+    NoHead,
+    Untracked,
+    Missing,
+    Large,
+    Binary,
+    Read,
+}
+
+/// Read one tracked blob directly from HEAD. No status walk, checkout or filters.
+pub(crate) fn read_head(root: &Path, disk: &Path, limit: usize) -> Result<Vec<u8>, HeadError> {
+    use HeadError::*;
+    let relative = disk.strip_prefix(root).map_err(|_| Outside)?;
+    let rel = WorkspacePath::new(&relative.to_str().ok_or(Outside)?.replace('\\', "/"))
+        .map_err(|_| Outside)?;
+    if relative
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case(".gitignore"))
+    {
+        return Err(Outside);
+    }
+    let (repo, prefix) = workspace_repository(root).map_err(|_| Outside)?;
+    let path = prefix.join(rel.as_str());
+    let head = repo
+        .head()
+        .map_err(|e| {
+            if e.code() == git2::ErrorCode::UnbornBranch {
+                NoHead
+            } else {
+                Read
+            }
+        })?
+        .target()
+        .ok_or(NoHead)?;
+    if repo.index().map_err(|_| Read)?.get_path(&path, 0).is_none() {
+        return Err(Untracked);
+    }
+    let id = head_blob_id(&repo, &path, Some(head)).ok_or(Missing)?;
+    let (size, kind) = repo
+        .odb()
+        .and_then(|odb| odb.read_header(id))
+        .map_err(|_| Read)?;
+    if kind != git2::ObjectType::Blob {
+        return Err(Missing);
+    }
+    if size > limit {
+        return Err(Large);
+    }
+    let blob = repo.find_blob(id).map_err(|_| Read)?;
+    if blob.is_binary() {
+        return Err(Binary);
+    }
+    Ok(blob.content().to_vec())
+}
+
 fn read_disk_diff(
     repo: &git2::Repository,
     path: &Path,
@@ -232,12 +301,7 @@ fn read_disk_diff(
     index: Option<git2::Oid>,
     options: &LoadOptions<'_>,
 ) -> Option<DiskDiff> {
-    let head = head
-        .and_then(|id| repo.find_commit(id).ok())
-        .and_then(|commit| commit.tree().ok())
-        .and_then(|tree| tree.get_path(path).ok())
-        .filter(|entry| entry.kind() == Some(git2::ObjectType::Blob))
-        .map(|entry| entry.id());
+    let head = head_blob_id(repo, path, head);
     // The same file size class as the editor bounds the read if the file grows on disk.
     let limit = rove_buffer::size::LARGE_FILE_BYTES;
     let file = File::open(disk).ok()?;

@@ -19,6 +19,7 @@ pub(super) fn handles(id: &str) -> bool {
     matches!(
         id,
         registry::COMPARE_SAVED
+            | registry::COMPARE_HEAD
             | registry::COMPARE_PAIR
             | registry::SELECT_COMPARE
             | registry::COMPARE_WITH

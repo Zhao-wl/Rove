@@ -27,6 +27,7 @@ pub const OPEN_FOLDER: &str = "workbench.action.files.openFolder";
 pub const SELECT_COMPARE: &str = "selectForCompare";
 pub const COMPARE_WITH: &str = "compareFiles";
 pub const COMPARE_PAIR: &str = "compareSelected";
+pub const COMPARE_HEAD: &str = "git.openChange";
 pub const COMPARE_SAVED: &str = "workbench.files.action.compareWithSaved";
 pub const COPY_PATH: &str = "copyFilePath";
 pub const COPY_RELATIVE_PATH: &str = "copyRelativeFilePath";
@@ -192,6 +193,11 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         COMPARE_PAIR,
         "compare.compareSelected",
         rove_i18n::zh_cn::FILE_COMPARE_COMPARE_PAIR,
+    ),
+    (
+        COMPARE_HEAD,
+        "compare.git.openChange",
+        rove_i18n::zh_cn::FILE_COMPARE_HEAD_COMMAND,
     ),
     (
         COMPARE_SAVED,
@@ -483,6 +489,21 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("compare.loading", rove_i18n::zh_cn::FILE_COMPARE_LOADING),
     ("compare.pick", rove_i18n::zh_cn::FILE_COMPARE_PICK),
     ("compare.chosen", rove_i18n::zh_cn::FILE_COMPARE_CHOSEN),
+    ("compare.head", rove_i18n::zh_cn::FILE_COMPARE_HEAD),
+    ("compare.outside", rove_i18n::zh_cn::FILE_COMPARE_OUTSIDE),
+    ("compare.noHead", rove_i18n::zh_cn::FILE_COMPARE_NO_HEAD),
+    (
+        "compare.untracked",
+        rove_i18n::zh_cn::FILE_COMPARE_UNTRACKED,
+    ),
+    (
+        "compare.missingHead",
+        rove_i18n::zh_cn::FILE_COMPARE_MISSING_HEAD,
+    ),
+    (
+        "compare.binaryHead",
+        rove_i18n::zh_cn::FILE_COMPARE_BINARY_HEAD,
+    ),
     ("compare.saved", rove_i18n::zh_cn::FILE_COMPARE_SAVED),
     ("compare.current", rove_i18n::zh_cn::FILE_COMPARE_CURRENT),
     ("compare.dirty", rove_i18n::zh_cn::FILE_COMPARE_DIRTY),
