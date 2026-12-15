@@ -95,4 +95,4 @@ pub fn register(
     commands::register(commands)?;
     commands::register_strings(strings)
 }
-mod git_diff;
+pub(crate) mod git_diff;

@@ -13,6 +13,7 @@ pub(super) struct Panel {
 #[derive(Clone)]
 struct Request {
     paths: [PathBuf; 2],
+    head: bool,
     buffer: Option<DocumentId>,
 }
 struct Session {
@@ -139,7 +140,11 @@ fn read_side(
         return Err(LARGE);
     }
     cancel.check().map_err(|_| FAILED)?;
-    let loaded = rove_buffer::open_bytes(&bytes, &rove_buffer::LoadOptions::new("", settings))
+    decode_side(&bytes, settings, cancel)
+}
+
+fn decode_side(bytes: &[u8], settings: &dyn Settings, cancel: &Cancellation) -> Outcome<String> {
+    let loaded = rove_buffer::open_bytes(bytes, &rove_buffer::LoadOptions::new("", settings))
         .map_err(|_| FAILED)?;
     structured_host::document_text(&*loaded.text, None, cancel).map_err(|_| FAILED)
 }
@@ -157,6 +162,7 @@ impl Workbench {
                 None
             }
             reg::COMPARE_PAIR if paths.len() == 2 => Some(Request {
+                head: false,
                 paths: [paths[0].clone(), paths[1].clone()],
                 buffer: None,
             }),
@@ -166,10 +172,11 @@ impl Workbench {
                 .clone()
                 .zip(paths.first().cloned())
                 .map(|(a, b)| Request {
+                    head: false,
                     paths: [a, b],
                     buffer: None,
                 }),
-            reg::COMPARE_SAVED => self
+            reg::COMPARE_SAVED | reg::COMPARE_HEAD => self
                 .editor
                 .active()
                 .current()
@@ -178,6 +185,7 @@ impl Workbench {
                     let path = self.disk_path(&o.document.resource)?;
                     Some(Request {
                         paths: [path.clone(), path],
+                        head: id == reg::COMPARE_HEAD,
                         buffer: Some(o.document.id),
                     })
                 }),
@@ -198,7 +206,11 @@ impl Workbench {
                     args: Arc::from([("file".into(), first.display().to_string().into())]),
                 }
             } else {
-                Message::key("compare.pick")
+                Message::key(if id == reg::COMPARE_HEAD {
+                    "compare.outside"
+                } else {
+                    "compare.pick"
+                })
             };
             let _ = self.shell.feedback.report(
                 "compare.selection",
@@ -226,7 +238,18 @@ impl Workbench {
                 .values()
                 .flat_map(|g| &g.tabs)
                 .any(|t| t.dirty && t.opened().is_some_and(|o| o.document.id == id));
-            titles[0] = format!("{} · {}", self.label("compare.saved", &[]), titles[0]);
+            titles[0] = format!(
+                "{} · {}",
+                self.label(
+                    if request.head {
+                        "compare.head"
+                    } else {
+                        "compare.saved"
+                    },
+                    &[]
+                ),
+                titles[0]
+            );
             titles[1] = format!(
                 "{} · {}",
                 self.label(
@@ -273,8 +296,25 @@ impl Workbench {
         let seq = self.comparison.seq;
         self.comparison.open = Some(session);
         cx.notify();
+        let root = self.root.clone();
         let task = cx.background_executor().spawn(async move {
-            let left = read_side(&request.paths[0], &*settings, &cancel)?;
+            let left = if request.head {
+                use crate::code_view::git_diff::{read_head, HeadError};
+                cancel.check().map_err(|_| FAILED)?;
+                let bytes =
+                    read_head(&root, &request.paths[0], diff::MAX_BYTES).map_err(|e| match e {
+                        HeadError::Outside => "compare.outside",
+                        HeadError::NoHead => "compare.noHead",
+                        HeadError::Untracked => "compare.untracked",
+                        HeadError::Missing => "compare.missingHead",
+                        HeadError::Large => LARGE,
+                        HeadError::Binary => "compare.binaryHead",
+                        HeadError::Read => FAILED,
+                    })?;
+                decode_side(&bytes, &*settings, &cancel)?
+            } else {
+                read_side(&request.paths[0], &*settings, &cancel)?
+            };
             let right = if request.buffer.is_some() {
                 let doc = doc.ok_or(FAILED)?;
                 if doc.text.byte_len() > diff::MAX_BYTES as u64 {
@@ -585,6 +625,101 @@ mod tests {
             });
             cx.run_until_parked();
         }
+    }
+
+    fn stage(repo: &git2::Repository, path: &str, data: &[u8]) {
+        let mut index = repo.index().unwrap();
+        std::fs::write(repo.workdir().unwrap().join(path), data).unwrap();
+        index.add_path(std::path::Path::new(path)).unwrap();
+        index.write().unwrap();
+    }
+    fn initial_commit(repo: &git2::Repository) {
+        let mut index = repo.index().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let who = git2::Signature::now("Rove", "test@example.test").unwrap();
+        repo.commit(Some("HEAD"), &who, &who, "fixture", &tree, &[])
+            .unwrap();
+    }
+
+    #[test]
+    fn compare_head_requires_a_tracked_local_text_blob() {
+        use crate::code_view::git_diff::{read_head, HeadError::*};
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let root = base.join("nested");
+        let repo = git2::Repository::init(base).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        let get = |name: &str| read_head(&root, &root.join(name), 128);
+        assert_eq!(get("A.txt"), Err(NoHead));
+        stage(&repo, "nested/raw.bin", b"A\0B");
+        stage(&repo, "nested/A.txt", b"abc");
+        initial_commit(&repo);
+        stage(&repo, "nested/new.txt", b"new");
+        assert_eq!(get("new.txt"), Err(Missing));
+        assert_eq!(get("raw.bin"), Err(Binary));
+        assert_eq!(get("A.txt").unwrap(), b"abc");
+        assert_eq!(read_head(&root, &root.join("A.txt"), 2), Err(Large));
+        std::fs::write(root.join("other"), "other").unwrap();
+        assert_eq!(get("other"), Err(Untracked));
+        assert_eq!(get("../A.txt"), Err(Outside));
+        assert_eq!(get(".gitignore"), Err(Outside));
+        let other = tempfile::tempdir().unwrap();
+        assert_eq!(
+            read_head(&root, &other.path().join("A.txt"), 128),
+            Err(Outside)
+        );
+    }
+
+    #[gpui::test]
+    fn compare_head_reads_commit_and_dirty_buffer_without_writing_index_or_disk(
+        cx: &mut TestAppContext,
+    ) {
+        let folder = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(folder.path()).unwrap();
+        let path = folder.path().join("A.txt");
+        stage(&repo, "A.txt", b"committed");
+        initial_commit(&repo);
+        stage(&repo, "A.txt", b"staged");
+        std::fs::write(&path, b"disk").unwrap();
+        let index = repo.path().join("index");
+        let before = std::fs::read(&index).unwrap();
+        let commit = repo.head().unwrap().target();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| Workbench::new(folder.path().into(), Instant::now(), cx));
+        cx.run_until_parked();
+        view.update(cx, |v, _| {
+            v.open_documents()
+                .open(
+                    Resource::Workspace(WorkspacePath::new("A.txt").unwrap()),
+                    OpenOptions::default(),
+                    Cancellation::default(),
+                )
+                .unwrap();
+        });
+        settle(cx);
+        let code = view.read_with(cx, |v, _| v.code_view().clone());
+        cx.update(|w, cx| w.focus(&code.focus_handle(cx)));
+        cx.simulate_input("edited ");
+        settle(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                assert!(v.command_registry().get(reg::COMPARE_HEAD).is_some());
+                shell::view::run_command(v, reg::COMPARE_HEAD, window, cx);
+            })
+        });
+        settle(cx);
+        view.read_with(cx, |v, _| {
+            let session = v.comparison.open.as_ref().unwrap();
+            let rows = session.data.as_ref().unwrap();
+            assert_eq!(rows.sides[0].text, "committed");
+            assert_eq!(rows.sides[1].text, "edited disk");
+            assert!(session.titles[0].contains("HEAD"));
+            assert!(session.titles[1].contains(&v.label("compare.dirty", &[])));
+            assert!(v.editor.active().current().unwrap().dirty);
+        });
+        assert_eq!(std::fs::read(&path).unwrap(), b"disk");
+        assert_eq!(std::fs::read(index).unwrap(), before);
+        assert_eq!(repo.head().unwrap().target(), commit);
     }
 
     #[gpui::test]

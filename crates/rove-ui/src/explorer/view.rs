@@ -1123,6 +1123,7 @@ impl ExplorerView {
             | registry::COMPARE_WITH
             | registry::COMPARE_PAIR
             | registry::COMPARE_SAVED
+            | registry::COMPARE_HEAD
             | registry::COPY_PATH
             | registry::COPY_RELATIVE_PATH
             | registry::COPY_ACTIVE_PATH
