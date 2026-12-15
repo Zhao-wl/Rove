@@ -49,7 +49,28 @@ pub(super) struct References {
     loading: bool,
     subscriptions: Vec<gpui::Subscription>,
     /// 上一次发布的 (`reference-list.hasResult`, `references-view.canNavigate`)。
-    published: Option<(bool, bool)>,
+    pub(super) published: Option<(bool, bool)>,
+}
+
+impl References {
+    pub(super) fn live_after_pin(&self) -> Self {
+        let mut state = self.state.clone();
+        state.clear();
+        Self {
+            state,
+            epoch: self.epoch,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn can_pin(&self) -> bool {
+        !self.loading && self.state.mode == Mode::Results && self.state.has_result()
+    }
+    fn invalidate_query(&mut self) {
+        self.epoch += 1;
+        self.loading = false;
+        self.subscriptions.clear();
+    }
 }
 
 impl Workbench {
@@ -70,7 +91,19 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.reference_selection() != 0 {
+            match id {
+                reg::CLEAR => {
+                    self.close_pin(true, cx);
+                    return;
+                }
+                reg::REMOVE_REFERENCE_ITEM => return,
+                reg::CLEAR_HISTORY | reg::PICK_FROM_HISTORY => self.select_pin(true, 0, cx),
+                _ => {}
+            }
+        }
         match id {
+            reg::PIN => self.pin_references(cx),
             reg::VIEW | reg::TREE_FOCUS | reg::TREE_RESET_VIEW_LOCATION => {
                 self.show_references_panel(cx);
                 if id != reg::VIEW {
@@ -82,12 +115,14 @@ impl Workbench {
             reg::NEXT => self.step_reference(true, cx),
             reg::PREV => self.step_reference(false, cx),
             reg::CLEAR => {
+                self.references.invalidate_query();
                 self.references.state.clear();
                 self.references.tree = None;
                 self.references.list = None;
                 cx.notify();
             }
             reg::CLEAR_HISTORY => {
+                self.references.invalidate_query();
                 self.references.state.clear_history();
                 self.references.tree = None;
                 self.references.list = None;
@@ -131,7 +166,7 @@ impl Workbench {
         shell.schedule_save(cx);
     }
 
-    fn focus_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let list = match self.references.state.mode {
             Mode::History => self.references.history_list.clone(),
             Mode::Results => self.references.list.clone(),
@@ -179,7 +214,7 @@ impl Workbench {
     }
 
     /// 重新运行历史里的第 `index` 条（`refind` / `refresh`）。
-    fn rerun_reference(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn rerun_reference(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(entry) = self.references.state.history.get(index) else {
             return;
         };
@@ -194,6 +229,7 @@ impl Workbench {
         point: QueryPoint,
         cx: &mut Context<Self>,
     ) {
+        self.select_pin(true, 0, cx);
         self.show_references_panel(cx);
         self.references.epoch += 1;
         self.references.loading = true;
@@ -216,7 +252,11 @@ impl Workbench {
         cx.spawn(async move |this, cx| {
             let loaded = task.await;
             let _ = this.update(cx, |v, cx| {
-                if v.references.epoch != epoch {
+                // 只向发起查询的当前组交付，用户可以在等待期间切换到固定组。
+                let selected = v.reference_selection();
+                v.swap_reference_group(0);
+                if v.references.epoch != epoch || !v.references.loading {
+                    v.swap_reference_group(selected);
                     return;
                 }
                 v.references.loading = false;
@@ -247,6 +287,7 @@ impl Workbench {
                         v.references.list = None;
                     }
                 }
+                v.swap_reference_group(selected);
                 cx.notify();
             });
         })
@@ -287,8 +328,10 @@ impl Workbench {
             view.set_renderer(renderer);
             view
         });
-        let events = cx.subscribe(&list, |v, _, event: &ListEvent, cx| {
-            v.references_list_event(event, cx)
+        let events = cx.subscribe(&list, |v, sender, event: &ListEvent, cx| {
+            if v.references.list.as_ref() == Some(&sender) {
+                v.references_list_event(event, cx);
+            }
         });
         self.references.subscriptions.push(events);
         self.listen_for_reference_expansions(receive, &tree, cx);
@@ -322,7 +365,9 @@ impl Workbench {
                     .await;
                 let Ok(loaded) = loaded else { continue };
                 let applied = this.update(cx, |v, cx| {
-                    v.deliver_reference_snippets(file, Arc::new(loaded), cx)
+                    if let Some(source) = tree.upgrade() {
+                        v.deliver_reference_snippets(&source, file, Arc::new(loaded), cx);
+                    }
                 });
                 if applied.is_err() {
                     break;
@@ -333,12 +378,17 @@ impl Workbench {
     }
 
     fn deliver_reference_snippets(
-        &mut self,
+        &self,
+        source: &Arc<ResultsTree>,
         file: usize,
         snippets: Arc<snippets::FileSnippets>,
         cx: &mut Context<Self>,
     ) {
-        let (Some(tree), Some(list)) = (&self.references.tree, &self.references.list) else {
+        let Some((tree, list)) = self
+            .reference_groups()
+            .filter_map(|group| group.tree.as_ref().zip(group.list.as_ref()))
+            .find(|(tree, _)| Arc::ptr_eq(tree, source))
+        else {
             return;
         };
         tree.store(file, snippets);
@@ -611,7 +661,12 @@ impl Workbench {
 
     // ------------------------------------------------------------------ 绘制与每帧
 
-    pub(super) fn render_references(&mut self, _cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_references(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let content = self.reference_content();
+        self.with_result_groups(true, content, cx)
+    }
+
+    fn reference_content(&self) -> AnyElement {
         let fg = self.ui_color("sideBar.foreground");
         let description = self.ui_color("descriptionForeground");
         let message = |text: String| {

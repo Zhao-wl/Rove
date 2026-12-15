@@ -27,6 +27,7 @@ pub const COPY_ALL: &str = "search.action.copyAll";
 pub const RESTRICT_TO_FOLDER: &str = "search.action.restrictSearchToFolder";
 pub const CANCEL: &str = "search.action.cancel";
 pub const CLEAR: &str = "search.action.clearSearchResults";
+pub const PIN: &str = "rove.search.pinResults";
 pub const REFRESH: &str = "search.action.refreshSearchResults";
 pub const COLLAPSE_ALL: &str = "search.action.collapseSearchResults";
 pub const EXPAND_ALL: &str = "search.action.expandSearchResults";
@@ -95,6 +96,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (CANCEL, "search.command.cancel", "取消搜索"),
     (CLEAR, "search.command.clear", "清除搜索结果"),
+    (PIN, "search.command.pinResults", "固定搜索结果"),
     (REFRESH, "search.command.refresh", "刷新"),
     (COLLAPSE_ALL, "search.command.collapseAll", "全部折叠"),
     (EXPAND_ALL, "search.command.expandAll", "全部展开"),
@@ -141,6 +143,12 @@ pub const CATEGORY_KEY: &str = "search.category";
 
 /// 其余界面字符串（UX_SPEC §6.2 / §6.3）。
 pub const STRINGS: &[(&str, &str)] = &[
+    ("resultGroups.current", "当前"),
+    ("resultGroups.pin", "固定"),
+    ("resultGroups.refresh", "重查"),
+    ("resultGroups.close", "关闭"),
+    ("resultGroups.stale", "可能过期"),
+    ("resultGroups.group", "{number} · {name}"),
     ("search.category", "搜索"),
     ("view.searchResults", "搜索"),
     ("search.placeholder", "搜索"),

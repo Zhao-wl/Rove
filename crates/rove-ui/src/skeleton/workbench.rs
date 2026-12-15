@@ -114,6 +114,7 @@ mod metadata_tests;
 mod peek_host;
 #[cfg(test)]
 mod peek_tests;
+mod pinned_results;
 #[cfg(test)]
 #[path = "workbench_readonly_tests.rs"]
 mod readonly_tests;
@@ -349,6 +350,7 @@ pub struct Workbench {
     pub(super) pending_cursors: Option<(Resource, Vec<rove_base::TextRange>)>,
     /// #60：侧边「引用」视图的结果、历史与面板列表（见 `references_host.rs`）。
     references: references_host::References,
+    pins: pinned_results::PinnedResults,
     reference_lenses: reference_lens_host::ReferenceLenses,
     /// #76：「关于」对话框的状态（见 `about_host.rs`）。
     about: about_host::About,
@@ -631,6 +633,7 @@ impl Workbench {
             hotexit: Default::default(),
             pending_cursors: None,
             references: Default::default(),
+            pins: Default::default(),
             reference_lenses: Default::default(),
         };
         // #24：快速打开、命令面板与转到行已实现：菜单与命令中心据此显示。
@@ -985,6 +988,10 @@ impl Workbench {
                     .update(cx, |view, cx| {
                         // #36：源文件变化标记过期，项目配置变化触发重建。
                         view.index_files_changed(&changes);
+                        if !nav.is_empty() {
+                            view.pins.mark_stale();
+                            cx.notify();
+                        }
                         view.quick_files_changed(quick, cx);
                         view.nav_files_changed(&nav, cx);
                         view.apply_explorer_workspace_events(nav, cx);
@@ -2082,7 +2089,7 @@ impl ShellHost for Workbench {
             PROBLEMS => Some(self.render_structured_problems(cx)),
             crate::index_status::DETAILS_VIEW => Some(self.render_index_details(cx)),
             crate::outline::registry::OUTLINE_VIEW => Some(self.render_outline(cx)),
-            search_host::SEARCH_FACTORY => Some(self.render_search()),
+            search_host::SEARCH_FACTORY => Some(self.render_search(cx)),
             crate::references::registry::VIEW => Some(self.render_references(cx)),
             _ => None,
         }
