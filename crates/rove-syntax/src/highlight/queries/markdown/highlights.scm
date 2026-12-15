@@ -21,7 +21,9 @@
 (block_quote) @markup.quote.markdown
 (block_quote_marker) @punctuation.definition.quote.begin.markdown
 ; HTML 注释：tree-sitter-md 只给出整块 html_block，这里按 VS Code 的 comment.block.html 着色；
-; 其余 HTML 标签不拆分（Rove 不内置 HTML 语法）。
+; 其余标签由局部范围规则拆分，不对正文猜测类型。
 ((html_block) @comment.block.html (#match? @comment.block.html "^<!--"))
 [(list_marker_plus) (list_marker_minus) (list_marker_star) (list_marker_dot) (list_marker_parenthesis)] @punctuation.definition.list.begin.markdown
 (thematic_break) @meta.separator.markdown
+
+(html_block) @_html_tags
