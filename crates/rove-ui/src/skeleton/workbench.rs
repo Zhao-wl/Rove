@@ -193,6 +193,7 @@ mod basket_menu;
 #[cfg(test)]
 mod basket_tests;
 mod basket_view;
+mod bookmarks;
 mod link_host;
 mod startup_probe;
 // 代码视图（#19）的字号与行高来自 editor.fontSize / editor.lineHeight，
@@ -273,6 +274,7 @@ pub struct Workbench {
     editor: EditorService,
     root: PathBuf,
     basket: basket_host::WindowBasket,
+    bookmarks: bookmarks::Bookmarks,
     views: BTreeMap<EditorGroupId, GroupViews>,
     /// The group whose code view last received keyboard focus from the editor area.
     focus_group: Option<EditorGroupId>,
@@ -504,6 +506,7 @@ impl Workbench {
                 .detach();
         };
         let find_history = store.find_history_path();
+        let bookmarks = bookmarks::Bookmarks::new(&store, &root, cx);
         // #28：空窗口（没有打开文件夹）。
         let has_folder = !root.as_os_str().is_empty();
         let store_for_welcome = store.clone();
@@ -577,6 +580,7 @@ impl Workbench {
             ),
             root: root.clone(),
             basket: basket_host::WindowBasket::new(&root),
+            bookmarks,
             views: BTreeMap::new(),
             focus_group: None,
             tab_drop: None,
@@ -1085,7 +1089,7 @@ impl Workbench {
             self.status_command(id, &invocation.args, cx);
             return;
         }
-        if self.basket_command(id, cx) {
+        if self.bookmark_command(id, cx) || self.basket_command(id, cx) {
             return;
         }
         if id == crate::image_preview::registry::TOGGLE_ZOOM {
@@ -2030,8 +2034,9 @@ impl Workbench {
 }
 
 /// 骨架装配的工厂：视图容器与状态栏条目由工作台通用绘制，文件夹小节是骨架文件树，问题面板是空状态。
-const KNOWN_FACTORIES: [&str; 12] = [
+const KNOWN_FACTORIES: [&str; 13] = [
     crate::shell::catalog::OPEN_EDITORS,
+    crate::shell::catalog::BOOKMARKS,
     CONTAINER_FACTORY,
     STATUS_FACTORY,
     FILE_VIEW,
@@ -2085,6 +2090,7 @@ impl ShellHost for Workbench {
         match factory_key {
             crate::shell::catalog::OPEN_EDITORS => Some(self.render_open_editors(cx)),
             FILE_VIEW => Some(self.render_file_tree(cx)),
+            crate::shell::catalog::BOOKMARKS => Some(self.render_bookmarks(cx)),
             crate::context_basket::registry::SECTION => Some(self.render_basket(window, cx)),
             PROBLEMS => Some(self.render_structured_problems(cx)),
             crate::index_status::DETAILS_VIEW => Some(self.render_index_details(cx)),
@@ -2248,6 +2254,7 @@ impl Render for Workbench {
         // #60：引用视图的两个上下文键。
         self.sync_references(cx);
         self.sync_basket_editor_focus(window, cx);
+        self.track_bookmark_focus(window, cx);
         if self.focus_group != Some(self.editor.focused) {
             let moved = self.focus_group.is_some();
             self.focus_group = Some(self.editor.focused);
