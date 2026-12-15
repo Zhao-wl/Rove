@@ -768,6 +768,8 @@ Markdown 局部更新与回退、可见区域优先、按文档基线、设置�
 `syntax/csharp_initial_1mb_unity`（全量，后台补齐）只记录、不设门槛。口径见 [PROJECT_CHARTER](PROJECT_CHARTER.md) §6
 （2026-11-14 修订）与 `perf/budgets.toml`。
 
+> 2026-12-15 更新（#455）：上述 50 ms 为旧值。当前 1 MB Unity C# 首屏高亮预算为 **60 ms**，采样方式和全量后台补齐策略不变。
+
 ## 22. 文档符号、大纲、面包屑与转到符号（#26）
 
 位置：核心层 `crates/rove-syntax/src/symbols/`（不依赖 gpui，`lib.rs` 只追加 `pub mod symbols;`，不改 `contracts.rs`）；

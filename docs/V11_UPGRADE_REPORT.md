@@ -1,6 +1,8 @@
 # v1.0.1 → v1.1.0 升级与分发验收（#455）
 
-2026-12-15，**暂不发布**。同一源码两次未签名构建均产出可供诊断的文件，两次均未通过 1 MB Unity C# 首屏着色预算。安装和升级结果不解除该限制。复核入口为 [#395](https://github.com/Zhao-wl/Rove/issues/395)。未打标签、创建 Release 或签发正式更新。
+2026-12-15，维护者确认将 1 MB Unity C# 首屏高亮预算从 50 ms 调整为 **60 ms**。两份原始报告按新预算复核均通过。旧工作流的失败状态和测量值保留在下表，性能数值本身没有变化。未打标签、创建 Release 或签发正式更新。是否正式发布仍由维护者决定。
+
+修订见 [PROJECT_CHARTER §6](PROJECT_CHARTER.md)。在两批下载的产物中分别对 `rove-native-candidate/syntax-budget.json` 执行 `cargo xtask bench --from <文件> --check-budgets`。两轮均无超限项，未采集的指标不计入通过。沿用原始样本、前 50 行可见范围、均值统计和后台全量补齐策略，未修改高亮算法。修订后重新打包的验证记录见 [#490](https://github.com/Zhao-wl/Rove/pull/490)。
 
 ## 候选与判断依据
 
@@ -9,10 +11,10 @@
 - 本机 fmt、clippy、workspace 测试通过，Rust 汇总 2,637 通过、0 失败。没有输入时提前返回的用例已计入汇总。下列真实产物、跨版本会话及索引测试另行指定输入复跑，并核对完成日志。
 - [双工程验收](V11_ACCEPTANCE_REPORT.md) 对应更早的 354fd07。其内存问题在 [#489 对应的 Perf](https://github.com/Zhao-wl/Rove/actions/runs/49488418760) 上由 61.5 降至 59.7 MB，预算 60 MB，本机两轮仍为 63.5 MB。该分支 C# 首屏 46.57 ms。[合并后主线 Perf](https://github.com/Zhao-wl/Rove/actions/runs/49498949084) 因 Actions 内部错误中断，没有形成新的预算结论。
 
-| Windows 构建 | 测前 CPU 三次采样 | 首屏均值 | 50 ms 预算 |
-|---|---|---:|---|
-| [第一轮](https://github.com/Zhao-wl/Rove/actions/runs/49499076743) | 0%、8%、3% | 52.19 ms | 失败 |
-| [独立复测](https://github.com/Zhao-wl/Rove/actions/runs/49505117682) | 0%、2%、8% | 50.23 ms | 失败 |
+| Windows 构建 | 测前 CPU 三次采样 | 首屏均值 | 原 50 ms 预算 | 现 60 ms 预算 |
+|---|---|---:|---|---|
+| [第一轮](https://github.com/Zhao-wl/Rove/actions/runs/49499076743) | 0%、8%、3% | 52.19 ms | 失败 | 通过 |
+| [独立复测](https://github.com/Zhao-wl/Rove/actions/runs/49505117682) | 0%、2%、8% | 50.23 ms | 失败 | 通过 |
 
 两次都用 release.yml 的手动 unsigned 模式。两轮分别按本轮的清单、SHA256SUMS.txt 和 native-build.json 核验。文件摘要跨轮不同，不混用。下表是实际运行安装器的**第二轮**。
 
