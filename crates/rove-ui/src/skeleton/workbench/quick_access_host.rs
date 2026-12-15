@@ -356,8 +356,9 @@ impl Workbench {
         let approximate = self.quick.symbols.approximate;
         let details: Vec<Arc<str>> = symbols.iter().map(|s| self.symbol_detail(s)).collect();
         let labels = SymbolLabels {
-            approximate: approximate
-                .then(|| Arc::from(self.label("workspaceSymbols.approximate", &[]))),
+            approximate: approximate.then(|| {
+                Arc::from(self.label(self.semantic_hint_key("workspaceSymbols.approximate"), &[]))
+            }),
         };
         let matcher = self
             .quick

@@ -460,6 +460,17 @@ impl Workbench {
             .into_any_element()
     }
 
+    pub(super) fn editor_tab_title(&self, tab: &Tab) -> String {
+        if crate::editors::settings::is_settings_resource(&tab.resource) {
+            self.label(crate::settings_ui::registry::TAB_TITLE, &[])
+        } else {
+            self.welcome_tab_title(&tab.resource)
+                .or_else(|| self.metadata_tab_title(&tab.resource))
+                .or_else(|| self.formatted_tab_title(&tab.resource))
+                .unwrap_or_else(|| self.editor.settings.tab_label(&tab.resource))
+        }
+    }
+
     fn tab_header(
         &self,
         group: EditorGroupId,
@@ -494,14 +505,7 @@ impl Workbench {
         // #42：元数据视图的标签标题是 `Transform [元数据]`，悬停显示 DLL 完整路径。
         // #28：欢迎页的标签标题是「欢迎使用」。
         let settings_tab = crate::editors::settings::is_settings_resource(&tab.resource);
-        let name = if settings_tab {
-            self.label(crate::settings_ui::registry::TAB_TITLE, &[])
-        } else {
-            self.welcome_tab_title(&tab.resource)
-                .or_else(|| self.metadata_tab_title(&tab.resource))
-                .or_else(|| self.formatted_tab_title(&tab.resource))
-                .unwrap_or_else(|| settings.tab_label(&tab.resource))
-        };
+        let name = self.editor_tab_title(tab);
         let tooltip = self.metadata_tab_tooltip(&tab.resource);
         let drag = TabDrag {
             group,

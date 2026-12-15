@@ -30,3 +30,6 @@ pub mod metadata_view;
 
 // #59 C# 语义高亮：符号种类 + 修饰符 → VS Code 标准语义 token。
 pub mod semantic;
+
+// #430: separate from the live navigation API until the v4 rollout.
+pub mod relations;

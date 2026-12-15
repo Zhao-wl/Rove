@@ -84,6 +84,8 @@ pub struct WindowPlacement {
 pub struct LayoutState {
     pub sidebar_visible: bool,
     pub sidebar_width: f32,
+    pub auxiliary_visible: bool,
+    pub auxiliary_width: f32,
     pub panel_visible: bool,
     /// 底部 / 顶部时是高度，左右时是宽度。
     pub panel_size: f32,
@@ -101,6 +103,8 @@ impl Default for LayoutState {
         Self {
             sidebar_visible: true,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
+            auxiliary_visible: false,
+            auxiliary_width: DEFAULT_SIDEBAR_WIDTH,
             panel_visible: false,
             panel_size: DEFAULT_PANEL_SIZE,
             panel_location: None,
@@ -118,6 +122,7 @@ impl LayoutState {
         let mut v = json!({
             "version": 1,
             "sideBar": { "visible": self.sidebar_visible, "width": self.sidebar_width },
+            "auxiliaryBar": {"visible":self.auxiliary_visible, "width":self.auxiliary_width},
             "panel": { "visible": self.panel_visible, "size": self.panel_size },
             "collapsedSections": self.collapsed_sections.iter().collect::<Vec<_>>(),
         });
@@ -154,6 +159,11 @@ impl LayoutState {
             sidebar_visible: side["visible"].as_bool().unwrap_or(d.sidebar_visible),
             sidebar_width: num(&side["width"])
                 .unwrap_or(d.sidebar_width)
+                .max(MIN_SIDEBAR_WIDTH),
+            auxiliary_visible: v["auxiliaryBar"]["visible"].as_bool().unwrap_or(false),
+            auxiliary_width: num(&v["auxiliaryBar"]["width"])
+                .filter(|n| n.is_finite())
+                .unwrap_or(d.auxiliary_width)
                 .max(MIN_SIDEBAR_WIDTH),
             panel_visible: panel["visible"].as_bool().unwrap_or(d.panel_visible),
             panel_size: num(&panel["size"])
@@ -327,6 +337,8 @@ mod tests {
         let state = LayoutState {
             sidebar_visible: false,
             sidebar_width: 412.0,
+            auxiliary_visible: true,
+            auxiliary_width: 238.0,
             panel_visible: true,
             panel_size: 180.0,
             panel_location: Some(PanelLocation::Right),

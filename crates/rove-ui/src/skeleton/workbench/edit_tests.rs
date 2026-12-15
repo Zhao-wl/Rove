@@ -826,3 +826,102 @@ fn current_line_git_blame_tracks_edits_and_opens_commit_details(cx: &mut TestApp
         .update(|window, _| window.debug_painted_tooltip())
         .is_none());
 }
+
+#[gpui::test]
+fn open_editors_selects_existing_groups_and_confirms_dirty_close(cx: &mut TestAppContext) {
+    use super::open_editors::Row;
+    let fixture = Fixture::new();
+    fixture.file("A/Same.cs", "class First {}");
+    fixture.file("B/Same.cs", "class Second {}");
+    let (view, cx) = fixture.open(cx);
+    open_file(&view, cx, "A/Same.cs");
+    cx.simulate_input("x");
+    settle(cx);
+    let (left, first, document) = view.read_with(cx, |v, _| {
+        let tab = v.editor.active().current().unwrap();
+        assert!(tab.dirty);
+        (v.editor.focused, tab.id, tab.opened().unwrap().document.id)
+    });
+    open_file(&view, cx, "B/Same.cs");
+    cx.simulate_keystrokes("ctrl-\\");
+    settle(cx);
+    let (right, shared) = view.read_with(cx, |v, _| {
+        let right = v.editor.focused;
+        assert_ne!(left, right);
+        let second = &v.editor.groups[&left].tabs[1];
+        let copy = v.editor.active().current().unwrap();
+        assert_eq!(
+            v.open_editor_rows(),
+            [
+                Row::Group(1),
+                Row::Tab(left, 0, first),
+                Row::Tab(left, 1, second.id),
+                Row::Group(2),
+                Row::Tab(right, 0, copy.id)
+            ]
+        );
+        assert_ne!(
+            v.disk_path(&v.editor.groups[&left].tabs[0].resource),
+            v.disk_path(&second.resource)
+        );
+        assert_eq!(
+            copy.opened().unwrap().document.id,
+            second.opened().unwrap().document.id
+        );
+        (right, second.opened().unwrap().document.id)
+    });
+    let click = |cx: &mut VisualTestContext, selector| {
+        let position = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(position, gpui::Modifiers::default());
+        settle(cx);
+    };
+    for (selector, group) in [("open-editor-2", left), ("open-editor-4", right)] {
+        click(cx, selector);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.editor.focused, group);
+            assert_eq!(
+                v.editor
+                    .active()
+                    .current()
+                    .unwrap()
+                    .opened()
+                    .unwrap()
+                    .document
+                    .id,
+                shared
+            );
+            assert_eq!(v.open_editor_rows().len(), 5);
+        });
+    }
+    click(cx, "open-editor-close-1");
+    view.read_with(cx, |v, _| {
+        assert_eq!(
+            v.shell.feedback.modal().unwrap().key.as_ref(),
+            format!("{}{}", ids::KEY_CLOSE, document.0)
+        );
+        assert_eq!(v.editor.focused, right);
+    });
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    view.read_with(cx, |v, _| {
+        assert!(v.shell.feedback.modal().is_none());
+        assert_eq!(v.editor.focused, right);
+        assert!(v.editor.groups[&left].tab(first).unwrap().dirty);
+        assert_eq!(v.open_editor_rows().len(), 5);
+    });
+    click(cx, "open-editor-close-2");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.editor.groups[&left].tabs.len(), 1);
+        assert_eq!(
+            v.editor
+                .active()
+                .current()
+                .unwrap()
+                .opened()
+                .unwrap()
+                .document
+                .id,
+            shared
+        );
+    });
+}

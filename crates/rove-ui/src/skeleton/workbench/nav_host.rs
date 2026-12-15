@@ -896,7 +896,7 @@ impl Workbench {
         match plan(kind, &result, mode) {
             Plan::NoResult { key } => {
                 let message = Message {
-                    key: key.into(),
+                    key: self.semantic_hint_key(key).into(),
                     args: Arc::from([("name".into(), origin.name.as_str().into())]),
                 };
                 let _ = shell::view::report(
@@ -1016,7 +1016,7 @@ impl Workbench {
             self,
             STATUS_KEY,
             Reason::Receipt,
-            Message::key("nav.approximateJump"),
+            Message::key(self.semantic_hint_key("nav.approximateJump")),
             Arc::from([]),
             cx,
         );

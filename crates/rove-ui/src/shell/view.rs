@@ -94,6 +94,7 @@ pub enum Part {
     TitleBar,
     ActivityBar,
     SideBar,
+    Auxiliary,
     Editor,
     Panel,
     StatusBar,
@@ -102,6 +103,7 @@ pub enum Part {
 #[derive(Clone, Copy, Debug)]
 enum Sash {
     SideBar { start: f32, size: f32 },
+    Auxiliary { start: f32, size: f32 },
     Panel { start: f32, size: f32 },
 }
 
@@ -126,6 +128,7 @@ pub struct Shell {
     zoom_level: f64,
     pub(crate) title: String,
     sidebar_focus: FocusHandle,
+    auxiliary_focus: FocusHandle,
     panel_focus: FocusHandle,
     status_focus: FocusHandle,
     activity_focus: FocusHandle,
@@ -235,6 +238,7 @@ impl Shell {
             zoom_level,
             title,
             sidebar_focus: cx.focus_handle(),
+            auxiliary_focus: cx.focus_handle(),
             panel_focus: cx.focus_handle(),
             status_focus: cx.focus_handle(),
             activity_focus: cx.focus_handle(),
@@ -478,6 +482,7 @@ impl Shell {
     pub fn focused_part(&self, window: &Window, cx: &App) -> Part {
         for (handle, part) in [
             (&self.sidebar_focus, Part::SideBar),
+            (&self.auxiliary_focus, Part::Auxiliary),
             (&self.panel_focus, Part::Panel),
             (&self.status_focus, Part::StatusBar),
             (&self.activity_focus, Part::ActivityBar),
@@ -489,9 +494,40 @@ impl Shell {
         }
         Part::Editor
     }
-    fn part_visible(&self, part: Part) -> bool {
+    // GPUI provides logical pixels. Preserve the preferred widths across narrow
+    // windows, display changes, temporary panels and zoom changes.
+    fn bar_widths(&self, window: &Window) -> (f32, Option<f32>) {
+        let width: f32 = window.viewport_size().width.into();
+        let activity = if self.presentation.hides_activity_bar() {
+            0.0
+        } else {
+            ACTIVITY_BAR_WIDTH
+        };
+        let panel = if self.layout.panel_visible && self.panel_location().is_horizontal() {
+            self.layout.panel_size
+        } else {
+            0.0
+        };
+        let budget = (width / self.zoom() - activity - panel - 240.).max(0.);
+        let primary = if self.layout.sidebar_visible {
+            self.layout.sidebar_width.min(budget.max(MIN_SIDEBAR_WIDTH))
+        } else {
+            0.
+        };
+        let available = budget - primary;
+        let auxiliary = (self.layout.auxiliary_visible && available >= MIN_SIDEBAR_WIDTH)
+            .then(|| self.layout.auxiliary_width.min(available));
+        (primary, auxiliary)
+    }
+
+    pub(crate) fn auxiliary_width(&self, window: &Window) -> Option<f32> {
+        self.bar_widths(window).1
+    }
+
+    fn part_visible(&self, part: Part, window: &Window) -> bool {
         match part {
             Part::SideBar => self.layout.sidebar_visible,
+            Part::Auxiliary => self.auxiliary_width(window).is_some(),
             Part::Panel => self.layout.panel_visible,
             Part::StatusBar => self.status_bar_visible(),
             Part::TitleBar => false,
@@ -639,6 +675,8 @@ macro_rules! shell_actions {
 }
 shell_actions! {
     ToggleSidebarVisibility => "workbench.action.toggleSidebarVisibility",
+    ToggleAuxiliaryBar => "workbench.action.toggleAuxiliaryBar",
+    FocusAuxiliaryBar => "workbench.action.focusAuxiliaryBar",
     FocusSideBar => "workbench.action.focusSideBar",
     TogglePanel => "workbench.action.togglePanel",
     ViewProblems => "workbench.actions.view.problems",
@@ -704,6 +742,18 @@ pub fn run_command<T: ShellHost>(host: &mut T, id: &str, window: &mut Window, cx
         "workbench.action.toggleSidebarVisibility" => {
             shell.layout.sidebar_visible = !shell.layout.sidebar_visible;
             if !shell.layout.sidebar_visible && part == Part::SideBar {
+                window.focus(&editor);
+            }
+            layout_changed = true;
+        }
+        "workbench.action.toggleAuxiliaryBar" | "workbench.action.focusAuxiliaryBar" => {
+            let focus = id == "workbench.action.focusAuxiliaryBar";
+            shell.layout.auxiliary_visible = focus || !shell.layout.auxiliary_visible;
+            if shell.auxiliary_width(window).is_some() {
+                if focus {
+                    window.focus(&shell.auxiliary_focus.clone());
+                }
+            } else if part == Part::Auxiliary {
                 window.focus(&editor);
             }
             layout_changed = true;
@@ -774,12 +824,13 @@ pub fn run_command<T: ShellHost>(host: &mut T, id: &str, window: &mut Window, cx
         }
         "workbench.action.focusNextPart" | "workbench.action.focusPreviousPart" => {
             // VS Code 的顺序：编辑器 → 面板 → 状态栏 → 活动栏 → 侧边栏 → 编辑器，跳过隐藏的部分。
-            const ORDER: [Part; 5] = [
+            const ORDER: [Part; 6] = [
                 Part::Editor,
                 Part::Panel,
                 Part::StatusBar,
                 Part::ActivityBar,
                 Part::SideBar,
+                Part::Auxiliary,
             ];
             let forward = id.ends_with("NextPart");
             let start = ORDER.iter().position(|p| *p == part).unwrap_or(0);
@@ -790,7 +841,7 @@ pub fn run_command<T: ShellHost>(host: &mut T, id: &str, window: &mut Window, cx
                 } else {
                     (i + ORDER.len() - 1) % ORDER.len()
                 };
-                if shell.part_visible(ORDER[i]) || i == start {
+                if shell.part_visible(ORDER[i], window) || i == start {
                     break ORDER[i];
                 }
             };
@@ -945,6 +996,7 @@ fn focus_part(shell: &mut Shell, part: Part, editor: &FocusHandle, window: &mut 
     let handle = match part {
         Part::Editor | Part::TitleBar => editor.clone(),
         Part::SideBar => shell.sidebar_focus.clone(),
+        Part::Auxiliary => shell.auxiliary_focus.clone(),
         Part::Panel => shell.panel_focus.clone(),
         Part::StatusBar => {
             shell.status_index = 0;
@@ -1138,14 +1190,23 @@ pub fn render<T: ShellHost>(host: &mut T, window: &mut Window, cx: &mut Context<
     let show_activity = !shell.presentation.hides_activity_bar();
     let title_bar = custom_title.then(|| render_title_bar(host, window, cx));
     let activity = show_activity.then(|| render_activity_bar(host, cx));
-    let sidebar = sidebar_visible.then(|| render_sidebar(host, window, cx));
+    let (primary_width, auxiliary_width) = host.shell().bar_widths(window);
+    let sidebar = sidebar_visible
+        .then(|| render_sidebar(host, window, cx, primary_width, auxiliary_width.is_some()));
+    let mut auxiliary = Vec::new();
+    if let Some(width) = auxiliary_width {
+        auxiliary.push(sash_vertical(host, cx, Part::Auxiliary));
+        auxiliary.push(render_auxiliary(host, window, cx, width));
+    }
     let editor_area = render_editor_area(host, panel_visible, window, cx);
     let status = status_visible.then(|| render_status_bar(host, window, cx));
     let overlays = render_notifications(host, window, cx);
     let modal = render_modal(host, window, cx);
 
     let mut middle = div().flex().flex_row().flex_1().min_h_0().w_full();
-    let sash = sidebar.as_ref().map(|_| sash_vertical(host, cx, true));
+    let sash = sidebar
+        .as_ref()
+        .map(|_| sash_vertical(host, cx, Part::SideBar));
     let mut side: Vec<AnyElement> = activity.into_iter().collect();
     if let Some(sidebar) = sidebar {
         side.push(sidebar);
@@ -1153,9 +1214,10 @@ pub fn render<T: ShellHost>(host: &mut T, window: &mut Window, cx: &mut Context<
     }
     if sidebar_right {
         side.reverse();
-        middle = middle.child(editor_area).children(side);
+        auxiliary.reverse();
+        middle = middle.children(auxiliary).child(editor_area).children(side);
     } else {
-        middle = middle.children(side).child(editor_area);
+        middle = middle.children(side).child(editor_area).children(auxiliary);
     }
 
     let root = div()
@@ -1223,6 +1285,14 @@ fn drag_sash<T: ShellHost>(host: &mut T, e: &MouseMoveEvent, cx: &mut Context<T>
             };
             shell.layout.sidebar_width = (size + delta).max(MIN_SIDEBAR_WIDTH);
         }
+        Sash::Auxiliary { start, size } => {
+            let delta = if shell.sidebar_location() == SideBarLocation::Right {
+                x - start
+            } else {
+                start - x
+            };
+            shell.layout.auxiliary_width = (size + delta / zoom).max(MIN_SIDEBAR_WIDTH);
+        }
         Sash::Panel { start, size } => {
             let delta = match shell.panel_location() {
                 PanelLocation::Bottom => start - y,
@@ -1236,14 +1306,15 @@ fn drag_sash<T: ShellHost>(host: &mut T, e: &MouseMoveEvent, cx: &mut Context<T>
     cx.notify();
 }
 
-fn sash_vertical<T: ShellHost>(host: &T, cx: &mut Context<T>, sidebar: bool) -> AnyElement {
-    let _ = host;
+fn sash_vertical<T: ShellHost>(_host: &T, cx: &mut Context<T>, part: Part) -> AnyElement {
+    let id = match part {
+        Part::SideBar => "sash-sidebar",
+        Part::Auxiliary => "sash-auxiliary",
+        _ => "sash-panel-v",
+    };
     div()
-        .id(if sidebar {
-            "sash-sidebar"
-        } else {
-            "sash-panel-v"
-        })
+        .id(id)
+        .debug_selector(move || id.into())
         .w(px(4.0))
         .h_full()
         .flex_shrink_0()
@@ -1252,13 +1323,18 @@ fn sash_vertical<T: ShellHost>(host: &T, cx: &mut Context<T>, sidebar: bool) -> 
         .cursor_col_resize()
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |host: &mut T, e: &gpui::MouseDownEvent, _, _| {
+            cx.listener(move |host: &mut T, e: &gpui::MouseDownEvent, window, _| {
                 let shell = host.shell_mut();
                 let x: f32 = e.position.x.into();
-                shell.drag = Some(if sidebar {
+                shell.drag = Some(if part == Part::Auxiliary {
+                    Sash::Auxiliary {
+                        start: x,
+                        size: shell.auxiliary_width(window).unwrap_or(MIN_SIDEBAR_WIDTH),
+                    }
+                } else if part == Part::SideBar {
                     Sash::SideBar {
                         start: x,
-                        size: shell.layout.sidebar_width,
+                        size: shell.bar_widths(window).0,
                     }
                 } else {
                     Sash::Panel {
@@ -1566,6 +1642,21 @@ fn render_layout_controls<T: ShellHost>(host: &T, cx: &mut Context<T>) -> AnyEle
                 &[("key", key("workbench.action.togglePanel"))],
             ),
             "workbench.action.togglePanel",
+        ))
+        .child(button(
+            "layout-auxiliary",
+            match (right, shell.layout.auxiliary_visible) {
+                (false, true) => "layout-sidebar-right",
+                (false, false) => "layout-sidebar-right-off",
+                (true, true) => "layout-sidebar-left",
+                (true, false) => "layout-sidebar-left-off",
+            },
+            label(
+                host,
+                "layout.toggleAuxiliary",
+                &[("key", key("workbench.action.toggleAuxiliaryBar"))],
+            ),
+            "workbench.action.toggleAuxiliaryBar",
         ))
         .into_any_element()
 }
@@ -2023,16 +2114,68 @@ fn render_activity_bar<T: ShellHost>(host: &T, cx: &mut Context<T>) -> AnyElemen
 
 // --------------------------------------------------------------------- 侧边栏
 
+fn render_auxiliary<T: ShellHost>(
+    host: &mut T,
+    window: &mut Window,
+    cx: &mut Context<T>,
+    width: f32,
+) -> AnyElement {
+    let outline = host
+        .shell()
+        .contributions
+        .get(crate::outline::registry::OUTLINE_VIEW)
+        .cloned();
+    let title = outline
+        .as_ref()
+        .map(|c| text(host, &c.title))
+        .unwrap_or_default();
+    let content = outline.and_then(|c| host.render_view(&c.factory_key, window, cx));
+    let shell = host.shell();
+    let p = Palette {
+        shell,
+        theme: host.theme(),
+    };
+    div()
+        .id("auxiliary")
+        .debug_selector(|| "auxiliary".into())
+        .track_focus(&shell.auxiliary_focus)
+        .flex()
+        .flex_col()
+        .h_full()
+        .w(shell.z(width))
+        .flex_shrink_0()
+        .overflow_hidden()
+        .bg(p.or("sideBar.background", "editor.background"))
+        .text_color(p.or("sideBar.foreground", "editor.foreground"))
+        .child(
+            div()
+                .h(shell.z(PART_TITLE_HEIGHT))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .px(shell.z(20.))
+                .text_size(shell.z(11.))
+                .bg(p.or("sideBarTitle.background", "sideBar.background"))
+                .text_color(p.or("sideBarTitle.foreground", "sideBar.foreground"))
+                .child(title),
+        )
+        .children(content)
+        .into_any_element()
+}
+
 fn render_sidebar<T: ShellHost>(
     host: &mut T,
     window: &mut Window,
     cx: &mut Context<T>,
+    width: f32,
+    detached_outline: bool,
 ) -> AnyElement {
     let container = host.shell().active_container();
     let mut sections: Vec<(String, Contribution)> = host
         .shell()
         .contributions
         .entries()
+        .filter(|(id,_)| !detached_outline || *id!=crate::outline::registry::OUTLINE_VIEW)
         .filter(|(_, c)| matches!(&c.placement, Placement::Sidebar { container: k } if k.as_ref() == container))
         .map(|(id, c)| (id.to_owned(), c.clone()))
         .collect();
@@ -2090,12 +2233,21 @@ fn render_sidebar<T: ShellHost>(
                 shell.schedule_save(cx);
                 cx.notify();
             }));
+        // 打开的编辑器按可见行数取高，空列表只占标题，剩余空间留给文件树和大纲。
+        let compact = id == OPEN_EDITORS;
         let section = div()
             .flex()
             .flex_col()
-            .when(!collapsed, |d| d.flex_1().min_h_0())
+            .when(!collapsed && !compact, |d| d.flex_1().min_h_0())
             .child(header)
-            .children(content.map(|c| div().flex().flex_col().flex_1().min_h_0().child(c)));
+            .children(content.map(|c| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .when(!compact, |d| d.flex_1())
+                    .min_h_0()
+                    .child(c)
+            }));
         body = body.child(section);
     }
     let title_action = host.sidebar_title_action(&container, window, cx);
@@ -2109,7 +2261,7 @@ fn render_sidebar<T: ShellHost>(
         .id("sidebar")
         .debug_selector(|| "sidebar".into())
         .track_focus(&shell.sidebar_focus.clone())
-        .w(shell.z(shell.layout.sidebar_width))
+        .w(shell.z(width))
         .h_full()
         .flex_shrink_0()
         .flex()
@@ -2184,6 +2336,8 @@ fn render_editor_area<T: ShellHost>(
     let bars = render_editor_bars(host, cx);
     let hint = render_cursor_hint(host);
     let editor = div()
+        .id("shell-editor-area")
+        .debug_selector(|| "shell-editor-area".into())
         .relative()
         .flex()
         .flex_col()
@@ -2207,7 +2361,7 @@ fn render_editor_area<T: ShellHost>(
     let panel = render_panel(host, window, cx);
     let location = host.shell().panel_location();
     let sash = if location.is_horizontal() {
-        sash_vertical(host, cx, false)
+        sash_vertical(host, cx, Part::Panel)
     } else {
         sash_horizontal(cx)
     };
