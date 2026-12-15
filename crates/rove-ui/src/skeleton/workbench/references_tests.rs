@@ -444,9 +444,9 @@ fn the_twelve_appendix_commands_all_run(cx: &mut TestAppContext) {
     assert!(!view.read_with(cx, |v, _| v.references_state().has_result()));
 }
 
-/// 类型命令在命令面板里可用。
+/// 类型与调用层级命令在命令面板里可用。
 #[gpui::test]
-fn only_call_hierarchy_commands_remain_hidden(cx: &mut TestAppContext) {
+fn all_hierarchy_commands_are_available(cx: &mut TestAppContext) {
     let f = Fixture::new("{}");
     let (view, cx) = f.open(Fake::default(), cx);
     for (id, _, _) in reg::HIERARCHY {
@@ -454,17 +454,8 @@ fn only_call_hierarchy_commands_remain_hidden(cx: &mut TestAppContext) {
             view.read_with(cx, |v, _| v.commands.registry().get(id).is_some()),
             "{id} 应已登记"
         );
-        if reg::is_type_command(id) {
-            assert!(cx.update(|_, cx| crate::keys::is_implemented(id, cx)));
-            continue;
-        }
-        assert!(
-            !cx.update(|_, cx| crate::keys::is_implemented(id, cx)),
-            "{id} 不应出现在命令面板里"
-        );
-        // 行为为空：跑一遍不 panic、也不改变任何状态。
+        assert!(cx.update(|_, cx| crate::keys::is_implemented(id, cx)));
         run(&view, id, cx);
-        assert!(!view.read_with(cx, |v, _| v.references_state().has_result()));
     }
     // 12 条实现的命令都在命令面板里。
     for (id, _, _) in reg::COMMANDS {

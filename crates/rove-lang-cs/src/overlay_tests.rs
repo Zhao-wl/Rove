@@ -421,3 +421,61 @@ fn superseded_file_versions_lose_their_relation_ownership() {
     );
     assert!(view.implementations(IFOO_RUN).is_empty());
 }
+
+#[test]
+fn call_hierarchy_cancels_during_traversal_and_replaces_shadowed_sites() {
+    use crate::relations::{Usage, UsageRecord};
+    use rove_base::{Cancellation, Error};
+    let mut t = TestIndex::default();
+    let file = t.file("Assets/A.cs", 1);
+    let caller = t.symbol("A|M:Foo.A", "A", KIND_METHOD, None);
+    let callee = t.symbol("A|M:Foo.B", "B", KIND_METHOD, None);
+    let invocation = UsageRecord::new(Some(caller), Usage::Invocation).unwrap();
+    for line in 0..4096 {
+        t.reference(callee, file, line, 0);
+        t.usages.insert((file, line, 0, callee), invocation);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("calls.idx");
+    t.write(&path).unwrap();
+    let index = CsIndex::open(&path).unwrap();
+    let view = L2View::new(&index, None);
+    for (symbol, incoming) in [(caller, false), (callee, true)] {
+        let cancel = Cancellation::default();
+        let mut count = 0;
+        let result = view.visit_call_candidates(symbol, incoming, &cancel, |_, _| {
+            count += 1;
+            if count == 17 {
+                cancel.cancel();
+            }
+            Ok(())
+        });
+        assert!(matches!(result, Err(Error::Cancelled)));
+        assert!((17..=1024).contains(&count));
+    }
+    let mut segment = rename_segment();
+    segment.owners.clear();
+    segment.symbols = vec![
+        sym("A|M:Foo.B", "B", KIND_METHOD, None),
+        sym("A|M:Foo.A", "A", KIND_METHOD, None),
+    ];
+    let mut site = occ(42, 7, 0, false);
+    site.usage = UsageRecord::new(Some(1), Usage::Invocation).unwrap();
+    segment.files = vec![SegFile {
+        path: "Assets/A.cs".into(),
+        hash: 2,
+        occurrences: vec![site],
+        ..Default::default()
+    }];
+    let ov = Overlay::build(&index, &[segment]);
+    let updated = L2View::new(&index, Some(&ov));
+    let mut calls = vec![];
+    updated
+        .visit_call_candidates(callee, true, &Cancellation::default(), |o, u| {
+            let (from, to) = u.bind(&o, updated.symbol_count()).unwrap().call().unwrap();
+            calls.push((from, to.symbol, to.line));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(calls, vec![(caller, callee, 42)]);
+}

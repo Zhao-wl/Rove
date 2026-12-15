@@ -1576,3 +1576,62 @@ fn hierarchy_is_direct_path_scoped_and_snapshot_bound() {
         .type_children(&root, true, &Cancellation::default())
         .is_err());
 }
+
+#[test]
+fn call_hierarchy_distinguishes_overloads_method_groups_and_recursion() {
+    use crate::relations::{Usage, UsageRecord};
+    let path = "Assets/Z.cs";
+    let text = "void A(){ B(); B(); B(1); A(); Action x = B; }\nvoid B(){}\nvoid B(int n){}";
+    let f = fixture_files(&[(path, text)], |t, _| {
+        let a = t.symbol("App|M:C.A", "A", KIND_METHOD, None);
+        let b = t.symbol("App|M:C.B", "B", KIND_METHOD, None);
+        let overload = t.symbol("App|M:C.B(System.Int32)", "B", KIND_METHOD, None);
+        t.def(a, 2, 0, 5);
+        t.def(b, 2, 1, 5);
+        t.def(overload, 2, 2, 5);
+        for (sym, name, n, invoke) in [
+            (b, "B", 0, true),
+            (b, "B", 1, true),
+            (overload, "B", 2, true),
+            (a, "A", 1, true),
+            (b, "B", 3, false),
+        ] {
+            let (line, col) = word(text, name, n);
+            t.reference(sym, 2, line, col);
+            if invoke {
+                t.usages.insert(
+                    (2, line, col, sym),
+                    UsageRecord::new(Some(a), Usage::Invocation).unwrap(),
+                );
+            }
+        }
+    });
+    let c = Cancellation::default();
+    let root = f.router.call_root(&point(path, (0, 5)), &c).unwrap();
+    let out = f.router.call_children(&root, false, &c).unwrap();
+    assert_eq!(out.len(), 3);
+    assert!(out[0].recursive);
+    assert!(f
+        .router
+        .call_children(&out[0], false, &c)
+        .unwrap()
+        .is_empty());
+    assert_eq!(out[1].calls.len(), 2);
+    assert_eq!(out[2].calls.len(), 1);
+    let b = f.router.call_root(&point(path, (1, 5)), &c).unwrap();
+    let incoming = f.router.call_children(&b, true, &c).unwrap();
+    assert_eq!(incoming.len(), 1);
+    assert_eq!(incoming[0].calls.len(), 2);
+    c.cancel();
+    assert!(matches!(
+        f.router.call_children(&root, false, &c),
+        Err(Error::Cancelled)
+    ));
+    f.semantic.mark_stale(path);
+    assert!(!f.router.type_node_current(&root));
+    f.semantic.set(None, SemanticStatus::NotInstalled);
+    assert!(f
+        .router
+        .call_root(&point(path, (0, 5)), &Cancellation::default())
+        .is_err());
+}

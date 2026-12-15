@@ -814,6 +814,33 @@ impl<'a> L2View<'a> {
         }
     }
 
+    pub(crate) fn visit_call_candidates(
+        &self,
+        symbol: u32,
+        incoming: bool,
+        cancel: &rove_base::Cancellation,
+        mut visit: impl FnMut(Occurrence, crate::relations::UsageRecord) -> rove_base::Result<()>,
+    ) -> rove_base::Result<()> {
+        self.base
+            .visit_call_candidates(symbol, incoming, cancel, |site, usage| {
+                if self.shadowed(site.file) {
+                    return Ok(());
+                }
+                visit(site, usage)
+            })?;
+        if let Some(ov) = self.overlay {
+            for f in &ov.files {
+                cancel.check()?;
+                if !f.deleted {
+                    for (&site, &usage) in f.occurrences.iter().zip(&f.usages) {
+                        visit(site, usage)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// 同一文件内按出现顺序读取，覆盖文件只使用本次重绑的记录。
     pub fn file_usages(
         &self,
