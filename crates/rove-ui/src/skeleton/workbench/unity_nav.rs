@@ -19,6 +19,17 @@ struct Link {
     at: Position,
 }
 
+fn checked_asset(
+    folder: &Folder,
+    absolute: &std::path::Path,
+) -> Result<std::path::PathBuf, &'static str> {
+    let real = absolute.canonicalize().map_err(|_| MISSING)?;
+    if !real.starts_with(folder.root().canonicalize().map_err(|_| MISSING)?) {
+        return Err(MISSING);
+    }
+    Ok(real)
+}
+
 fn resolve(
     folder: &Folder,
     path: &WorkspacePath,
@@ -27,10 +38,7 @@ fn resolve(
 ) -> Result<(Target, bool), &'static str> {
     use std::io::Read;
     let absolute = folder.absolute(path);
-    let real = absolute.canonicalize().map_err(|_| MISSING)?;
-    if !real.starts_with(folder.root().canonicalize().map_err(|_| MISSING)?) {
-        return Err(MISSING);
-    }
+    let real = checked_asset(folder, &absolute)?;
     let script = real
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("cs"));
@@ -244,6 +252,11 @@ mod tests {
         let absolute = tmp.path().join("A.asset");
         let folder =
             Folder::start(tmp.path(), WorkspaceConfig::default().without_watching()).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let outside = other.path().join("A.asset");
+        std::fs::write(&outside, b"same name outside workspace").unwrap();
+        assert_eq!(checked_asset(&folder, &outside), Err(MISSING));
+        assert!(WorkspacePath::new("../A.asset").is_err());
         let mut link = Link {
             guid: "11111111111111111111111111111111".into(),
             id: 9,
