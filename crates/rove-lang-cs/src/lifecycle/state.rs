@@ -109,6 +109,11 @@ pub struct IndexInfo {
     pub generation: u64,
     /// 已标记为过期的文件数（#38 据此把这些文件的结果降级为近似）。
     pub stale_files: usize,
+    /// Assets 与 Packages 下发现的 C# 文件，及其中在可查询的 L2 视图里有记录的文件。
+    /// 按路径计数，不代表未保存的缓冲区或过期记录能精确导航。
+    pub source_files: usize,
+    pub covered_files: usize,
+    pub component_missing: bool,
     pub prefetch: PrefetchState,
     /// 没有 csproj，按 asmdef 推断项目结构。
     pub inferred_project: bool,

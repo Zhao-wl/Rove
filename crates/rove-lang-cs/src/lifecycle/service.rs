@@ -315,6 +315,8 @@ impl IndexLifecycle {
             log: None,
             meta: ProjectMeta::default(),
             inputs: ProjectInputs::default(),
+            coverage: BTreeMap::new(),
+            covered: 0,
             tx: tx.clone(),
             resident: None,
             pending: Pending::default(),
@@ -348,6 +350,9 @@ impl IndexLifecycle {
     }
     /// `rove.index.rebuild` / 失败通知的“重试”。
     pub fn rebuild(&self) {
+        if matches!(self.status().state, IndexState::Building { .. }) {
+            return;
+        }
         self.shared.cancel_prefetch();
         let _ = self.tx.send(Command::Rebuild);
     }
@@ -463,6 +468,8 @@ struct Worker {
     log: Option<Arc<IndexLog>>,
     meta: ProjectMeta,
     inputs: ProjectInputs,
+    coverage: BTreeMap<String, bool>,
+    covered: usize,
 }
 
 /// 超过这个时间的 `*.tmp` 视为崩溃遗留（同一项目在另一个窗口里正在构建的临时文件不删）。
@@ -532,10 +539,49 @@ impl Worker {
 
     // ───────────── #35 增量更新 ─────────────
 
+    fn recount(&mut self) {
+        let snapshot = lock(&self.shared.snapshot).clone();
+        let view = snapshot.as_ref().map(|s| s.view());
+        self.covered = 0;
+        for (path, found) in &mut self.coverage {
+            *found = view.as_ref().is_some_and(|v| v.file_id(path).is_some());
+            self.covered += usize::from(*found);
+        }
+        self.report_coverage();
+    }
+
+    fn report_coverage(&self) {
+        self.shared.update(|s| {
+            s.info.source_files = self.coverage.len();
+            s.info.covered_files = self.covered;
+        });
+    }
+
+    // 增量重绑只刷新变化路径，避免每次保存遍历整个项目。
+    fn refresh_paths(&mut self, paths: &[String]) {
+        let snapshot = lock(&self.shared.snapshot).clone();
+        let view = snapshot.as_ref().map(|s| s.view());
+        for path in paths {
+            if !path.starts_with("Assets/") && !path.starts_with("Packages/") {
+                continue;
+            }
+            if self.coverage.remove(path).unwrap_or(false) {
+                self.covered -= 1;
+            }
+            if self.root.join(path).is_file() {
+                let found = view.as_ref().is_some_and(|v| v.file_id(path).is_some());
+                self.coverage.insert(path.clone(), found);
+                self.covered += usize::from(found);
+            }
+        }
+        self.report_coverage();
+    }
+
     /// 把源文件变化交给常驻进程（必要时先拉起）。没有常驻组件时只保留过期标记。
     fn forward(&mut self, mut paths: Vec<String>) {
         paths.sort();
         paths.dedup();
+        self.refresh_paths(&paths);
         let Some(snapshot) = lock(&self.shared.snapshot).clone() else {
             return;
         };
@@ -712,6 +758,7 @@ impl Worker {
         let files = overlay.file_count();
         let bytes = fs::metadata(&journal).map_or(0, |m| m.len());
         self.publish_overlay(&snapshot, Some(Arc::new(overlay)));
+        self.refresh_paths(done);
         if !done.is_empty() {
             let count = {
                 let mut stale = lock(&self.shared.stale);
@@ -828,8 +875,10 @@ impl Worker {
     }
 
     fn rescan_inputs(&mut self) -> bool {
-        match inputs::scan(&self.root, &self.cancel) {
-            Ok(inputs) => {
+        match inputs::scan_sources(&self.root, &self.cancel) {
+            Ok((inputs, paths)) => {
+                self.coverage = paths.into_iter().map(|p| (p, false)).collect();
+                self.recount();
                 self.inputs = inputs;
                 let inferred = self.inputs.inferred();
                 self.shared.update(|s| s.info.inferred_project = inferred);
@@ -837,7 +886,10 @@ impl Worker {
             }
             Err(e) => {
                 if self.cancel.check().is_ok() {
-                    self.log(&format!("cannot scan project inputs: {e}"));
+                    self.fail(
+                        FailureKind::InvalidOutput,
+                        format!("cannot scan project inputs: {e}"),
+                    );
                 }
                 false
             }
@@ -854,6 +906,7 @@ impl Worker {
             return;
         }
         if !self.inputs.has_csharp() {
+            lock(&self.shared.snapshot).take();
             self.set_state(IndexState::NoCSharp);
             return;
         }
@@ -926,6 +979,7 @@ impl Worker {
             s.state = IndexState::MissingProjectFiles;
             s.info = super::state::IndexInfo {
                 cache_dir: s.info.cache_dir.take(),
+                source_files: self.inputs.sources,
                 log: s.info.log.take(),
                 ..Default::default()
             };
@@ -948,17 +1002,27 @@ impl Worker {
             .build
             .clone()
             .filter(|b| b.generation == generation);
-        match open_checked(
-            &path,
-            record.as_ref(),
-            &self.inputs,
-            self.expected_version(),
-        ) {
+        let probe = self.builder.probe_version();
+        let expected = probe
+            .as_ref()
+            .ok()
+            .copied()
+            .flatten()
+            .unwrap_or(EXPECTED_INDEXER_VERSION);
+        match open_checked(&path, record.as_ref(), &self.inputs, expected) {
             Ok(index) if self.empty_without_projects(&index) => self.missing_projects(),
+            Ok(index) if index.files().is_empty() && self.inputs.sources > 0 => self.build(),
             Ok(index) => {
                 self.log(&format!("cached index {generation:016x} is valid"));
                 self.publish(generation, path.clone(), index, true, record.as_ref());
-                self.set_state(IndexState::Ready);
+                self.shared.update(|s| {
+                    s.info.component_missing = matches!(probe, Err(BuildFailure::Missing));
+                    s.info.component_issue = match probe {
+                        Err(BuildFailure::Incompatible(why)) => Some(why),
+                        _ => None,
+                    };
+                    s.state = IndexState::Ready;
+                });
                 self.prefetch(&path);
                 self.verify_samples(generation);
             }
@@ -1061,6 +1125,7 @@ impl Worker {
             trusted,
         });
         let old = lock(&self.shared.snapshot).replace(snapshot);
+        self.recount();
         if let Some(old) = old.filter(|o| o.generation != generation) {
             old.base.retired.store(true, Ordering::Release);
             // 先放手旧快照（没有其他持有者时文件随即删除），再发布状态。
@@ -1209,10 +1274,14 @@ impl Worker {
                 .as_ref()
                 .is_some_and(|s| s.trusted);
             if trusted {
-                // 用户要求重建但组件不在：已有的有效索引继续用。
-                self.set_state(IndexState::Ready);
+                self.shared.update(|s| {
+                    s.info.component_issue = None;
+                    s.info.component_missing = true;
+                    s.state = IndexState::Ready;
+                });
             } else {
                 lock(&self.shared.snapshot).take();
+                self.recount();
                 self.set_state(IndexState::NotInstalled);
             }
             return;
@@ -1225,11 +1294,13 @@ impl Worker {
             if trusted {
                 let why = why.clone();
                 self.shared.update(|s| {
+                    s.info.component_missing = false;
                     s.info.component_issue = Some(why);
                     s.state = IndexState::Ready;
                 });
             } else {
                 lock(&self.shared.snapshot).take();
+                self.recount();
                 self.set_state(IndexState::Incompatible(why.clone()));
             }
             return;
@@ -1240,6 +1311,7 @@ impl Worker {
             slot.take();
         }
         drop(slot);
+        self.recount();
         let failure = Failure::from_build(&failure);
         self.fail(failure.kind, failure.detail);
     }
@@ -1268,6 +1340,11 @@ impl Worker {
                 self.missing_projects();
                 return Ok(());
             }
+        }
+        if index.files().is_empty() && self.inputs.sources > 0 {
+            return Err(BuildFailure::InvalidOutput(
+                "empty C# index with source files".into(),
+            ));
         }
         let expected = self.expected_version();
         if index.header().indexer_version != expected {
@@ -1306,6 +1383,7 @@ impl Worker {
             self.clean_l2(&cache, Some(generation));
         }
         self.shared.update(|s| {
+            s.info.component_missing = false;
             s.info.component_issue = None;
             s.info.stale_files = stale;
             // 刚写完的文件就在系统缓存里。

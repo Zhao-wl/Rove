@@ -402,7 +402,9 @@ fn lifecycle_drives_the_item_from_open_to_failure_and_retry(cx: &mut TestAppCont
     wait(&view, cx, |s| s.state == IndexState::Ready);
     let e = entry(&view, cx).unwrap();
     assert_eq!(e.text, "$(check) C#");
-    assert!(e.tooltip.unwrap().contains("文件数：1，"));
+    let tooltip = e.tooltip.unwrap();
+    assert!(tooltip.contains("文件数：1，"));
+    assert!(tooltip.contains("源文件覆盖 1/1"));
     view.read_with(cx, |v, _| {
         assert!(v.shell.feedback.notifications().is_empty())
     });
@@ -414,6 +416,7 @@ fn lifecycle_drives_the_item_from_open_to_failure_and_retry(cx: &mut TestAppCont
         assert!(v.index.lifecycle().unwrap().is_stale("Assets/A.cs"));
     });
     cx.run_until_parked();
+    assert_eq!(entry(&view, cx).unwrap().text, "$(warning) C# 部分可用");
     assert!(entry(&view, cx)
         .unwrap()
         .tooltip

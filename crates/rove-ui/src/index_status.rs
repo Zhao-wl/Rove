@@ -96,6 +96,18 @@ const STRINGS: &[(&str, &str)] = &[
         "index.status.building",
         rove_i18n::zh_cn::INDEX_STATUS_BUILDING,
     ),
+    (
+        "index.status.degraded",
+        rove_i18n::zh_cn::INDEX_STATUS_DEGRADED,
+    ),
+    (
+        "index.tooltip.coverage",
+        rove_i18n::zh_cn::INDEX_TOOLTIP_COVERAGE,
+    ),
+    (
+        "index.tooltip.cachedOnly",
+        rove_i18n::zh_cn::INDEX_TOOLTIP_CACHED_ONLY,
+    ),
     ("index.status.ready", "$(check) C#"),
     ("index.status.updating", "$(sync~spin) C#"),
     ("index.status.failed", rove_i18n::zh_cn::INDEX_STATUS_FAILED),
@@ -428,7 +440,19 @@ pub fn status_entry(
             )
         }
         IndexState::Ready => (
-            s(strings, "index.status.ready", &[]),
+            s(
+                strings,
+                if info.component_missing
+                    || info.component_issue.is_some()
+                    || info.stale_files > 0
+                    || info.covered_files < info.source_files
+                {
+                    "index.status.degraded"
+                } else {
+                    "index.status.ready"
+                },
+                &[],
+            ),
             s(
                 strings,
                 "index.tooltip.ready",
@@ -454,6 +478,14 @@ pub fn status_entry(
             failure_summary(strings, failure.kind),
         ),
     };
+    if info.source_files > 0 {
+        tooltip.push('\n');
+        tooltip.push_str(&coverage_text(info, strings));
+    }
+    if info.component_missing {
+        tooltip.push('\n');
+        tooltip.push_str(&s(strings, "index.tooltip.cachedOnly", &[]));
+    }
     if info.stale_files > 0 && matches!(status.state, IndexState::Ready) {
         tooltip.push('\n');
         tooltip.push_str(&s(
@@ -480,6 +512,17 @@ pub fn status_entry(
         command: Some(SHOW_DETAILS.into()),
         kind: StatusKind::Standard,
     })
+}
+
+fn coverage_text(info: &rove_lang_cs::lifecycle::IndexInfo, strings: &dyn Strings) -> String {
+    s(
+        strings,
+        "index.tooltip.coverage",
+        &[
+            ("covered", info.covered_files.to_string()),
+            ("total", info.source_files.to_string()),
+        ],
+    )
 }
 
 /// 详情面板的文字行（纯数据，界面与测试共用）。第一行是状态（去掉图标）。
@@ -540,6 +583,17 @@ pub fn details_lines(status: &IndexStatus, strings: &dyn Strings, now_ms: u64) -
                 .iter()
                 .flat_map(|t| t.lines().map(str::to_owned)),
         ),
+    }
+    if info.source_files > 0
+        && matches!(
+            status.state,
+            IndexState::MissingProjectFiles
+                | IndexState::NotInstalled
+                | IndexState::Incompatible(_)
+                | IndexState::Failed(_)
+        )
+    {
+        lines.push(coverage_text(info, strings));
     }
     if info.cache_dir.is_some() && !matches!(status.state, IndexState::Ready) {
         if info.built_at_ms.is_some() {

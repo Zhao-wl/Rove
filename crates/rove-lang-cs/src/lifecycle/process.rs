@@ -186,6 +186,11 @@ pub trait IndexBuilder: Send + Sync {
     fn component_version(&self) -> Option<[u16; 4]> {
         None
     }
+
+    /// 打开缓存时区分版本未知和组件缺失，无需启动构建进程。
+    fn probe_version(&self) -> Result<Option<[u16; 4]>, BuildFailure> {
+        Ok(self.component_version())
+    }
 }
 
 /// 查找组件的函数：正式装配用 [`locate_indexer`]，测试替换成任意命令。
@@ -353,7 +358,11 @@ impl IndexBuilder for ProcessBuilder {
     }
 
     fn component_version(&self) -> Option<[u16; 4]> {
-        (self.locate)().ok().and_then(|c| c.version)
+        self.probe_version().ok().flatten()
+    }
+
+    fn probe_version(&self) -> Result<Option<[u16; 4]>, BuildFailure> {
+        (self.locate)().map(|c| c.version)
     }
 }
 
