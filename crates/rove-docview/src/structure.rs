@@ -2,6 +2,7 @@
 mod diagnostics;
 mod json_index;
 mod model;
+mod scene;
 
 pub use diagnostics::{ProblemKind, SyntaxProblem};
 
@@ -59,6 +60,7 @@ struct Document {
     roots: Arc<[StructureNode]>,
     cache: Mutex<Vec<CachedNode>>,
     reusable: Mutex<Reusable>,
+    scene: Option<scene::Scene>,
 }
 
 struct CachedNode {
@@ -197,6 +199,7 @@ impl ParsedStructure {
             lines,
             limit,
             roots,
+            scene: None,
             cache: Mutex::new(cache),
             reusable: Mutex::new(Reusable::new()),
         })))
@@ -224,6 +227,15 @@ impl ParsedStructure {
         text.push_str(inserted);
         text.push_str(suffix);
         let end_after = start + inserted.len();
+        if let Some(scene) = &self.0.scene {
+            let snapshot =
+                Self::parse_asset(&scene.path, version, text.into(), self.0.limit, cancel)?;
+            let changed = vec![Span::new(
+                Position::default(),
+                snapshot.0.lines.at(snapshot.0.text.len()),
+            )?];
+            return Ok(StructureUpdate { snapshot, changed });
+        }
         let Some(mut old_tree) = self.0.tree.clone() else {
             let snapshot =
                 Self::parse(self.0.language, version, text.into(), self.0.limit, cancel)?;
@@ -361,6 +373,14 @@ impl ParsedStructure {
         position: Position,
         cancel: &Cancellation,
     ) -> Result<Option<StructureNode>> {
+        if let Some(scene) = &self.0.scene {
+            cancel.check()?;
+            return self
+                .scene_offset(position)
+                .and_then(|byte| scene.at(byte))
+                .map(|i| scene.row(i, &self.0.lines))
+                .transpose();
+        }
         let mut nodes = self.0.roots.clone();
         let mut found = None;
         loop {
@@ -387,6 +407,19 @@ impl ParsedStructure {
         path: &str,
         cancel: &Cancellation,
     ) -> Result<Option<StructureNode>> {
+        if let Some(scene) = &self.0.scene {
+            let mut found = None;
+            for (i, o) in scene.asset.objects().iter().enumerate() {
+                cancel.check()?;
+                if path.strip_prefix('&').and_then(|s| s.parse::<i64>().ok()) == Some(o.file_id) {
+                    if found.is_some() {
+                        return Ok(None);
+                    }
+                    found = Some(scene.row(i, &self.0.lines)?);
+                }
+            }
+            return Ok(found);
+        }
         let mut candidates = vec![self.0.roots.clone()];
         while let Some(nodes) = candidates.pop() {
             cancel.check()?;
@@ -409,6 +442,14 @@ impl ParsedStructure {
 
     /// Get the exact decoded source value for a materialized node.
     pub fn value(&self, node: StructureNodeId) -> Result<&str> {
+        if let Some(scene) = &self.0.scene {
+            let object = scene
+                .asset
+                .objects()
+                .get(node.0 as usize)
+                .ok_or(Error::NotFound)?;
+            return Ok(&self.0.text[object.range.clone()]);
+        }
         let cache = self.0.cache.lock().expect("private structure cache");
         let index = usize::try_from(node.0).map_err(|_| Error::NotFound)?;
         let value = &cache.get(index).ok_or(Error::NotFound)?.value;
@@ -419,6 +460,9 @@ impl ParsedStructure {
 
     fn load(&self, node: StructureNodeId, cancel: &Cancellation) -> Result<Arc<[StructureNode]>> {
         cancel.check()?;
+        if let Some(scene) = &self.0.scene {
+            return scene.rows(Some(node.0 as usize), &self.0.lines, cancel);
+        }
         let mut cache = self
             .0
             .cache
