@@ -784,6 +784,11 @@ impl Folder {
                 Plan::CreateFile { path, read_only } => {
                     if snapshot.add(path.clone(), crate::contracts::EntryKind::File) {
                         emitted.push(FileEvent::Created(path.clone()));
+                    } else {
+                        // A preceding directory reconciliation may have discovered the file
+                        // before its contents were written. The debouncer folds modifications
+                        // into Create, so subscribers still need a content invalidation.
+                        emitted.push(FileEvent::Changed(path.clone()));
                     }
                     if let Some(read_only) = read_only {
                         snapshot.set_permission_read_only(&path, read_only);
@@ -1179,6 +1184,53 @@ mod tests {
                 sink.lock().unwrap().extend(batch.events.iter().cloned());
             }));
         (log, subscription)
+    }
+
+    #[test]
+    fn a_late_create_batch_refreshes_a_guid_seen_before_the_write() {
+        use crate::unity_guid::{GuidIndex, Lookup};
+        let dir = tempfile::tempdir().unwrap();
+        let folder = Folder::scan_root(dir.path(), config().without_watching()).unwrap();
+        let meta = folder.root().join("a.cs.meta");
+        let asset = folder.root().join("a.cs");
+        let guid = "0123456789abcdef0123456789abcdef";
+        let create = |path| {
+            notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::File))
+                .add_path(path)
+        };
+        std::fs::write(&asset, "class A {}").unwrap();
+        std::fs::write(&meta, "").unwrap();
+        // The first batch re-lists the parent and discovers the still empty metadata file.
+        folder.apply_watch_events(vec![create(asset)], false);
+        let index = GuidIndex::start(&folder, &Cancellation::default()).unwrap();
+        let wait_for = |wanted| {
+            let start = std::time::Instant::now();
+            loop {
+                let current = index.lookup(&folder, guid);
+                if current.as_ref().ok() == Some(&wanted) {
+                    break;
+                }
+                assert!(
+                    start.elapsed() < std::time::Duration::from_secs(5),
+                    "{current:?} vs {wanted:?}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        wait_for(Lookup::Missing);
+        let (log, _sub) = collect(&folder);
+        std::fs::write(&meta, format!("guid: {guid}\n")).unwrap();
+        let modify = notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Any))
+            .add_path(meta.clone());
+        folder.apply_watch_events(vec![create(meta), modify], false);
+        assert!(
+            log.lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e,FileEvent::Changed(p) if p.as_str()=="a.cs.meta")),
+            "lost metadata write"
+        );
+        wait_for(Lookup::Found(WorkspacePath::new("a.cs").unwrap()));
     }
 
     #[test]
