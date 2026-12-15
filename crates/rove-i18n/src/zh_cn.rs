@@ -638,6 +638,10 @@ pub const INDEX_TOOLTIP_NOT_INSTALLED: &str =
 pub const INDEX_TOOLTIP_READY: &str =
     "上次构建：{time}\n文件数：{files}，符号数：{symbols}\n缓存：{dir}（{size}）";
 pub const INDEX_TOOLTIP_REBUILDING: &str = "{progress}，{eta}。重建期间继续使用旧索引。";
+pub const INDEX_STATUS_DEGRADED: &str = "$(warning) C# 部分可用";
+pub const INDEX_TOOLTIP_COVERAGE: &str =
+    "Assets 和 Packages 源文件覆盖 {covered}/{total}。未覆盖的文件使用近似导航。";
+pub const INDEX_TOOLTIP_CACHED_ONLY: &str = "组件缺失，沿用已有索引。请安装语义组件后重建。";
 pub const INDEX_TOOLTIP_STALE: &str = "{count} 个文件在建立索引后被修改，它们的结果是近似的。";
 pub const INDEX_TOOLTIP_UPDATING: &str = "正在更新 {files} 个文件";
 pub const LARGE_FILE_GOTO_LINE_CANCEL_HINT: &str = "按 {key} 取消等待";

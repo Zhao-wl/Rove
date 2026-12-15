@@ -57,7 +57,15 @@ fn extension_is(name: &str, ext: &str) -> bool {
 /// 扫描项目输入。只读 `*.csproj`、`*.asmdef`、`*.asmref` 的内容，源文件只取路径；
 /// 不跟随符号链接与 reparse point。在后台线程调用。
 pub fn scan(root: &Path, cancel: &Cancellation) -> io::Result<ProjectInputs> {
+    scan_sources(root, cancel).map(|(inputs, _)| inputs)
+}
+
+pub(super) fn scan_sources(
+    root: &Path,
+    cancel: &Cancellation,
+) -> io::Result<(ProjectInputs, Vec<String>)> {
     let mut entries: Vec<(String, u64)> = Vec::new();
+    let mut paths = Vec::new();
     let mut inputs = ProjectInputs::default();
     for entry in fs::read_dir(root)?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -88,6 +96,7 @@ pub fn scan(root: &Path, cancel: &Cancellation) -> io::Result<ProjectInputs> {
                     continue;
                 } else if extension_is(&name, ".cs") {
                     inputs.sources += 1;
+                    paths.push(child.clone());
                     entries.push((format!("s:{child}"), 0));
                 } else if extension_is(&name, ".asmdef") || extension_is(&name, ".asmref") {
                     inputs.assembly_definitions += 1;
@@ -106,7 +115,7 @@ pub fn scan(root: &Path, cancel: &Cancellation) -> io::Result<ProjectInputs> {
         stream.extend_from_slice(&hash.to_le_bytes());
     }
     inputs.fingerprint = xxh64(&stream, 0);
-    Ok(inputs)
+    Ok((inputs, paths))
 }
 
 #[cfg(test)]

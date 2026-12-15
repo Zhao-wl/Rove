@@ -697,3 +697,69 @@ fn missing_unity_projects_skip_empty_cache_and_recover_on_create() {
     assert_eq!(status.info.files, 0);
     assert!(reopened.snapshot().is_none());
 }
+
+#[test]
+fn cached_index_without_component_reports_degraded_on_open() {
+    let p = project(2);
+    built(&p, &Arc::new(FakeIndexer::default()));
+    let life = process_lifecycle(&p, None);
+    let status = life.wait_until(WAIT, settled);
+    assert!(
+        ready(&status) && status.info.component_missing,
+        "{status:?}"
+    );
+    assert_eq!(
+        (status.info.covered_files, status.info.source_files),
+        (2, 2)
+    );
+    assert!(life.snapshot().unwrap().trusted);
+}
+
+#[test]
+fn coverage_rejects_empty_output_then_tracks_paths_and_cached_only_mode() {
+    let p = project(0);
+    fs::create_dir_all(p.root.join("Packages/P")).unwrap();
+    fs::write(p.root.join("Packages/P/P.cs"), "class P {}").unwrap();
+    // FakeIndexer 只收录 Assets。项目文件存在时空输出也不能冒充就绪。
+    let builder = Arc::new(FakeIndexer::default());
+    let life = p.start(&builder);
+    let failed = life.wait_until(WAIT, settled);
+    assert!(matches!(failed.state, IndexState::Failed(_)), "{failed:?}");
+    assert!(life.snapshot().is_none());
+    assert_eq!(
+        (failed.info.covered_files, failed.info.source_files),
+        (0, 1)
+    );
+    fs::write(p.root.join("Assets/Scripts/C.cs"), "class C {}").unwrap();
+    builder.block.store(true, Ordering::SeqCst);
+    life.rebuild();
+    let building = life.wait_until(WAIT, |s| matches!(s.state, IndexState::Building { .. }));
+    assert!(matches!(building.state, IndexState::Building { .. }));
+    for _ in 0..10 {
+        life.rebuild();
+    }
+    builder.block.store(false, Ordering::SeqCst);
+    let status = life.wait_until(WAIT, ready);
+    assert!(ready(&status), "{status:?}");
+    assert_eq!(
+        (status.info.covered_files, status.info.source_files),
+        (1, 2)
+    );
+    fs::remove_file(p.root.join("Packages/P/P.cs")).unwrap();
+    life.files_changed(&[SourceChange::Removed("Packages/P/P.cs".into())]);
+    let removed = life.wait_until(WAIT, |s| s.info.source_files == 1);
+    assert_eq!(
+        (removed.info.covered_files, removed.info.source_files),
+        (1, 1)
+    );
+    assert_eq!(builder.builds.load(Ordering::SeqCst), 3);
+    *builder.failures.lock().unwrap() = vec![BuildFailure::Missing, BuildFailure::Missing];
+    life.rebuild();
+    let cached = life.wait_until(WAIT, |s| s.info.component_missing);
+    assert!(cached.info.component_missing && life.snapshot().unwrap().trusted);
+    builder.failures.lock().unwrap().clear();
+    life.rebuild();
+    let recovered = life.wait_until(WAIT, |s| ready(s) && !s.info.component_missing);
+    assert!(ready(&recovered) && !recovered.info.component_missing);
+    assert_eq!(recovered.info.stale_files, 0);
+}
