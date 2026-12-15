@@ -15,7 +15,7 @@ impl Workbench {
         settings: &Arc<dyn Settings>,
         cx: &mut Context<Self>,
     ) -> Entity<ExplorerView> {
-        let strings: Arc<dyn Strings> = Arc::new(appearance::strings().unwrap());
+        let strings: Arc<dyn Strings> = appearance::shared_strings();
         let view = cx.new(|cx| ExplorerView::new(theme, strings, &**settings, cx));
         cx.observe(&view, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&view, |this, _, event: &ExplorerEvent, cx| {

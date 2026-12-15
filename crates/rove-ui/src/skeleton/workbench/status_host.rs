@@ -200,7 +200,7 @@ impl Workbench {
         } else {
             Vec::new()
         };
-        let strings = &self.strings;
+        let strings = self.strings.as_ref();
         let mut read_only =
             model::read_only_entry(strings, snapshot.size, &snapshot.read_only, &disabled);
         if let Some(entry) = read_only.as_mut().filter(|_| {
@@ -410,7 +410,7 @@ impl Workbench {
                 document.resource,
                 Resource::Workspace(_) | Resource::File(_)
             );
-        let strings = &self.strings;
+        let strings = self.strings.as_ref();
         let (items, placeholder) = match pick {
             Pick::Locale => return,
             Pick::Indent => (

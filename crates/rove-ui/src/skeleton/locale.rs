@@ -119,6 +119,24 @@ pub(super) fn translate(chinese: StringTable) -> Result<StringTable> {
 mod tests {
     use super::*;
     #[test]
+    fn shared_catalogs_are_isolated_and_released() {
+        use super::super::appearance::{message, shared_strings};
+        let previous = ACTIVE.replace(Locale::Chinese);
+        let zh = shared_strings();
+        ACTIVE.set(Locale::English);
+        let en = shared_strings();
+        assert!(Arc::ptr_eq(&en, &shared_strings()));
+        assert_eq!(message(en.as_ref(), "workbench.explorer", &[]), "Explorer");
+        assert_ne!(message(zh.as_ref(), "workbench.explorer", &[]), "Explorer");
+        ACTIVE.set(Locale::Chinese);
+        assert!(Arc::ptr_eq(&zh, &shared_strings()));
+        ACTIVE.set(previous);
+        let weak = Arc::downgrade(&en);
+        drop(en);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
     fn locale_precedence_and_readonly_argv() {
         use Locale::*;
         let dir = tempfile::tempdir().unwrap();

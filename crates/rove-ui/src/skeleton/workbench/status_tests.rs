@@ -1005,6 +1005,16 @@ fn status_encoding_on_a_real_unity_source_file(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn same_language_windows_share_the_catalog(cx: &mut TestAppContext) {
+    let fx = Fixture::new(r#"{"rove.locale":"zh-cn"}"#);
+    let (first, _) = fx.open(cx);
+    let (second, _) = fx.open(cx);
+    let a = first.read_with(cx, |v, _| v.strings.clone());
+    let b = second.read_with(cx, |v, _| v.strings.clone());
+    assert!(Arc::ptr_eq(&a, &b));
+}
+
+#[gpui::test]
 fn locale_command_switches_an_empty_window_and_preserves_user_files(cx: &mut TestAppContext) {
     let fx = Fixture::new("{\n    // untouched\n    \"editor.fontSize\": 14\n}\n");
     let argv = fx._user.path().join("argv.json");

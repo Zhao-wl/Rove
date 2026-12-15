@@ -17,7 +17,7 @@ impl Workbench {
         theme: Arc<dyn Theme>,
         cx: &mut Context<Self>,
     ) -> Entity<SearchView> {
-        let strings: Arc<dyn Strings> = Arc::new(appearance::strings().unwrap());
+        let strings: Arc<dyn Strings> = appearance::shared_strings();
         let view = cx.new(|cx| SearchView::new(root, settings, theme, strings, cx));
         cx.subscribe(&view, |this, sender, event: &SearchViewEvent, cx| {
             if this.pins.search.active().unwrap_or(&this.search) == &sender {

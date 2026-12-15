@@ -37,7 +37,7 @@ use rove_base::{
 use rove_buffer::{Document, ReadOnlyReason};
 use rove_commands::{center::CommandCenter, CommandExecutor, CommandRegistry, Invocation};
 use rove_config::{Key, Scope, Settings, SettingsChange};
-use rove_i18n::{Message, StringTable, Strings};
+use rove_i18n::{Message, Strings};
 use rove_syntax::highlight::{SyntaxDocuments, TreeSitterSyntax};
 use rove_theme::{Color, Theme};
 use rove_workspace::{EntryKind, FileEvent, Workspace};
@@ -285,7 +285,7 @@ pub struct Workbench {
     trace_switch: bool,
     switch_started: Option<(TabId, Instant)>,
     theme: Arc<dyn Theme>,
-    strings: StringTable,
+    strings: Arc<dyn Strings>,
     locale: super::locale::Locale,
     shell: Shell,
     /// #14 command table shared with the keybinding service (`crate::keys`).
@@ -314,7 +314,6 @@ pub struct Workbench {
     readonly_overrides: BTreeMap<DocumentId, bool>,
     /// #21：窗口内所有查找条共享的选项、上次的查找文本与历史。
     find_shared: crate::find::host::SharedFind,
-    find_strings: Arc<dyn Strings>,
     /// #24：快速打开与命令面板的状态（见 `quick_access_host.rs`）。
     quick: quick_access_host::QuickAccess,
     /// #40：C# 导航（查询路由、悬停、同名高亮、符号导航模式，见 `nav_host.rs`）。
@@ -593,7 +592,7 @@ impl Workbench {
             trace_switch: std::env::var_os("ROVE_EDITOR_SWITCH_TRACE").is_some(),
             switch_started: None,
             theme,
-            strings: appearance::strings().unwrap(),
+            strings: appearance::shared_strings(),
             locale,
             shell,
             commands: {
@@ -616,7 +615,6 @@ impl Workbench {
             workspace: None,
             readonly_overrides: BTreeMap::new(),
             find_shared: crate::find::host::FindShared::new(find_history),
-            find_strings: Arc::new(appearance::strings().unwrap()),
             quick: Default::default(),
             nav,
             semantic: semantic_host::SemanticState::new(&*services),
@@ -768,8 +766,7 @@ impl Workbench {
             let locale = super::locale::select(&*self.settings, cx);
             if locale != self.locale {
                 self.locale = locale;
-                self.strings = appearance::strings().unwrap();
-                self.find_strings = Arc::new(appearance::strings().unwrap());
+                self.strings = appearance::shared_strings();
                 self.status.invalidate();
                 let _ = shell::view::report(
                     self,
@@ -913,7 +910,7 @@ impl Workbench {
             .collect()
     }
     fn label(&self, key: &str, args: &[(&str, String)]) -> String {
-        appearance::message(&self.strings, key, args)
+        appearance::message(self.strings.as_ref(), key, args)
     }
     /// 主题没有给这个键设色时（各主题覆盖的键不同，例如 Dark+ 没有 `editorGroupHeader.tabsBorder`）
     /// 先用工作台登记的默认值，再不行就透明，与 VS Code 一致；热切换主题后也不会因缺色崩溃。
@@ -1238,7 +1235,7 @@ impl Workbench {
         });
         let find = {
             let (code, shared) = (code.clone(), self.find_shared.clone());
-            let (settings, strings) = (self.settings.clone(), self.find_strings.clone());
+            let (settings, strings) = (self.settings.clone(), self.strings.clone());
             let theme = self.theme.clone();
             cx.new(|cx| {
                 crate::find::host::FindHost::new(
@@ -1815,7 +1812,7 @@ impl Workbench {
         match self.index.apply(epoch, status) {
             Reaction::Notify(failure) => {
                 let (key, reason, message, actions) =
-                    index_status::failure_notification(&failure, &self.strings);
+                    index_status::failure_notification(&failure, self.strings.as_ref());
                 let _ = shell::view::report(self, &key, reason, message, actions, cx);
             }
             Reaction::Recovered => {
@@ -1828,7 +1825,7 @@ impl Workbench {
         }
         let entry = index_status::status_entry(
             self.index.status(),
-            &self.strings,
+            self.strings.as_ref(),
             rove_lang_cs::lifecycle::meta::now_ms(),
         );
         let shell = &mut self.shell;
@@ -2026,7 +2023,7 @@ impl Workbench {
     fn render_index_details(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let status = self.index.status();
         let now = rove_lang_cs::lifecycle::meta::now_ms();
-        let lines = index_status::details_lines(status, &self.strings, now);
+        let lines = index_status::details_lines(status, self.strings.as_ref(), now);
         let actions = index_status::details_actions(&status.state);
         let link = self
             .shell
@@ -2093,7 +2090,7 @@ impl ShellHost for Workbench {
         &mut self.shell
     }
     fn strings(&self) -> &dyn Strings {
-        &self.strings
+        self.strings.as_ref()
     }
     fn theme(&self) -> &dyn Theme {
         self.theme.as_ref()
@@ -2551,7 +2548,7 @@ pub(super) fn window_options(
         window_bounds: Some(window_bounds),
         titlebar: Some(TitlebarOptions {
             title: Some(
-                appearance::message(&appearance::strings().unwrap(), "app.title", &[]).into(),
+                appearance::message(appearance::shared_strings().as_ref(), "app.title", &[]).into(),
             ),
             appears_transparent: custom_title,
             ..Default::default()

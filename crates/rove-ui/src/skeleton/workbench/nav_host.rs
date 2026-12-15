@@ -2110,8 +2110,8 @@ impl Workbench {
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
         let scroll = self.nav.hover.scroll;
-        let body = nav_view::card_body(content.as_ref(), loading, &self.strings, &style);
-        let status = nav_view::status_row(content.as_ref(), &self.strings, &style);
+        let body = nav_view::card_body(content.as_ref(), loading, self.strings.as_ref(), &style);
+        let status = nav_view::status_row(content.as_ref(), self.strings.as_ref(), &style);
         let card = nav_view::frame(&style)
             .id("nav-hover")
             .track_focus(&focus)

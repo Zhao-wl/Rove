@@ -328,10 +328,11 @@ fn hash_searches_workspace_symbols_and_the_unavailable_hint_is_gone(cx: &mut Tes
         Some("未找到匹配的符号")
     );
     assert!(
-        view.read_with(cx, |v, _| v
-            .strings
-            .get("quickAccess.workspaceSymbols.unavailable")
-            .is_none()),
+        view.read_with(cx, |v, _| matches!(
+            v.strings
+                .text(&Message::key("quickAccess.workspaceSymbols.unavailable")),
+            Err(rove_base::Error::NotFound)
+        )),
         "降级提示的字符串不应再登记"
     );
 }

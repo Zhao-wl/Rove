@@ -16,8 +16,6 @@ fn main() {
             .unwrap()
             .as_millis()
     );
-    let strings = rove_ui::skeleton::appearance::strings().unwrap();
-    let message = |key| rove_ui::skeleton::appearance::message(&strings, key, &[]);
     // #28：`rove.exe <路径>`。无参时由工作台决定是否恢复工程；参数是文件就打开文件，是文件夹就作为
     // 工作区打开；不存在的路径照常开窗口，内容区显示错误占位页（UX_SPEC §6.4），不弹模态框。
     let (extensions, args) = split_extensions_arg(std::env::args_os().skip(1));
@@ -27,7 +25,9 @@ fn main() {
     let settings = match rove_ui::app_settings::open(user_dir) {
         Ok(settings) => settings,
         Err(e) => {
-            eprintln!("{} ({e})", message("app.noUserDir"));
+            let strings = rove_ui::skeleton::appearance::strings().unwrap();
+            let message = rove_ui::skeleton::appearance::message(&strings, "app.noUserDir", &[]);
+            eprintln!("{message} ({e})");
             std::process::exit(2)
         }
     };

@@ -371,7 +371,7 @@ impl Workbench {
         let mut widget = ListWidget::tree(model, RowHeight::Fixed(ROW_HEIGHT), options);
         widget.supports_find = false;
         let theme = self.theme.clone();
-        let strings = self.find_strings.clone();
+        let strings = self.strings.clone();
         let renderer = self.results_renderer(tree.clone());
         let list = cx.new(|cx| {
             let mut view = ListView::new(widget, theme, strings, cx);
@@ -598,7 +598,7 @@ impl Workbench {
         let focus = self.references.state.history_focus;
         let options = ListOptions::read(&*self.settings);
         let theme = self.theme.clone();
-        let strings = self.find_strings.clone();
+        let strings = self.strings.clone();
         let list = cx.new(|cx| {
             let mut widget = ListWidget::new(
                 Arc::new(StaticList::new(rows, Version(0))),

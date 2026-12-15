@@ -3,6 +3,25 @@ use crate::contributions::*;
 use rove_base::*;
 use rove_i18n::*;
 use std::sync::Arc;
+// 每个 GPUI 线程按语言共享不可变文案。最后一个使用者退出时释放整张表。
+pub(super) fn shared_strings() -> Arc<dyn Strings> {
+    use std::{cell::RefCell, sync::Weak};
+    thread_local! {
+        static ZH: RefCell<Weak<StringTable>> = const { RefCell::new(Weak::new()) };
+        static EN: RefCell<Weak<StringTable>> = const { RefCell::new(Weak::new()) };
+    }
+    let slot = match super::locale::current() {
+        super::locale::Locale::Chinese => &ZH,
+        super::locale::Locale::English => &EN,
+    };
+    if let Some(live) = slot.with_borrow(Weak::upgrade) {
+        return live;
+    }
+    let table = Arc::new(strings().unwrap());
+    slot.replace(Arc::downgrade(&table));
+    table
+}
+
 pub fn strings() -> Result<StringTable> {
     let mut t = chinese()?;
     for (k, v) in [
