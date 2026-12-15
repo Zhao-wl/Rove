@@ -1523,3 +1523,56 @@ fn an_untrusted_index_does_not_produce_semantic_tokens() {
         Some(ApproximationReason::IndexNotReady)
     ));
 }
+
+#[test]
+fn hierarchy_is_direct_path_scoped_and_snapshot_bound() {
+    let file = "Assets/Z.cs";
+    let text="partial class D<T>: I<T>, J {}\ninterface I<T> {}\ninterface J {}\nnamespace Other { class D<T> {} }";
+    let extra = "partial class D<T> {}";
+    let f = fixture_files(&[(file, text), ("Assets/ZZ.cs", extra)], |t, _| {
+        let d = t.symbol("App|T:D`1", "D", KIND_TYPE, None);
+        let i = t.symbol("App|T:I`1", "I", KIND_TYPE, None);
+        let j = t.symbol("App|T:J", "J", KIND_TYPE, None);
+        let other = t.symbol("App|T:Other.D`1", "D", KIND_TYPE, None);
+        t.def(d, 2, 0, 14);
+        t.def(d, 3, 0, 14);
+        t.def(i, 2, 1, 10);
+        t.def(j, 2, 2, 10);
+        t.def(other, 2, 3, 24);
+        t.relations.extend([
+            (d, i, 1),
+            (d, j, 1),
+            (i, j, 1),
+            (j, d, 1),
+            (other, j, 1),
+            (other, i, 2),
+        ]);
+    });
+    let cancel = Cancellation::default();
+    let root = f.router.type_root(&point(file, (0, 14)), &cancel).unwrap();
+    assert_eq!(root.definitions.len(), 2);
+    let parents = f.router.type_children(&root, true, &cancel).unwrap();
+    assert_eq!(parents.len(), 2);
+    let second = f.router.type_children(&parents[0], true, &cancel).unwrap();
+    assert_eq!(second.len(), 1);
+    assert!(f
+        .router
+        .type_children(&second[0], true, &cancel)
+        .unwrap()
+        .is_empty());
+    let interface = f.router.type_root(&point(file, (1, 10)), &cancel).unwrap();
+    let derived = f.router.type_children(&interface, false, &cancel).unwrap();
+    assert_eq!(derived.len(), 1);
+    assert_eq!(derived[0].definitions.len(), 2);
+    cancel.cancel();
+    assert!(matches!(
+        f.router.type_children(&root, true, &cancel),
+        Err(Error::Cancelled)
+    ));
+    f.semantic.set(None, SemanticStatus::NotInstalled);
+    assert!(!f.router.type_node_current(&root));
+    assert!(f
+        .router
+        .type_children(&root, true, &Cancellation::default())
+        .is_err());
+}

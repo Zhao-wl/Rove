@@ -1159,3 +1159,5 @@ pub const V11_NAVIGATIONHISTORY_SHOW: &str = "显示导航历史";
 pub const V11_NAVIGATIONHISTORY_TITLE: &str = "导航历史";
 pub const V11_NAVIGATIONHISTORY_EMPTY: &str = "尚无可用的导航记录。";
 pub const V11_NAVIGATIONHISTORY_HINT: &str = "筛选符号、文件或位置";
+pub const TYPES_EMPTY: &str = "没有更多直接相关类型。";
+pub const TYPES_UNAVAILABLE: &str = "当前没有精确的类型关系，请将光标移到类型名并等待索引就绪。";
