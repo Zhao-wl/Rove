@@ -803,3 +803,6 @@ fn sample_positions(index: &CsIndex, root: &std::path::Path) -> Option<(String, 
     }
     None
 }
+
+#[path = "v11_acceptance_tests.rs"]
+mod v11;

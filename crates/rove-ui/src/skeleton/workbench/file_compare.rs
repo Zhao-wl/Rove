@@ -16,6 +16,16 @@ struct Request {
     head: bool,
     buffer: Option<DocumentId>,
 }
+#[cfg(test)]
+impl Panel {
+    pub(super) fn has_changes(&self) -> bool {
+        self.open
+            .as_ref()
+            .and_then(|s| s.data.as_ref().ok())
+            .is_some_and(|r| !r.hunks.is_empty())
+    }
+}
+
 struct Session {
     request: Request,
     titles: [String; 2],
