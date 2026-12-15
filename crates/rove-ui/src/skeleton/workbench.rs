@@ -961,6 +961,8 @@ impl Workbench {
         let workspace: Arc<dyn Workspace> = folder.clone();
         self.scan_failed = false;
         self.workspace = Some(workspace.clone());
+        self.nav.unity_guids = None;
+        self.nav.unity_cancel.cancel();
         self.explorer.update(cx, |explorer, _| {
             explorer.set_branch_root(folder.root().to_owned());
             explorer.set_operations_folder(

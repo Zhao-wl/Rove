@@ -103,6 +103,17 @@ impl Workbench {
             .filter(|entry| entry.snapshot.version() == version && entry.limit == limit)
         {
             let snapshot = entry.snapshot.clone();
+            // Keep ordinary workspaces free of background .meta scans.
+            if snapshot.is_unity() && self.nav.unity_guids.is_none() {
+                if let Some(folder) = self.explorer.read(cx).operations_folder() {
+                    self.nav.unity_guids = rove_workspace::unity_guid::GuidIndex::start(
+                        folder,
+                        &Cancellation::default(),
+                    )
+                    .ok()
+                    .map(Arc::new);
+                }
+            }
             let key = (id, version);
             if self.structured.current != Some(key) {
                 let roots = snapshot.roots().unwrap_or_else(|_| Arc::from([]));

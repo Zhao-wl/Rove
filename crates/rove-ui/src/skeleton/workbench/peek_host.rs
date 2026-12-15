@@ -113,7 +113,9 @@ impl Workbench {
             context.add(peek_ctx::HAS_REFERENCES);
             context.add(peek_ctx::HAS_DEFINITION);
             context.add(peek_ctx::HAS_IMPLEMENTATION);
-        } else if self.unity_file_target(group, secondary, None, cx).is_some() {
+        } else if self.unity_file_target(group, secondary, None, cx).is_some()
+            || self.has_asset_link(group, secondary, cx)
+        {
             context.add(peek_ctx::HAS_DEFINITION);
         }
         let open = self.peek.open.get(&(group, secondary));

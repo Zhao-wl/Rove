@@ -775,3 +775,100 @@ fn unity_outline_f12_and_back_follow_the_local_object(cx: &mut TestAppContext) {
     press("alt-left", cx);
     assert_eq!(cursor(&view, cx), at);
 }
+
+#[gpui::test]
+fn unity_guid_f12_opens_exact_object_and_script_with_history(cx: &mut TestAppContext) {
+    use rove_workspace::unity_guid::Lookup;
+    let fx = Fixture::new("{}");
+    let asset = "a1111111111111111111111111111111";
+    let script = "b2222222222222222222222222222222";
+    let src=format!("--- !u!114 &30\nMonoBehaviour:\n  m_Script: {{fileID: 11500000, guid: {script}, type: 3}}\n  target: {{guid: {asset}, fileID: 73, type: 3}}\n");
+    let root = fx.folder.path();
+    std::fs::write(root.join("A.prefab"), &src).unwrap();
+    std::fs::write(
+        root.join("B.asset"),
+        "--- !u!1 &10\nGameObject:\n  m_Name: First\n--- !u!1 &73\nGameObject:\n  m_Name: Second\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("B.asset.meta"), format!("guid: {asset}\n")).unwrap();
+    std::fs::write(root.join("src/Player.cs.meta"), format!("guid: {script}\n")).unwrap();
+    let (view, cx) = fx.open(cx);
+    let at = pos(3, src.lines().nth(3).unwrap().find(asset).unwrap() as u64);
+    open_file(&view, "A.prefab", Some(at), cx);
+    let deadline = Instant::now() + std::time::Duration::from_secs(20);
+    while !view.read_with(cx, |v, cx| {
+        let Some(folder) = v.explorer.read(cx).operations_folder() else {
+            return false;
+        };
+        v.nav
+            .unity_guids
+            .as_ref()
+            .is_some_and(|i| matches!(i.lookup(folder, asset), Ok(Lookup::Found(_))))
+    }) {
+        assert!(Instant::now() < deadline, "GUID map unavailable");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        refresh(cx);
+    }
+    let press = |key: &str, cx: &mut VisualTestContext| {
+        let code = view.read_with(cx, |v, _| v.code_view().clone());
+        cx.update(|w, cx| w.focus(&code.focus_handle(cx)));
+        refresh(cx);
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        for _ in 0..3 {
+            refresh(cx);
+        }
+    };
+    let active = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.active_path().unwrap());
+    press("f12", cx);
+    assert_eq!(active(cx), "B.asset");
+    assert_eq!(cursor(&view, cx), pos(3, 10));
+    press("alt-left", cx);
+    assert_eq!(active(cx), "A.prefab");
+    assert_eq!(cursor(&view, cx), at);
+    move_cursor(
+        &view,
+        pos(
+            2,
+            src.lines().nth(2).unwrap().find("11500000").unwrap() as u64,
+        ),
+        cx,
+    );
+    press("f12", cx);
+    assert_eq!(active(cx), "src/Player.cs");
+    press("alt-left", cx);
+    assert_eq!(active(cx), "A.prefab");
+    let wait_for = |expected: Lookup, cx: &mut VisualTestContext| {
+        let deadline = Instant::now() + std::time::Duration::from_secs(25);
+        while !view.read_with(cx, |v, cx| {
+            let folder = v.explorer.read(cx).operations_folder().unwrap();
+            v.nav
+                .unity_guids
+                .as_ref()
+                .unwrap()
+                .lookup(folder, asset)
+                .ok()
+                .as_ref()
+                == Some(&expected)
+        }) {
+            assert!(Instant::now() < deadline, "expected {expected:?}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            refresh(cx);
+        }
+    };
+    std::fs::rename(root.join("B.asset"), root.join("Moved.asset")).unwrap();
+    std::fs::rename(root.join("B.asset.meta"), root.join("Moved.asset.meta")).unwrap();
+    wait_for(
+        Lookup::Found(WorkspacePath::new("Moved.asset").unwrap()),
+        cx,
+    );
+    move_cursor(&view, at, cx);
+    press("f12", cx);
+    assert_eq!(active(cx), "Moved.asset");
+    press("alt-left", cx);
+    std::fs::remove_file(root.join("Moved.asset")).unwrap();
+    wait_for(Lookup::Missing, cx);
+    press("f12", cx);
+    assert_eq!(active(cx), "A.prefab");
+    assert_eq!(cursor(&view, cx), at);
+}
