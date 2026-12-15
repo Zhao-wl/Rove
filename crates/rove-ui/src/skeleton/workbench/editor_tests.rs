@@ -909,7 +909,7 @@ fn middle_mouse_closes_a_tab_without_starting_a_text_scroll(cx: &mut TestAppCont
     cx.simulate_event(gpui::MouseDownEvent {
         button: gpui::MouseButton::Middle,
         position: at,
-        modifiers: Modifiers::default(),
+        modifiers: gpui::Modifiers::default(),
         click_count: 1,
         first_mouse: false,
     });
