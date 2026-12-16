@@ -1,10 +1,15 @@
 //! Review Workbench UI layer — embedded zero-network WebView2 Review Canvas
 //! (F1 Spatial Canvas, F5 Blast-Radius Graph, F6 Runtime Sequence Diff).
 
+pub mod ai_modal;
 pub mod canvas_assets;
 pub mod canvas_backend;
+pub mod canvas_view;
 #[cfg(windows)]
 pub mod canvas_webview;
+pub mod registry;
+pub mod sidebar;
+pub mod style;
 
 use canvas_backend::{CanvasBackend, CanvasEventSender};
 #[cfg(test)]

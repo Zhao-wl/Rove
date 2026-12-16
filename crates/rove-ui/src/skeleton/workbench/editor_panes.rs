@@ -133,6 +133,7 @@ impl Workbench {
             .h(px(settings.tab_height))
             // #29：`Placement::EditorTitle` 登记的按钮（显示源码 / 显示预览）。
             .children(self.markdown_title_actions(group, cx))
+            .children(self.review_title_actions(group, cx))
             .children(self.follow_title_action(group, cx))
             .children(self.title_controls(group, cx));
 
@@ -293,6 +294,8 @@ impl Workbench {
                     } else if crate::editors::settings::is_markdown_preview(&tab.kind) {
                         // #29：Markdown 预览（WebView2）。
                         body = body.child(self.markdown_viewport(group, tab.id, cx));
+                    } else if crate::editors::settings::is_review_canvas(&tab.kind) {
+                        body = body.child(self.review_canvas_viewport(group, tab.id, cx));
                     } else if matches!(&tab.kind, EditorKind::Placeholder { id, .. }
                         if id.as_ref() == crate::settings_ui::registry::EDITOR)
                     {
@@ -465,6 +468,7 @@ impl Workbench {
             self.label(crate::settings_ui::registry::TAB_TITLE, &[])
         } else {
             self.welcome_tab_title(&tab.resource)
+                .or_else(|| self.review_canvas_tab_title(&tab.resource))
                 .or_else(|| self.metadata_tab_title(&tab.resource))
                 .or_else(|| self.formatted_tab_title(&tab.resource))
                 .unwrap_or_else(|| self.editor.settings.tab_label(&tab.resource))

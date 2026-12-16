@@ -55,6 +55,15 @@
 | P1 | `rove.locale` | `"auto"` | 界面语言：`auto`（先只读参考共用用户目录下 `argv.json` 的 `locale`，再跟随系统）、`zh-cn`（简体中文）、`en`（英文） |
 | P1 | `rove.contextBasket.clearAfterCopy` | `false` | 复制后是否清空篮子（UX_SPEC §5.3） |
 | P0 | `rove.update.mode` | `"default"` | 自动更新：`none`（从不联网）/ `manual`（只在「检查更新」命令时检查）/ `start`（启动时检查一次，确认后下载）/ `default`（启动后延迟检查、之后每 6 小时一次、有新版本时后台下载）。键名带 `rove.` 前缀，避免与共用 settings.json 中 VS Code 的 `update.mode` 冲突；这是全程序唯一的网络出口（PROJECT_CHARTER §2.1） |
+| P1 | `rove.ai.activeProfile` | `"claude-cli"` | 当前激活的本机 AI 引擎档案 ID（如 `claude-cli` / `codex-cli` / `agy-cli` / `api-default`） |
+| P1 | `rove.ai.enabled` | `false` | 是否启用本机 AI 结构化审查增压；关闭时 100% 离线确定性运行，零网络请求 |
+| P1 | `rove.ai.profiles` | `[]` | 本机 AI 引擎的非敏感配置元数据列表（严禁包含明文 API Key） |
+| P1 | `rove.ai.reviewFeatures` | `{"blastRanking": true, "canvasSelection": true, "coreSublayers": true, "semanticHeat": true}` | 审查工作台 AI 结构化增压的细粒度功能开关（画布选卡 / 语义热力 / 核心子分层 / 影响面排序） |
+| P1 | `rove.review.blastRadius.maxOuterNodes` | `60` | 影响半径图谱（F5）单符号外环未改动节点默认展示上限 |
+| P1 | `rove.review.canvas.maxExpandedCards` | `12` | 审查空间画布（F1）默认最多展开的高热实体卡片数，超出按模块自动聚簇 |
+| P1 | `rove.review.defaultBase` | `"auto"` | 分支审查默认比较基准（`auto` 自动探测 `main`/`origin/HEAD`，或指定分支名/提交哈希） |
+| P1 | `rove.review.heatmap.enabled` | `true` | 审查模式下是否在代码视图中启用代码热力图染色与缩略图刻度（F2） |
+| P1 | `rove.review.refactorFold.enabled` | `true` | 审查模式下是否默认折叠 AST 确认的纯搬移与纯改名重构块（F3） |
 
 ## 5. 支持的 VS Code 设置项（按功能区）
 

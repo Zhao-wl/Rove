@@ -1200,3 +1200,154 @@ pub const CALLS_RECURSIVE: &str = "递归";
 pub const CALLS_JUMP: &str = "跳至调用点";
 pub const TYPES_EMPTY: &str = "没有更多直接相关类型。";
 pub const TYPES_UNAVAILABLE: &str = "当前没有精确的类型关系，请将光标移到类型名并等待索引就绪。";
+pub const REVIEW_CATEGORY: &str = "审查";
+pub const REVIEW_COMMAND_OPEN: &str = "打开审查工作台";
+pub const REVIEW_COMMAND_REFRESH: &str = "刷新分支审查快照";
+pub const REVIEW_COMMAND_SELECT_BASE: &str = "切换比较基准分支 / 提交范围";
+pub const REVIEW_COMMAND_OPEN_CANVAS: &str = "打开审查画布（空间画布）";
+pub const REVIEW_COMMAND_OPEN_BLAST_RADIUS: &str = "打开影响半径图谱";
+pub const REVIEW_COMMAND_OPEN_SEQUENCE_DIFF: &str = "打开运行时序 Diff";
+pub const REVIEW_COMMAND_CYCLE_HEAT_FILTER: &str = "切换代码热力过滤档位";
+pub const REVIEW_COMMAND_TOGGLE_REFACTOR_FOLD: &str = "切换折叠纯搬移与改名";
+pub const REVIEW_COMMAND_IMPORT_TRACE: &str = "导入改前/改后运行轨迹文件";
+pub const REVIEW_COMMAND_OPEN_AI_CONFIG: &str = "打开本机 AI 引擎配置与连通测试面板";
+pub const REVIEW_COMMAND_TEST_AI_CONNECTION: &str = "测试当前激活 AI 引擎连通性";
+pub const REVIEW_COMMAND_RETURN_TO_ANCHOR: &str = "从支线返回原审查位置";
+pub const REVIEW_TITLE: &str = "审查";
+pub const REVIEW_SECTION_LAYERS: &str = "分层";
+pub const REVIEW_SECTION_FILES: &str = "变更";
+pub const REVIEW_SECTION_LAYERS_COUNT: &str = "{count} 层";
+pub const REVIEW_SECTION_PEELED_COUNT: &str = "已剥 {count}";
+pub const REVIEW_STATUS_NAME: &str = "审查";
+pub const REVIEW_STATUS_TOOLTIP: &str =
+    "审查范围：{range}\n已剥离 {peeled}/{total} 层 · 剩余 {remaining} 文件\n{ai}";
+pub const REVIEW_STATUS_IDLE_TOOLTIP: &str = "审查工作台 · 点击打开";
+pub const REVIEW_REF_CHIP_TOOLTIP: &str =
+    "审查比较范围：{range}（{count} 文件）\n点击切换基准分支或历史提交范围";
+pub const REVIEW_TOOLBAR_LAYERS_ON: &str =
+    "虚拟剥洋葱分层 (F4)\n已启用：按变更性质隔离并支持一键剥离";
+pub const REVIEW_TOOLBAR_LAYERS_OFF: &str = "虚拟剥洋葱分层 (F4)\n已切换平铺模式：点击恢复分层视图";
+pub const REVIEW_TOOLBAR_HEAT_ALL: &str =
+    "热力过滤：全部显示 ({key})\n点击切换：全部 → 中/高热 → 仅高热";
+pub const REVIEW_TOOLBAR_HEAT_MID: &str =
+    "热力过滤：中/高热聚焦 ({key})\n已淡化低温样板行，点击切至仅高热";
+pub const REVIEW_TOOLBAR_HEAT_HIGH: &str = "热力过滤：仅高热核心 ≥80 ({key})\n点击恢复全部显示";
+pub const REVIEW_TOOLBAR_CANVAS: &str = "打开 / 聚焦审查画布 (F1 / F5 / F6)";
+pub const REVIEW_TOOLBAR_REFRESH: &str = "重新分析当前分支快照";
+pub const REVIEW_TOOLBAR_SORT_HEAT: &str =
+    "当前按逻辑热度降序排列 (F2)\n点击切换按符号实体/路径顺序";
+pub const REVIEW_TOOLBAR_SORT_ENTITY: &str =
+    "当前按符号实体/路径顺序排列 (F3)\n点击切换按逻辑热度降序";
+pub const REVIEW_EMPTY_NO_REPO: &str = "当前文件夹不是 Git 仓库。";
+pub const REVIEW_EMPTY_NO_CHANGES: &str = "相对 {base} 没有变更文件。";
+pub const REVIEW_EMPTY_ALL_PEELED: &str = "所有层已剥离或标记已阅。";
+pub const REVIEW_LOADING: &str = "正在分析分支变更…";
+pub const REVIEW_ERROR: &str = "审查分析失败：{reason}";
+pub const REVIEW_LAYER_ASSETS: &str = "资产";
+pub const REVIEW_LAYER_ASSETS_FULL: &str = "资产与元数据层";
+pub const REVIEW_LAYER_REFACTOR: &str = "重构";
+pub const REVIEW_LAYER_REFACTOR_FULL: &str = "自动生成与纯重构层";
+pub const REVIEW_LAYER_CONTRACTS: &str = "契约";
+pub const REVIEW_LAYER_CONTRACTS_FULL: &str = "契约与数据结构层";
+pub const REVIEW_LAYER_CORE: &str = "核心";
+pub const REVIEW_LAYER_CORE_FULL: &str = "核心业务逻辑层";
+pub const REVIEW_LAYER_TESTS: &str = "测试";
+pub const REVIEW_LAYER_TESTS_FULL: &str = "测试层";
+pub const REVIEW_LAYER_TOOLTIP: &str =
+    "{title} · {count} 文件 (+{added} / -{deleted})\n{extra}\n点击勾选即可已阅剥离 / 恢复";
+pub const REVIEW_LAYER_TOOLTIP_NO_EXTRA: &str =
+    "{title} · {count} 文件 (+{added} / -{deleted})\n点击勾选即可已阅剥离 / 恢复";
+pub const REVIEW_FILE_TOOLTIP: &str = "{path}\n热度 {score} · +{added} / -{deleted}{extra}";
+pub const REVIEW_FILE_REFACTOR_COUNT: &str = " · {count} 处重构可折叠";
+pub const REVIEW_EDITOR_FOLD_ON: &str =
+    "重构折叠已开启 (F3 · {key})\n收起 {count} 处 AST 确认的纯搬移/改名，点击展开原样";
+pub const REVIEW_EDITOR_FOLD_OFF: &str =
+    "重构折叠已关闭 (F3 · {key})\n展示原始行 Diff，点击收起 {count} 处纯重构";
+pub const REVIEW_DETOUR_RETURN: &str = "返回";
+pub const REVIEW_DETOUR_RETURN_TOOLTIP: &str = "返回审查锚点：{path}:{line} (Alt+←)";
+pub const REVIEW_CANVAS_TAB_CANVAS: &str = "空间画布";
+pub const REVIEW_CANVAS_TAB_BLAST: &str = "影响半径";
+pub const REVIEW_CANVAS_TAB_SEQUENCE: &str = "运行时序";
+pub const REVIEW_CANVAS_MODE_CANVAS: &str =
+    "空间画布 (F1)\n节点即真实代码卡片，支持拉出未改支线卡片";
+pub const REVIEW_CANVAS_MODE_BLAST: &str =
+    "影响半径图谱 (F5)\n照亮未改动但直接引用的存量消费方与既有测试";
+pub const REVIEW_CANVAS_MODE_SEQUENCE: &str =
+    "运行时序 Diff (F6)\n绿线新增调用 · 红虚线被短路/删除调用";
+pub const REVIEW_CANVAS_FOCUS_ON: &str = "聚焦模式已开启\n仅保留当前卡片 1–2 跳邻居，点击切换全览";
+pub const REVIEW_CANVAS_FOCUS_OFF: &str = "聚焦当前链路\n仅展开 1–2 跳邻居防杂乱，点击开启";
+pub const REVIEW_CANVAS_IMPORT_TRACE: &str = "导入 .rove-trace.json 改前/改后运行轨迹";
+pub const REVIEW_CANVAS_SOURCE_RECORDED: &str =
+    "数据来源：实跑录制轨迹 (.rove-trace.json)\n改前：{before}\n改后：{after}";
+pub const REVIEW_CANVAS_SOURCE_STATIC: &str =
+    "数据来源：静态调用图推演（精度：{precision}）\n导入 .rove-trace.json 可切换真实运行轨迹";
+pub const REVIEW_CANVAS_UNAVAILABLE: &str =
+    "当前环境不可用 WebView2 运行时，审查画布已降级，其他 5 项审查能力仍完整可用。";
+pub const REVIEW_CANVAS_LOADING: &str = "正在准备审查画布…";
+pub const REVIEW_TRACE_IMPORTED: &str = "已导入运行轨迹，运行时序 Diff 已切换为实跑录制模式。";
+pub const REVIEW_TRACE_FAILED: &str = "导入轨迹失败：{reason}";
+pub const REVIEW_BASE_PLACEHOLDER: &str = "选择比较基准分支或提交（支持工作区或单提交审查）";
+pub const REVIEW_BASE_AUTO: &str = "自动基准 ({base} → 工作区)";
+pub const REVIEW_BASE_COMMIT_DETAIL: &str = "仅审此提交 · {author} · {oid}";
+pub const REVIEW_BASE_RANGE_DETAIL: &str = "从此提交至今工作区 · {author} · {oid}";
+pub const REVIEW_AI_TITLE: &str = "AI 引擎";
+pub const REVIEW_AI_OFFLINE: &str = "离线";
+pub const REVIEW_AI_MODE_OFFLINE: &str = "离线确定性";
+pub const REVIEW_AI_MODE_BOOST: &str = "AI 增压";
+pub const REVIEW_AI_MASTER_TOOLTIP: &str =
+    "开启/关闭本机 AI 结构化增压\n关闭后 100% 离线确定性运行，零外联，6 项能力完整可用";
+pub const REVIEW_AI_CLOSE_TOOLTIP: &str = "关闭 (Esc)";
+pub const REVIEW_AI_DONE: &str = "完成";
+pub const REVIEW_AI_PROVIDER_CLAUDE: &str = "Claude Code";
+pub const REVIEW_AI_PROVIDER_CODEX: &str = "Codex";
+pub const REVIEW_AI_PROVIDER_AGY: &str = "AGY";
+pub const REVIEW_AI_PROVIDER_API: &str = "自定义 API";
+pub const REVIEW_AI_PROVIDER_CLAUDE_TIP: &str =
+    "Claude Code 订阅 CLI\n复用本机 OAuth 登录态 · 仅结构化信号，绝不写长文报告";
+pub const REVIEW_AI_PROVIDER_CODEX_TIP: &str =
+    "Codex 订阅 CLI\n复用本机 ChatGPT / OpenAI 订阅登录态";
+pub const REVIEW_AI_PROVIDER_AGY_TIP: &str =
+    "Antigravity CLI (agy)\n复用本机 Google / Workspace / Enterprise 订阅登录态";
+pub const REVIEW_AI_PROVIDER_API_TIP: &str =
+    "自定义 API（Windows 原生 WinHTTP 直连）\n支持 OpenAI Compatible / Anthropic / Gemini；Key 经 DPAPI 加密";
+pub const REVIEW_AI_SUB_CLI: &str = "{bin} · 订阅";
+pub const REVIEW_AI_SUB_AUTO_DETECT: &str = "{bin} · PATH 自动探测";
+pub const REVIEW_AI_FIELD_CLI_PATH: &str = "可执行路径";
+pub const REVIEW_AI_FIELD_CLI_PATH_PLACEHOLDER: &str = "留空自动扫描 PATH 与默认安装目录";
+pub const REVIEW_AI_FIELD_MODEL_OVERRIDE: &str = "模型覆写";
+pub const REVIEW_AI_FIELD_MODEL_OVERRIDE_PLACEHOLDER: &str = "留空使用订阅默认模型";
+pub const REVIEW_AI_FIELD_PROTOCOL: &str = "协议";
+pub const REVIEW_AI_FIELD_BASE_URL: &str = "Base URL";
+pub const REVIEW_AI_FIELD_API_KEY: &str = "API Key";
+pub const REVIEW_AI_FIELD_API_KEY_PLACEHOLDER: &str = "输入 Key（DPAPI 加密）或 env:OPENAI_API_KEY";
+pub const REVIEW_AI_FIELD_API_KEY_SAVED_PLACEHOLDER: &str =
+    "已加密保存（DPAPI）· 输入新 Key 可覆盖";
+pub const REVIEW_AI_AUTO_DETECT_TOOLTIP: &str = "自动扫描 PATH 与默认安装目录";
+pub const REVIEW_AI_DPAPI_TOOLTIP: &str =
+    "安全存储：API Key 经 Windows DPAPI 本机用户加密保存在 ai-secrets.bin\n绝不以明文写入与 VS Code 共用的 settings.json";
+pub const REVIEW_AI_TEST_BUTTON: &str = "连通测试";
+pub const REVIEW_AI_TEST_TOOLTIP: &str = "异步测试当前引擎路径/端点、认证状态与往返耗时";
+pub const REVIEW_AI_STATUS_IDLE: &str = "—";
+pub const REVIEW_AI_STATUS_IDLE_TOOLTIP: &str = "尚未测试连通 · 点击右侧插头图标测试";
+pub const REVIEW_AI_STATUS_TESTING: &str = "测试中…";
+pub const REVIEW_AI_STATUS_OK: &str = "✓ {ms}ms";
+pub const REVIEW_AI_STATUS_OK_TOOLTIP: &str =
+    "连通正常 · {ms}ms\n路径/端点：{target}\n认证：{auth}{model}";
+pub const REVIEW_AI_STATUS_ERR: &str = "✗ 失败";
+pub const REVIEW_AI_STATUS_ERR_TOOLTIP: &str = "连通失败：{diagnostic}\n路径/端点：{target}";
+pub const REVIEW_AI_BADGE_OFFLINE: &str =
+    "AI 增压已关闭 · 当前为 100% 离线确定性模式\n点击配置本机 CLI（Claude / Codex / AGY）或自定义 API";
+pub const REVIEW_AI_BADGE_OK: &str = "本机 AI 引擎：{name} · 已连通 {ms}ms\n点击切换或运行连通测试";
+pub const REVIEW_AI_BADGE_READY: &str = "本机 AI 引擎：{name}（已启用）\n点击配置或运行连通测试";
+pub const REVIEW_AI_BADGE_ERR: &str =
+    "AI 引擎异常：{name}（已自动回退离线确定性模式）\n{diagnostic}";
+pub const REVIEW_AI_SCOPE_CANVAS: &str =
+    "F1 空间画布主干选卡（{state}）\nAI 挑选 Top-K 架构卡片与聚簇名，连线仍由 Roslyn/AST 确定性生成";
+pub const REVIEW_AI_SCOPE_HEAT: &str =
+    "F2 语义热力图增压（{state}）\n区分样板分叉与高危逻辑，输出 ≤15 字悬停路标";
+pub const REVIEW_AI_SCOPE_SUBLAYERS: &str =
+    "F4 核心业务子分层（{state}）\n核心层 >10 文件时按业务意图拆为 2–4 个可剥离的子层";
+pub const REVIEW_AI_SCOPE_BLAST: &str =
+    "F5 影响半径风险排序（{state}）\n对未改消费方按缺分支/硬契约风险置顶";
+pub const REVIEW_AI_STATE_ON: &str = "已启用";
+pub const REVIEW_AI_STATE_OFF: &str = "已关闭";

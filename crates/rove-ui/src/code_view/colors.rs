@@ -321,6 +321,7 @@ pub fn theme_registry() -> ColorRegistry {
     // #76：「关于」浮层用到的 editorWidget.* / button.* / descriptionForeground。
     crate::about::registry::register_colors(&mut registry).expect("about colors");
     crate::settings_ui::registry::register_colors(&mut registry).expect("settings colors");
+    crate::review::registry::register_colors(&mut registry).expect("review colors");
     registry
 }
 

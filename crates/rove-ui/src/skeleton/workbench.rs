@@ -197,6 +197,9 @@ mod basket_tests;
 mod basket_view;
 mod bookmarks;
 mod link_host;
+mod review_host;
+#[cfg(test)]
+mod review_tests;
 mod startup_probe;
 // 代码视图（#19）的字号与行高来自 editor.fontSize / editor.lineHeight，
 // 窗口缩放（#16）在 `zoom_changed` 里乘到选项上；骨架不再自己定义常量。
@@ -363,6 +366,7 @@ pub struct Workbench {
     /// #149：自动更新服务与调度（见 `update_host.rs`）。
     updates: update_host::Updates,
     replacement: replacement_host::ReplacementBatch,
+    review: review_host::ReviewHost,
 }
 impl Workbench {
     /// 布局按工作区持久化到用户数据目录；单元测试不写用户目录。
@@ -556,6 +560,9 @@ impl Workbench {
                 .with_virtual_source(Arc::new(StaticPageSource(
                     crate::settings_ui::registry::RESOURCE,
                 )))
+                .with_virtual_source(Arc::new(StaticPageSource(
+                    crate::review::registry::CANVAS_RESOURCE,
+                )))
                 .with_virtual_source(follow_tail.previews.clone()),
             metadata_loader,
             large_files.long_lines.clone(),
@@ -633,6 +640,7 @@ impl Workbench {
             about: Default::default(),
             updates: Default::default(),
             replacement: replacement_host::ReplacementBatch::default(),
+            review: review_host::ReviewHost::new(&root, &*services),
             has_folder,
             large_files,
             follow_tail,
@@ -685,6 +693,9 @@ impl Workbench {
         }
         for id in crate::outline::structure::commands() {
             view.shell.mark_implemented(id);
+        }
+        for (id, _, _) in crate::review::registry::COMMANDS {
+            view.shell.mark_implemented(*id);
         }
         // 装配校验：每个贡献的工厂、标题与命令都必须存在（#2/#16 的职责）。
         for (id, c) in view.shell.contributions.entries() {
@@ -793,6 +804,7 @@ impl Workbench {
         }
         // #29：markdown.* 变化重新渲染；编辑器设置重建后恢复“预览是否可用”。
         self.markdown_settings_changed(keys);
+        self.review_settings_changed(keys, cx);
         self.outline_settings_changed(keys, cx);
         self.sync_structured_outline_style();
         if keys.contains("problems.visibility") || keys.contains("problems.decorations.enabled") {
@@ -893,6 +905,7 @@ impl Workbench {
         self.peek_theme_changed(cx);
         // #29：Markdown 预览只推主题变量，不重建实例。
         self.markdown_theme_changed();
+        self.review_theme_changed(cx);
         cx.notify();
     }
     fn find_hosts(&self) -> Vec<Entity<crate::find::host::FindHost>> {
@@ -1264,6 +1277,7 @@ impl Workbench {
         self.nav_code_event(group, secondary, event, cx);
         // #29：编辑器滚动 / 选区 → Markdown 预览。
         self.markdown_code_event(group, secondary, event);
+        self.review_code_event(group, secondary, event);
         match event {
             CodeViewEvent::UserScrolled {
                 old_top,
@@ -2063,7 +2077,7 @@ impl Workbench {
 }
 
 /// 骨架装配的工厂：视图容器与状态栏条目由工作台通用绘制，文件夹小节是骨架文件树，问题面板是空状态。
-const KNOWN_FACTORIES: [&str; 14] = [
+const KNOWN_FACTORIES: [&str; 16] = [
     crate::shell::catalog::OPEN_EDITORS,
     crate::shell::catalog::BOOKMARKS,
     CONTAINER_FACTORY,
@@ -2080,6 +2094,8 @@ const KNOWN_FACTORIES: [&str; 14] = [
     crate::navigation_history::VIEW,
     crate::context_basket::registry::SECTION,
     crate::follow_tail::TITLE_FACTORY,
+    crate::review::registry::LAYERS_VIEW,
+    crate::review::registry::TITLE_FACTORY,
 ];
 impl ShellHost for Workbench {
     fn shell(&self) -> &Shell {
@@ -2128,13 +2144,29 @@ impl ShellHost for Workbench {
             search_host::SEARCH_FACTORY => Some(self.render_search(cx)),
             crate::references::registry::VIEW => Some(self.render_references(cx)),
             crate::navigation_history::VIEW => Some(self.render_history_panel(window, cx)),
+            crate::review::registry::LAYERS_VIEW => Some(self.render_review_sidebar(cx)),
             _ => None,
+        }
+    }
+
+    fn sidebar_title_action(
+        &mut self,
+        container: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if container == crate::review::registry::CONTAINER {
+            Some(self.render_review_sidebar_actions(cx))
+        } else {
+            None
         }
     }
 
     fn activity_badge(&self, container: &str) -> usize {
         if container == crate::context_basket::registry::CONTAINER {
             self.basket.contents.items().len()
+        } else if container == crate::review::registry::CONTAINER {
+            self.review_activity_badge()
         } else {
             0
         }
@@ -2203,6 +2235,10 @@ impl ShellHost for Workbench {
             self.quick_access_command(id, window, cx);
             return;
         }
+        if crate::review::registry::is_review_command(id) {
+            self.review_command(id, window, cx);
+            return;
+        }
         // #27：状态栏条目的点击（选择器在下一帧打开，见 `status_host.rs`）。
         if crate::status_items::registry::is_status_command(id) {
             self.status_command(id, &Value::Null, cx);
@@ -2217,6 +2253,7 @@ impl ShellHost for Workbench {
         for code in self.code_views() {
             code.update(cx, |code, cx| apply_zoom(code, zoom, cx));
         }
+        self.review_zoom_changed(cx);
         cx.notify();
     }
 }
@@ -2265,6 +2302,7 @@ impl Render for Workbench {
         self.sync_peeks(cx);
         // #29：Markdown 预览实例（按需创建、拥有者、渲染、空闲回收、焦点）。
         self.sync_markdown(window, cx);
+        self.sync_review(window, cx);
         // #28：主题实时预览跟随选中项、共用文件提示条、浮层关闭后的焦点。
         self.sync_welcome(window, cx);
         self.sync_settings(window, cx);
@@ -2323,15 +2361,28 @@ impl Render for Workbench {
         // #76：「关于」浮层（在最上层，命令面板与欢迎页之上）。
         let comparison = self.compare_overlay(window, cx);
         let about = self.about_overlay(cx);
+        let review_base_picker = self.review_base_picker_overlay();
+        let review_ai_modal = self.review_ai_modal_overlay();
         // #302：快速输入、菜单及 tooltip 按实际相交区域裁切。
         self.sync_markdown_overlays(
-            goto.is_some() || hover.is_some() || welcome.is_some(),
+            goto.is_some() || hover.is_some() || welcome.is_some() || self.review.has_overlay(),
+            window,
+            cx,
+        );
+        self.sync_review_canvas_overlays(
+            goto.is_some()
+                || hover.is_some()
+                || welcome.is_some()
+                || about.is_some()
+                || comparison.is_some()
+                || self.review.has_overlay(),
             window,
             cx,
         );
         let mut context = editor_actions::context(&self.editor)
             + self.breadcrumbs_context()
-            + &self.nav_context();
+            + &self.nav_context()
+            + &self.review_context();
         if self.has_structure_formatter() {
             context.push_str(
                 " editorHasDocumentFormattingProvider editorHasDocumentSelectionFormattingProvider",
@@ -2354,7 +2405,8 @@ impl Render for Workbench {
             .key_context(context.as_str())
             .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape"
-                    && (view.dismiss_basket_menu()
+                    && (view.dismiss_review_ai_modal(cx)
+                        || view.dismiss_basket_menu()
                         || view.follow_tail.title_menu.take().is_some()
                         || view.structured.context_menu.take().is_some()
                         || view.close_structured_marker(cx)
@@ -2378,6 +2430,10 @@ impl Render for Workbench {
             // #14: keys resolved by the keybinding service for commands without a module action.
             .on_action(cx.listener(|v, a: &crate::keys::RunCommand, window, cx| {
                 if v.problem_panel_command(a.id.as_ref(), window, cx) {
+                    return;
+                }
+                if crate::review::registry::is_review_command(a.id.as_ref()) {
+                    v.review_command(a.id.as_ref(), window, cx);
                     return;
                 }
                 v.run_invocation(
@@ -2487,6 +2543,11 @@ impl Render for Workbench {
                     v.update_command(a.0, cx)
                 }),
             )
+            .on_action(
+                cx.listener(|v, a: &crate::review::registry::ReviewAction, window, cx| {
+                    v.review_command(a.0, window, cx)
+                }),
+            )
             .child(workbench)
             .children(about)
             .children(goto)
@@ -2495,6 +2556,8 @@ impl Render for Workbench {
             .children(basket_menu)
             .children(welcome)
             .children(comparison)
+            .children(review_base_picker)
+            .children(review_ai_modal)
     }
 }
 /// 工作台窗口的选项：标题、自绘标题栏（`window.titleBarStyle`），以及按这个工作区上次保存的

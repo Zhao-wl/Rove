@@ -19,6 +19,7 @@ fn build_metadata_uses_runtime_manifest_dir() {
     let crate_dir = workspace.path().join("crates/rove-ui");
     let out_dir = workspace.path().join("out");
     fs::create_dir_all(crate_dir.join("assets/markdown")).unwrap();
+    fs::create_dir_all(crate_dir.join("assets/review")).unwrap();
     fs::create_dir(&out_dir).unwrap();
     fs::write(
         &manifest,

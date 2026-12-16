@@ -539,7 +539,7 @@ fn query_symbol_hits(
                     }
                 }
 
-                if any_succeeded {
+                if any_succeeded && (!hits.is_empty() || precision == PrecisionTag::Exact) {
                     return Ok((hits, precision, reason));
                 }
             }

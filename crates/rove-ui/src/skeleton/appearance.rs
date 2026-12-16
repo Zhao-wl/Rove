@@ -133,6 +133,7 @@ pub fn strings() -> Result<StringTable> {
     crate::image_preview::registry::register_strings(&mut t)?;
     crate::settings_ui::registry::register_strings(&mut t)?;
     crate::follow_tail::register_strings(&mut t)?;
+    crate::review::registry::register_strings(&mut t)?;
     // Singular forms reuse the Chinese source text.
     for (key, text) in [
         (
@@ -200,5 +201,6 @@ pub fn contributions() -> Result<ContributionRegistry> {
     crate::navigation_history::register_contributions(&mut r)?;
     crate::image_preview::registry::register_contributions(&mut r)?;
     crate::follow_tail::register_contributions(&mut r)?;
+    crate::review::registry::register_contributions(&mut r)?;
     Ok(r)
 }
