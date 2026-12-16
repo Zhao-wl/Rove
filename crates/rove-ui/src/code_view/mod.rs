@@ -64,6 +64,7 @@ mod blame;
 pub(crate) mod links;
 pub mod minimap;
 mod minimap_view;
+pub mod review_overlay;
 pub(crate) mod smart_selection;
 pub mod wrap;
 
@@ -73,6 +74,7 @@ pub use decorations::{
 };
 pub use edit::{Composition, EditHost, EditNotice, TextEdited};
 pub use multicursor::{ColumnSelect, MultiCursorModifier};
+pub use review_overlay::HeatFilterLevel;
 pub use scroll::{Reveal, ScrollPosition};
 pub use selection::Selection;
 pub use view::{

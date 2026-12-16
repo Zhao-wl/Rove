@@ -646,6 +646,7 @@ pub struct CodeView {
     pub(crate) focus: FocusHandle,
     pub(super) blame: super::blame::LineBlame,
     pub(super) git_diff: super::git_diff::State,
+    pub(crate) review: super::review_overlay::ReviewOverlay,
     pub(crate) text: Option<Arc<dyn TextSource>>,
     pub(crate) services: CodeViewServices,
     pub(crate) language: Option<Arc<str>>,
@@ -1008,6 +1009,7 @@ impl CodeView {
             hover_gutter: false,
             blame: super::blame::LineBlame::default(),
             git_diff: super::git_diff::State::default(),
+            review: super::review_overlay::ReviewOverlay::default(),
             cursor: Cursor::default(),
             drag: None,
             auto_scroll: None,
@@ -1118,6 +1120,11 @@ impl CodeView {
         self.minimap.clear(cx);
         self.clear_minimap_document_marks();
         self.update_git_diff_text(cx);
+        if !keep_view_state {
+            self.clear_review_document();
+        } else if self.review.has_heat() {
+            self.sync_review_minimap_markers(cx);
+        }
         self.links.reset();
         if appended {
             // The previous final line, and its trailing CR/empty/partial neighbor,
@@ -3091,11 +3098,17 @@ impl CodeView {
         let Some(text) = self.text.clone() else {
             return;
         };
-        if click_count == 1 && !shift && self.click_unfolds(point, p.line.0) {
-            if self.folding.toggle_header(p.line.0) {
-                self.folds_changed(cx);
+        if click_count == 1 && !shift {
+            if self.review.is_collapsed_refactor_header(p.line.0) {
+                self.toggle_review_refactor_fold(p.line.0, cx);
+                return;
             }
-            return;
+            if self.click_unfolds(point, p.line.0) {
+                if self.folding.toggle_header(p.line.0) {
+                    self.folds_changed(cx);
+                }
+                return;
+            }
         }
         let separators = self.options.word_separators.clone();
         let (granularity, unit) = match click_count {
@@ -3338,13 +3351,19 @@ impl CodeView {
         let y = (point.y - self.layout.text.origin.y).to_f64();
         let view = line_at_coord(self.current_top() + y / m.line_height, &m, &self.zones);
         let line = self.doc_line(view);
-        // 折叠控件列：点击切换该行开始的折叠。
+        // 折叠控件列：点击切换该行开始的折叠（优先处理审查重构折叠）。
         let x = f32::from(point.x - self.layout.gutter.origin.x);
-        if self.layout.fold_column.contains(&x) && self.folding.header(line).is_some() {
-            if self.folding.toggle_header(line) {
-                self.folds_changed(cx);
+        if self.layout.fold_column.contains(&x) {
+            if self.review.is_refactor_header(line) {
+                self.toggle_review_refactor_fold(line, cx);
+                return;
             }
-            return;
+            if self.folding.header(line).is_some() {
+                if self.folding.toggle_header(line) {
+                    self.folds_changed(cx);
+                }
+                return;
+            }
         }
         let unit = line_unit(&TextLines(&*text), line);
         let sel = if shift {
@@ -4631,8 +4650,15 @@ impl CodeView {
 
     /// 目标行在折叠里：展开它（跳转、选区接口）。
     pub(crate) fn unfold_to_reveal(&mut self, line: u64, cx: &mut Context<Self>) {
+        let review_expanded = self.review.expand_containing(line);
+        if review_expanded {
+            self.sync_review_folds_to_folding();
+        }
         if self.folding.reveal(line) {
             self.folds_changed(cx);
+        } else if review_expanded {
+            self.sync_fold_map();
+            cx.notify();
         }
     }
 

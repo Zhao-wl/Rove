@@ -140,6 +140,99 @@ pub const COLORS: &[ColorDefault] = &[
     ),
 ];
 
+/// Review Workbench 颜色键常量（适配深色 / 浅色 / 高对比度主题，用户主题与 colorCustomizations 可覆盖）。
+pub const REVIEW_HEAT_HIGH_BACKGROUND: &str = "review.heatHighBackground";
+pub const REVIEW_HEAT_HIGH_GUTTER: &str = "review.heatHighGutter";
+pub const REVIEW_HEAT_MID_BACKGROUND: &str = "review.heatMidBackground";
+pub const REVIEW_HEAT_MID_GUTTER: &str = "review.heatMidGutter";
+pub const REVIEW_REFACTOR_FOLD_BACKGROUND: &str = "review.refactorFoldBackground";
+pub const REVIEW_REFACTOR_FOLD_FOREGROUND: &str = "review.refactorFoldForeground";
+pub const REVIEW_BLAST_INNER_NODE: &str = "review.blastInnerNode";
+pub const REVIEW_BLAST_OUTER_NODE: &str = "review.blastOuterNode";
+pub const REVIEW_SEQUENCE_ADDED: &str = "review.sequenceAdded";
+pub const REVIEW_SEQUENCE_REMOVED: &str = "review.sequenceRemoved";
+
+/// Review Workbench 颜色键的默认配色：(键, 深色, 浅色, 深色高对比, 浅色高对比)。
+/// 暗色对齐 `2026 Dark` 语义色板（`#f48771` / `#e5ba7d` / `#73c991` / `#242526`），
+/// 同步保证浅色与高对比度主题下的清晰可读性。
+pub const REVIEW_COLORS: &[ColorDefault] = &[
+    // F2：高热行底色（≤14% 透明度）与 3px 热力色带。
+    (
+        REVIEW_HEAT_HIGH_BACKGROUND,
+        rgba(0xF4877124),
+        rgba(0xD32F2F1F),
+        rgba(0xFF6B6B33),
+        rgba(0xB5200D24),
+    ),
+    (
+        REVIEW_HEAT_HIGH_GUTTER,
+        rgba(0xF48771FF),
+        rgba(0xD32F2FFF),
+        rgba(0xFF6B6BFF),
+        rgba(0xB5200DFF),
+    ),
+    // F2：中热行底色（≤10% 透明度）与 3px 热力色带。
+    (
+        REVIEW_HEAT_MID_BACKGROUND,
+        rgba(0xE5BA7D19),
+        rgba(0xBF880319),
+        rgba(0xFFD27D2E),
+        rgba(0x89550320),
+    ),
+    (
+        REVIEW_HEAT_MID_GUTTER,
+        rgba(0xE5BA7DFF),
+        rgba(0xBF8803FF),
+        rgba(0xFFD27DFF),
+        rgba(0x895503FF),
+    ),
+    // F3：纯重构内联折叠胶囊的背景与文字前景色。
+    (
+        REVIEW_REFACTOR_FOLD_BACKGROUND,
+        rgba(0x242526FF),
+        rgba(0xEFF1F3FF),
+        rgba(0x1F2328FF),
+        rgba(0xE8ECF0FF),
+    ),
+    (
+        REVIEW_REFACTOR_FOLD_FOREGROUND,
+        rgba(0xA0A6AAFF),
+        rgba(0x57606AFF),
+        rgba(0xFFFFFFFF),
+        rgba(0x0F4A85FF),
+    ),
+    // F5：影响半径图谱内环（已改，绿）与外环（未改，琥珀）。
+    (
+        REVIEW_BLAST_INNER_NODE,
+        rgba(0x73C991FF),
+        rgba(0x2E8B57FF),
+        rgba(0x89D185FF),
+        rgba(0x1A7F37FF),
+    ),
+    (
+        REVIEW_BLAST_OUTER_NODE,
+        rgba(0xE5BA7DFF),
+        rgba(0xBF8803FF),
+        rgba(0xFFD27DFF),
+        rgba(0x9A6700FF),
+    ),
+    // F6：运行时序 Diff 的新增调用（绿）与短路/移除调用（红）。
+    (
+        REVIEW_SEQUENCE_ADDED,
+        rgba(0x73C991FF),
+        rgba(0x2E8B57FF),
+        rgba(0x89D185FF),
+        rgba(0x1A7F37FF),
+    ),
+    (
+        REVIEW_SEQUENCE_REMOVED,
+        rgba(0xF48771FF),
+        rgba(0xD32F2FFF),
+        rgba(0xFF6B6BFF),
+        rgba(0xCF222EFF),
+    ),
+];
+
 /// #20 使用的颜色键。默认值不在本模块重复，取 #10 生成的 VS Code 默认值表
 /// （`rove_theme::defaults::static_defaults`，含派生）；其中 `editor.wordHighlight*` 是 P1 键，
 /// 主题服务的 P0 登记表里没有，需经 [`theme_registry`] 一并登记，用户主题才能覆盖它们。
@@ -252,7 +345,7 @@ pub fn register(registry: &mut ColorRegistry) -> Result<()> {
             registry.register(key, defaults)?;
         }
     }
-    for &(key, dark, light, hcd, hcl) in COLORS {
+    for &(key, dark, light, hcd, hcl) in COLORS.iter().chain(REVIEW_COLORS.iter()) {
         if registry.get(key).is_some() {
             continue;
         }
@@ -326,6 +419,18 @@ pub struct Palette {
     pub sticky_hover_background: Option<Color>,
     /// #59（D9）：不生效预处理代码的不透明度（`editorUnnecessaryCode.opacity` 的 alpha）。
     pub unnecessary_code_opacity: Option<u8>,
+    /// Review Workbench（F2/F3）：热力图边栏、低饱和行底色与重构折叠胶囊颜色。
+    pub review_heat_high_background: Option<Color>,
+    pub review_heat_high_gutter: Option<Color>,
+    pub review_heat_mid_background: Option<Color>,
+    pub review_heat_mid_gutter: Option<Color>,
+    pub review_refactor_fold_background: Color,
+    pub review_refactor_fold_foreground: Color,
+    pub review_refactor_fold_border: Color,
+    pub review_refactor_fold_hover_background: Option<Color>,
+    pub review_tooltip_background: Color,
+    pub review_tooltip_foreground: Color,
+    pub review_tooltip_border: Color,
 }
 
 /// 完全透明（`#00000000`）在 VS Code 的参考线配色里表示「没设这个颜色」，不是「画成透明」。
@@ -339,6 +444,7 @@ fn fallback(key: &str, kind: ThemeKind) -> Option<Color> {
     }
     COLORS
         .iter()
+        .chain(REVIEW_COLORS.iter())
         .find(|c| c.0 == key)
         .and_then(|&(_, d, l, hcd, hcl)| match kind {
             ThemeKind::Dark => d,
@@ -468,6 +574,35 @@ impl Palette {
                 get("editorUnnecessaryCode.opacity"),
                 kind,
             ),
+            review_heat_high_background: opaque(get(REVIEW_HEAT_HIGH_BACKGROUND)),
+            review_heat_high_gutter: opaque(get(REVIEW_HEAT_HIGH_GUTTER)),
+            review_heat_mid_background: opaque(get(REVIEW_HEAT_MID_BACKGROUND)),
+            review_heat_mid_gutter: opaque(get(REVIEW_HEAT_MID_GUTTER)),
+            review_refactor_fold_background: get(REVIEW_REFACTOR_FOLD_BACKGROUND)
+                .or_else(|| fallback(REVIEW_REFACTOR_FOLD_BACKGROUND, kind))
+                .unwrap_or(background),
+            review_refactor_fold_foreground: get(REVIEW_REFACTOR_FOLD_FOREGROUND)
+                .or_else(|| fallback(REVIEW_REFACTOR_FOLD_FOREGROUND, kind))
+                .unwrap_or(line_number),
+            review_refactor_fold_border: get("menu.border")
+                .or_else(|| get("editorWidget.border"))
+                .unwrap_or(Color(
+                    line_number.0,
+                    line_number.1,
+                    line_number.2,
+                    line_number.3 / 2,
+                )),
+            review_refactor_fold_hover_background: opaque(get("list.hoverBackground"))
+                .or_else(|| opaque(get("toolbar.hoverBackground"))),
+            review_tooltip_background: get("menu.background")
+                .or_else(|| get("editorHoverWidget.background"))
+                .unwrap_or(background),
+            review_tooltip_foreground: get("menu.foreground")
+                .or_else(|| get("editorHoverWidget.foreground"))
+                .unwrap_or(foreground),
+            review_tooltip_border: get("menu.border")
+                .or_else(|| get("editorHoverWidget.border"))
+                .unwrap_or(line_number),
         }
     }
 }
@@ -514,5 +649,56 @@ mod tests {
         };
         let p = Palette::resolve(&empty, ThemeKind::Light);
         assert_eq!(p.background, Color(255, 255, 255, 255));
+    }
+
+    #[test]
+    fn review_color_keys_register_and_resolve_across_all_theme_kinds() {
+        let registry = theme_registry();
+        let expected_keys = [
+            REVIEW_HEAT_HIGH_BACKGROUND,
+            REVIEW_HEAT_HIGH_GUTTER,
+            REVIEW_HEAT_MID_BACKGROUND,
+            REVIEW_HEAT_MID_GUTTER,
+            REVIEW_REFACTOR_FOLD_BACKGROUND,
+            REVIEW_REFACTOR_FOLD_FOREGROUND,
+            REVIEW_BLAST_INNER_NODE,
+            REVIEW_BLAST_OUTER_NODE,
+            REVIEW_SEQUENCE_ADDED,
+            REVIEW_SEQUENCE_REMOVED,
+        ];
+        for key in expected_keys {
+            let defaults = registry
+                .get(key)
+                .unwrap_or_else(|| panic!("{key} must be registered in theme_registry"));
+            for kind in [
+                ThemeKind::Dark,
+                ThemeKind::Light,
+                ThemeKind::HighContrastDark,
+                ThemeKind::HighContrastLight,
+            ] {
+                let color = defaults
+                    .for_kind(kind)
+                    .unwrap_or_else(|| panic!("{key} missing default for {kind:?}"));
+                assert!(color.3 > 0, "{key} for {kind:?} should have non-zero alpha");
+            }
+        }
+        // Dark 2026 restraint check (PRD §3.3): high <= 14% alpha, mid <= 10% alpha.
+        let dark = DefaultTheme {
+            colors: registry,
+            kind: ThemeKind::Dark,
+        };
+        let p = Palette::resolve(&dark, ThemeKind::Dark);
+        let high_bg = p.review_heat_high_background.unwrap();
+        let mid_bg = p.review_heat_mid_background.unwrap();
+        assert!(f32::from(high_bg.3) / 255.0 <= 0.145);
+        assert!(f32::from(mid_bg.3) / 255.0 <= 0.105);
+        assert_eq!(
+            p.review_heat_high_gutter,
+            Some(Color(0xF4, 0x87, 0x71, 0xFF))
+        );
+        assert_eq!(
+            p.review_heat_mid_gutter,
+            Some(Color(0xE5, 0xBA, 0x7D, 0xFF))
+        );
     }
 }
