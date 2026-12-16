@@ -1,0 +1,24 @@
+[package]
+name = "rove-review"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rove-base.workspace = true
+rove-buffer.workspace = true
+rove-syntax.workspace = true
+rove-lang-cs.workspace = true
+rove-workspace.workspace = true
+rove-config.workspace = true
+rove-search.workspace = true
+rove-ai.workspace = true
+git2 = { version = "0.20.4", default-features = false }
+tree-sitter.workspace = true
+tree-sitter-c-sharp.workspace = true
+rayon.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,5 +1,5 @@
 //! Read-only status for the files the Rove workspace exposes.
-use super::branch_history::{relative_path, workspace_repository, Change};
+use super::git_repo::{relative_path, workspace_repository, Change};
 use git2::{AttrCheckFlags, AttrValue, Delta, ErrorCode, IndexEntry, ObjectType, Oid, Repository};
 use rove_base::{Version, WorkspacePath};
 use rove_workspace::{fold_key, Workspace};

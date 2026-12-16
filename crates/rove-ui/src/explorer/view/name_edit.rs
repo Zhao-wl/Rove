@@ -85,7 +85,7 @@ impl NameEdit {
 
 impl ExplorerView {
     pub(crate) fn creation_parent(&self, cx: &App) -> Option<Option<WorkspacePath>> {
-        if self.branch_filter.enabled || self.render.borrow().name_edit.is_some() {
+        if self.render.borrow().name_edit.is_some() {
             return None;
         }
         let focused = self.focused_row(cx).zip(self.focused_path(cx));
@@ -115,7 +115,7 @@ impl ExplorerView {
 
     pub(crate) fn operation_targets(&self, require_writable: bool, cx: &App) -> Vec<WorkspacePath> {
         use rove_workspace::file_operations::path_after_rename;
-        if self.branch_filter.enabled || self.render.borrow().name_edit.is_some() {
+        if self.render.borrow().name_edit.is_some() {
             return Vec::new();
         }
         let focus = self.focused_row(cx).zip(self.focused_path(cx));
@@ -170,7 +170,6 @@ impl ExplorerView {
         if self.operations_folder.is_none()
             || self.render.borrow().name_edit.is_some()
             || self.source.is_none()
-            || self.branch_filter.enabled
         {
             return;
         }

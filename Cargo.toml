@@ -26,6 +26,9 @@ rove-fuzzy = { path = "crates/rove-fuzzy" }
 rove-search = { path = "crates/rove-search" }
 # #149 自动更新：全程序唯一允许联网的 crate（PROJECT_CHARTER §2.1 的唯一例外）。
 rove-update = { path = "crates/rove-update" }
+# Review Workbench：本地 AI 接入层（受控联网，PROJECT_CHARTER §2.1）与无 GPUI 审查核心引擎。
+rove-ai = { path = "crates/rove-ai" }
+rove-review = { path = "crates/rove-review" }
 
 gpui = { version = "=0.2.2", default-features = false, features = ["windows-manifest"] }
 # #7 文本缓冲：rope 快照、编码推断与解码。默认 feature 里的 unicode_lines 会把

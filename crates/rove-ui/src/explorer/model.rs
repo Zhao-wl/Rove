@@ -317,14 +317,14 @@ pub struct RevealPlan {
 }
 
 /// 资源管理器树的数据源：目录树来自 #15，展开时才向它要子节点；排序与紧凑文件夹在这里完成。
-pub(super) type BranchEntries = std::collections::BTreeMap<String, Vec<Entry>>;
+pub(super) type FilteredEntries = std::collections::BTreeMap<String, Vec<Entry>>;
 
 pub struct ExplorerSource {
     workspace: Arc<dyn Workspace>,
     settings: ExplorerSettings,
     strings: Arc<dyn Strings>,
     shared: Mutex<Shared>,
-    branch_entries: Option<Arc<BranchEntries>>,
+    filtered_entries: Option<Arc<FilteredEntries>>,
 }
 
 impl ExplorerSource {
@@ -338,12 +338,12 @@ impl ExplorerSource {
             settings,
             strings,
             shared: Mutex::new(Shared::default()),
-            branch_entries: None,
+            filtered_entries: None,
         }
     }
 
-    pub(super) fn with_branch_entries(mut self, entries: Option<Arc<BranchEntries>>) -> Self {
-        self.branch_entries = entries;
+    pub(super) fn with_filtered_entries(mut self, entries: Option<Arc<FilteredEntries>>) -> Self {
+        self.filtered_entries = entries;
         self
     }
 
@@ -357,7 +357,7 @@ impl ExplorerSource {
 
     fn list(&self, dir: Option<&WorkspacePath>) -> Result<Vec<Entry>, Error> {
         let page;
-        let entries = if let Some(entries) = &self.branch_entries {
+        let entries = if let Some(entries) = &self.filtered_entries {
             let key = dir.map_or("", WorkspacePath::as_str);
             entries.get(key).map_or(&[][..], Vec::as_slice)
         } else {
@@ -379,12 +379,12 @@ impl ExplorerSource {
         }
         while chain.len() < MAX_CHAIN {
             let last = chain.last().expect("chain is never empty");
-            let branch_page;
+            let filtered_page;
             let workspace_page;
             let remaining;
-            let items = if let Some(entries) = &self.branch_entries {
-                branch_page = entries.get(last.as_str()).map_or(&[][..], Vec::as_slice);
-                branch_page
+            let items = if let Some(entries) = &self.filtered_entries {
+                filtered_page = entries.get(last.as_str()).map_or(&[][..], Vec::as_slice);
+                filtered_page
             } else if let Ok(page) = self.workspace.children(Some(last), 0..2) {
                 workspace_page = page;
                 // Two raw entries usually suffice. A hidden file can mask later children.
@@ -607,7 +607,7 @@ impl ExplorerSource {
     /// 在 `parent` 下找名称（不分大小写）等于 `name` 的子项，返回磁盘上的写法。
     fn find_child(&self, parent: Option<&WorkspacePath>, wanted: &str) -> Option<Entry> {
         let key = fold_key(wanted);
-        if let Some(entries) = &self.branch_entries {
+        if let Some(entries) = &self.filtered_entries {
             return entries
                 .get(parent.map_or("", WorkspacePath::as_str))?
                 .iter()

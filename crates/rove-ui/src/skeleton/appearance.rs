@@ -136,10 +136,6 @@ pub fn strings() -> Result<StringTable> {
     // Singular forms reuse the Chinese source text.
     for (key, text) in [
         (
-            "explorer.branch.files.single",
-            rove_i18n::zh_cn::EXPLORER_BRANCH_FILES,
-        ),
-        (
             "explorer.delete.permanent.single",
             rove_i18n::zh_cn::EXPLORER_DELETE_PERMANENT,
         ),

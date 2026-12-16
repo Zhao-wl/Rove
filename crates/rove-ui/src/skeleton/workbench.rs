@@ -961,7 +961,6 @@ impl Workbench {
         self.nav.unity_guids = None;
         self.nav.unity_cancel.cancel();
         self.explorer.update(cx, |explorer, _| {
-            explorer.set_branch_root(folder.root().to_owned());
             explorer.set_operations_folder(
                 folder.clone(),
                 self.root.clone(),
@@ -2131,20 +2130,6 @@ impl ShellHost for Workbench {
             crate::navigation_history::VIEW => Some(self.render_history_panel(window, cx)),
             _ => None,
         }
-    }
-    fn sidebar_title_action(
-        &mut self,
-        container: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        if container != crate::shell::catalog::EXPLORER || !self.explorer.read(cx).has_workspace() {
-            return None;
-        }
-        let theme = self.theme.clone();
-        Some(self.explorer.update(cx, |explorer, cx| {
-            explorer.branch_toolbar(&*theme, window, cx)
-        }))
     }
 
     fn activity_badge(&self, container: &str) -> usize {

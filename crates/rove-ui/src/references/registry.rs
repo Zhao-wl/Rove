@@ -112,7 +112,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     (
         CLEAR,
         "references.command.clear",
-        rove_i18n::zh_cn::EXPLORER_BRANCH_CLEAR,
+        rove_i18n::zh_cn::REFERENCES_COMMAND_CLEAR,
     ),
     (
         CLEAR_HISTORY,
