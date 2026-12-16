@@ -7,10 +7,15 @@ use std::{
 };
 
 pub(crate) fn main() {
-    let source = Path::new("assets/markdown");
-    let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("markdown");
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let markdown_source = Path::new("assets/markdown");
     println!("cargo:rerun-if-changed=assets/markdown");
-    compress_dir(source, source, &out);
+    compress_dir(markdown_source, markdown_source, &out_dir.join("markdown"));
+
+    let review_source = Path::new("assets/review");
+    println!("cargo:rerun-if-changed=assets/review");
+    compress_dir(review_source, review_source, &out_dir.join("review"));
+
     let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     build_info(&manifest_dir);
 }

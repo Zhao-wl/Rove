@@ -1,63 +1,31 @@
 //! WebView2 后端（#29），按 #6 报告（`docs/M0_WEBVIEW_SPIKE_REPORT.md`）推荐的方案实现：
 //! GPUI 拥有顶层 HWND，每个可见预览组一个 controller（Hwnd 模式）。Rove 自有的子窗口按浮层区域裁切。
 //!
-//! 相对原型补上了报告 §5.1 列出的缺口：
-//! - 运行时联网：环境参数关闭后台网络、组件更新、SmartScreen 等；设置里关闭信誉检查、自动填充；
-//!   页面的所有资源请求经 `WebResourceRequested`：打包资源从内存返回，本地文件走盘符映射，
-//!   远程请求返回 403；顶层/子框架导航、新窗口、下载、权限请求、外部协议一律拒绝；
-//! - 回收由宿主的定时任务驱动（不依赖渲染帧），`Close()` 不在输入回调里调用；
-//! - 隐藏时 `TrySuspend()`，重新显示时 `Resume()`；
-//! - COM 回调里不持有 `RefCell` 借用去调 COM（先复制出接口再调用），避免重入 panic；
-//! - 显式 `CoInitializeEx`（STA）并检查套间；
-//! - 显式设置 `RasterizationScale`（窗口缩放系数）并关闭自动检测，物理像素 bounds 由宿主给出；
-//! - 创建完成时按当前可见状态设置初值，不会在弹出层打开时闪一下。
+//! 通用 Windows WebView2 宿主原语（零后台联网环境参数、GDI 挖孔子窗口 [`PreviewWindow`]、安全设置、
+//! 键位转发等）已抽离至 [`crate::webview_host`]，由 Markdown 预览与 Review Canvas 共用。
 use super::{
     backend::{Backend, BackendEvent, EventSender, Lifecycle},
     page,
 };
-use gpui::{Bounds, Keystroke, Modifiers, Pixels};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::{cell::RefCell, collections::BTreeSet, path::PathBuf, rc::Rc, time::Instant};
+use crate::webview_host::{
+    self, apply_hardened_settings, attach_common_security_guards, browser_folder,
+    browser_process_ids, current_modifiers, ensure_sta, environment_options, hwnd_of,
+    release_host_focus, respond, scale_bounds_to_rect, show_preview_window, uri_of,
+    user_data_folder, wide, PreviewWindow,
+};
+use gpui::{Bounds, Pixels};
+use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Instant};
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
-    core::{Interface, HSTRING, PCWSTR, PWSTR},
+    core::{Interface, HSTRING, PCWSTR},
     Win32::{
-        Foundation::{HWND, RECT, RPC_E_CHANGED_MODE},
-        Graphics::Gdi::{
-            CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, HGDIOBJ, HRGN, RGN_DIFF,
-            RGN_ERROR,
-        },
+        Foundation::{HWND, RECT},
         Storage::FileSystem::GetDriveTypeW,
-        System::{
-            Com::{CoInitializeEx, COINIT_APARTMENTTHREADED},
-            WindowsProgramming::{DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOVABLE},
-        },
-        UI::{
-            Input::KeyboardAndMouse::{
-                GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT,
-            },
-            Shell::SHCreateMemStream,
-            WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, IsChild, SetWindowPos, ShowWindow, SWP_NOACTIVATE,
-                SWP_NOZORDER, SW_HIDE, SW_SHOWNA, WINDOW_EX_STYLE, WS_CHILD, WS_CLIPCHILDREN,
-                WS_CLIPSIBLINGS,
-            },
-        },
+        System::WindowsProgramming::{DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOVABLE},
     },
 };
 
-/// 关闭 WebView2（Chromium）自带的后台联网：组件/实验配置更新、崩溃上报、域名可靠性、同步、
-/// 安全浏览与 SmartScreen、预取、翻译等。页面资源另由 `WebResourceRequested` 拦截。
-const BROWSER_ARGUMENTS: &str = "--disable-background-networking --disable-component-update \
---disable-domain-reliability --disable-client-side-phishing-detection --disable-sync \
---disable-default-apps --disable-breakpad --no-pings --no-first-run --metrics-recording-only \
---disable-features=msSmartScreenProtection,msEdgeEnhancedSecurityMode,Translate,OptimizationHints,\
-MediaRouter,NetworkTimeServiceQuerying,AutofillServerCommunication,InterestFeedContentSuggestions,\
-CalculateNativeWinOcclusion,msEdgeTranslate,msAutofillEdgeServiceCommunication";
-
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(Some(0)).collect()
-}
+pub use crate::webview_host::forwarded_key;
 
 #[derive(Default)]
 struct Inner {
@@ -78,148 +46,6 @@ struct Inner {
     wanted: BTreeSet<char>,
     background: Option<COREWEBVIEW2_COLOR>,
     nonce: String,
-}
-
-/// Rove 自己持有 controller 的父窗口。区域裁切不改变 WebView2 视口尺寸或鼠标坐标。
-struct PreviewWindow {
-    hwnd: HWND,
-    bounds: RECT,
-    holes: Vec<RECT>,
-    clip_size: (i32, i32),
-}
-
-impl PreviewWindow {
-    fn new(parent: HWND) -> windows::core::Result<Self> {
-        let hwnd = unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                windows::core::w!("Static"),
-                PCWSTR::null(),
-                WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                0,
-                0,
-                0,
-                0,
-                Some(parent),
-                None,
-                None,
-                None,
-            )?
-        };
-        Ok(Self {
-            hwnd,
-            bounds: RECT::default(),
-            holes: Vec::new(),
-            clip_size: (0, 0),
-        })
-    }
-
-    fn layout(&mut self, bounds: RECT, occlusions: &[Bounds<Pixels>], scale: f32) -> Option<RECT> {
-        let width = bounds.right - bounds.left;
-        let height = bounds.bottom - bounds.top;
-        if width <= 0 || height <= 0 {
-            return None;
-        }
-        let holes: Vec<_> = occlusions
-            .iter()
-            .filter_map(|overlay| {
-                let left = (f32::from(overlay.left()) * scale).floor() as i32 - bounds.left;
-                let top = (f32::from(overlay.top()) * scale).floor() as i32 - bounds.top;
-                let right = (f32::from(overlay.right()) * scale).ceil() as i32 - bounds.left;
-                let bottom = (f32::from(overlay.bottom()) * scale).ceil() as i32 - bounds.top;
-                let rect = RECT {
-                    left: left.max(0),
-                    top: top.max(0),
-                    right: right.min(width),
-                    bottom: bottom.min(height),
-                };
-                (rect.left < rect.right && rect.top < rect.bottom).then_some(rect)
-            })
-            .collect();
-        if self.holes != holes || (!holes.is_empty() && self.clip_size != (width, height)) {
-            if !self.apply_region(width, height, &holes) {
-                // 当前帧隐藏窗口以免挡住浮层，下次绘制重试。
-                return None;
-            }
-            self.holes = holes;
-            self.clip_size = (width, height);
-        }
-        if self.bounds != bounds {
-            unsafe {
-                SetWindowPos(
-                    self.hwnd,
-                    None,
-                    bounds.left,
-                    bounds.top,
-                    width,
-                    height,
-                    SWP_NOACTIVATE | SWP_NOZORDER,
-                )
-                .ok()?;
-            }
-            self.bounds = bounds;
-        }
-        Some(RECT {
-            left: 0,
-            top: 0,
-            right: width,
-            bottom: height,
-        })
-    }
-
-    fn apply_region(&self, width: i32, height: i32, holes: &[RECT]) -> bool {
-        if holes.is_empty() {
-            return unsafe { SetWindowRgn(self.hwnd, None, true) } != 0;
-        }
-        let Some(region) = Region::new(0, 0, width, height) else {
-            return false;
-        };
-        for hole in holes {
-            let Some(cut) = Region::new(hole.left, hole.top, hole.right, hole.bottom) else {
-                return false;
-            };
-            let result =
-                unsafe { CombineRgn(Some(region.0), Some(region.0), Some(cut.0), RGN_DIFF) };
-            if result == RGN_ERROR {
-                return false;
-            }
-        }
-        if unsafe { SetWindowRgn(self.hwnd, Some(region.0), true) } == 0 {
-            return false;
-        }
-        // 成功后区域句柄由系统接管。失败时由 Region 释放。
-        std::mem::forget(region);
-        true
-    }
-}
-
-impl Drop for PreviewWindow {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
-        }
-    }
-}
-
-struct Region(HRGN);
-
-impl Region {
-    fn new(left: i32, top: i32, right: i32, bottom: i32) -> Option<Self> {
-        let handle = unsafe { CreateRectRgn(left, top, right, bottom) };
-        if handle.is_invalid() {
-            None
-        } else {
-            Some(Self(handle))
-        }
-    }
-}
-
-impl Drop for Region {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DeleteObject(HGDIOBJ((self.0).0));
-        }
-    }
 }
 
 /// 窗口拥有的 WebView2 实例。
@@ -247,47 +73,12 @@ impl WebView2Backend {
     /// 本机是否有可用的 WebView2 运行时（读注册表与安装目录，不创建实例）。
     /// `ROVE_WEBVIEW_BROWSER_FOLDER` 可指向一个固定版本运行时目录；指向不存在的目录可模拟“没有运行时”。
     pub fn runtime_version() -> std::result::Result<String, String> {
-        let folder = browser_folder();
-        let folder = folder.as_ref().map(|f| HSTRING::from(f.as_os_str()));
-        let mut version = PWSTR::null();
-        let result = unsafe {
-            GetAvailableCoreWebView2BrowserVersionString(
-                folder
-                    .as_ref()
-                    .map_or(PCWSTR::null(), |f| PCWSTR(f.as_ptr())),
-                &mut version,
-            )
-        };
-        let version = CoTaskMemPWSTR::from(version).to_string();
-        match result {
-            Ok(()) if !version.is_empty() => Ok(version),
-            Ok(()) => Err("WebView2 runtime not found".into()),
-            Err(e) => Err(e.to_string()),
-        }
+        webview_host::runtime_version()
     }
-}
-
-fn browser_folder() -> Option<PathBuf> {
-    std::env::var_os("ROVE_WEBVIEW_BROWSER_FOLDER").map(PathBuf::from)
-}
-
-fn user_data_folder() -> PathBuf {
-    std::env::var_os("ROVE_WEBVIEW_USER_DATA")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Rove")))
-        .unwrap_or_else(std::env::temp_dir)
-        .join("WebView2")
 }
 
 fn send(events: &EventSender, event: BackendEvent) {
     let _ = events.try_send(event);
-}
-
-fn hwnd_of(window: &gpui::Window) -> Option<HWND> {
-    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
-        RawWindowHandle::Win32(raw) => Some(HWND(raw.hwnd.get() as *mut _)),
-        _ => None,
-    }
 }
 
 impl Backend for WebView2Backend {
@@ -315,12 +106,8 @@ impl Backend for WebView2Backend {
         };
         self.hwnd = Some(hwnd);
         // 报告 §5.1：不依赖“GPUI 的窗口线程恰好是 STA”这一未写明的前提。
-        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        if com == RPC_E_CHANGED_MODE {
-            send(
-                &self.events,
-                BackendEvent::Failed("UI thread is not a single-threaded apartment".into()),
-            );
+        if let Err(error) = ensure_sta() {
+            send(&self.events, BackendEvent::Failed(error.into()));
             return;
         }
         if let Err(error) = Self::runtime_version() {
@@ -336,7 +123,7 @@ impl Backend for WebView2Backend {
                 }
             }
         }
-        let hwnd = self.preview_window.as_ref().unwrap().hwnd;
+        let hwnd = self.preview_window.as_ref().unwrap().hwnd();
         let generation = {
             let mut inner = self.inner.borrow_mut();
             inner.creating = true;
@@ -361,12 +148,7 @@ impl Backend for WebView2Backend {
         let events = self.events.clone();
         let folder = browser_folder().map(|f| HSTRING::from(f.as_os_str()));
         let data = HSTRING::from(user_data_folder().as_os_str());
-        let options = CoreWebView2EnvironmentOptions::default();
-        unsafe {
-            options.set_additional_browser_arguments(BROWSER_ARGUMENTS.into());
-            options.set_language("zh-CN".into());
-        }
-        let options: ICoreWebView2EnvironmentOptions = options.into();
+        let options = environment_options();
         let callback_events = events.clone();
         let handler =
             CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, env| {
@@ -435,12 +217,7 @@ impl Backend for WebView2Backend {
             return;
         };
         let rect = bounds.and_then(|bounds| {
-            let rect = RECT {
-                left: (f32::from(bounds.left()) * scale).round() as i32,
-                top: (f32::from(bounds.top()) * scale).round() as i32,
-                right: (f32::from(bounds.right()) * scale).round() as i32,
-                bottom: (f32::from(bounds.bottom()) * scale).round() as i32,
-            };
+            let rect = scale_bounds_to_rect(bounds, scale);
             preview.layout(rect, occlusions, scale)
         });
         let visible = rect.is_some();
@@ -482,7 +259,7 @@ impl Backend for WebView2Backend {
                     }
                 }
                 let _ = controller.SetIsVisible(visible);
-                let _ = ShowWindow(preview.hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
+                show_preview_window(preview.hwnd(), visible);
             }
             if visible {
                 // 父窗口移动不一定改变客户区尺寸（报告 §9）。
@@ -527,14 +304,7 @@ impl Backend for WebView2Backend {
 
     fn release_focus(&mut self) {
         // 报告 §14：关闭或离开预览后显式把 Win32 焦点还给宿主，否则按键仍会进网页。
-        if let (Some(host), Some(preview)) = (self.hwnd, &self.preview_window) {
-            unsafe {
-                let focused = GetFocus();
-                if focused == preview.hwnd || IsChild(preview.hwnd, focused).as_bool() {
-                    let _ = SetFocus(Some(host));
-                }
-            }
-        }
+        release_host_focus(self.hwnd, self.preview_window.as_ref());
         self.inner.borrow_mut().focused = false;
     }
 
@@ -616,19 +386,12 @@ impl Backend for WebView2Backend {
         }
         self.preview_window
             .as_ref()
-            .map_or(0, |preview| preview.holes.len())
+            .map_or(0, PreviewWindow::hole_count)
     }
 
     fn process_ids(&self) -> Vec<u32> {
         let webview = self.inner.borrow().webview.clone();
-        let mut ids = Vec::new();
-        if let Some(webview) = webview {
-            let mut pid = 0u32;
-            if unsafe { webview.BrowserProcessId(&mut pid) }.is_ok() && pid != 0 {
-                ids.push(pid);
-            }
-        }
-        ids
+        browser_process_ids(webview.as_ref())
     }
 }
 
@@ -755,14 +518,6 @@ fn apply_drives(inner: &Rc<RefCell<Inner>>) {
     }
 }
 
-fn uri_of(get: impl FnOnce(&mut PWSTR) -> windows::core::Result<()>) -> String {
-    let mut raw = PWSTR::null();
-    if get(&mut raw).is_err() {
-        return String::new();
-    }
-    CoTaskMemPWSTR::from(raw).to_string()
-}
-
 fn is_file_host(uri: &str) -> Option<char> {
     let rest = uri.strip_prefix("https://")?;
     let host = rest.split('/').next()?;
@@ -774,26 +529,6 @@ fn is_file_host(uri: &str) -> Option<char> {
     }
 }
 
-unsafe fn respond(
-    env: &ICoreWebView2Environment,
-    args: &ICoreWebView2WebResourceRequestedEventArgs,
-    status: i32,
-    mime: &str,
-    body: &[u8],
-) -> windows::core::Result<()> {
-    let stream = SHCreateMemStream(Some(body));
-    let headers = HSTRING::from(format!(
-        "Content-Type: {mime}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff"
-    ));
-    let reason = HSTRING::from(if status == 200 {
-        "OK"
-    } else {
-        "Blocked by Rove"
-    });
-    let response = env.CreateWebResourceResponse(stream.as_ref(), status, &reason, &headers)?;
-    args.SetResponse(&response)
-}
-
 unsafe fn configure(
     inner: &Rc<RefCell<Inner>>,
     events: &EventSender,
@@ -801,33 +536,8 @@ unsafe fn configure(
     controller: &ICoreWebView2Controller,
 ) -> windows::core::Result<()> {
     let web = controller.CoreWebView2()?;
-    let settings = web.Settings()?;
     // 只执行 Rove 打包的脚本：文档脚本由 CSP（nonce）与 HTML 净化共同阻止。
-    settings.SetIsScriptEnabled(true)?;
-    settings.SetIsWebMessageEnabled(true)?;
-    settings.SetAreDefaultScriptDialogsEnabled(false)?;
-    settings.SetAreDevToolsEnabled(std::env::var_os("ROVE_WEBVIEW_DEVTOOLS").is_some())?;
-    settings.SetAreDefaultContextMenusEnabled(false)?;
-    settings.SetIsStatusBarEnabled(false)?;
-    settings.SetIsZoomControlEnabled(false)?;
-    settings.SetIsBuiltInErrorPageEnabled(false)?;
-    if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() {
-        s3.SetAreBrowserAcceleratorKeysEnabled(false)?;
-    }
-    if let Ok(s4) = settings.cast::<ICoreWebView2Settings4>() {
-        let _ = s4.SetIsPasswordAutosaveEnabled(false);
-        let _ = s4.SetIsGeneralAutofillEnabled(false);
-    }
-    if let Ok(s5) = settings.cast::<ICoreWebView2Settings5>() {
-        let _ = s5.SetIsPinchZoomEnabled(false);
-    }
-    if let Ok(s6) = settings.cast::<ICoreWebView2Settings6>() {
-        let _ = s6.SetIsSwipeNavigationEnabled(false);
-    }
-    // SmartScreen 信誉检查会联网（报告 §5.1（1））。
-    if let Ok(s8) = settings.cast::<ICoreWebView2Settings8>() {
-        let _ = s8.SetIsReputationCheckingRequired(false);
-    }
+    apply_hardened_settings(&web)?;
     let (visible, bounds, scale, zoom, background) = {
         let state = inner.borrow();
         (
@@ -865,15 +575,6 @@ unsafe fn configure(
         })),
         &mut token,
     )?;
-    web.add_FrameNavigationStarting(
-        &NavigationStartingEventHandler::create(Box::new(|_, args| {
-            if let Some(args) = args {
-                args.SetCancel(true)?;
-            }
-            Ok(())
-        })),
-        &mut token,
-    )?;
     let window_events = events.clone();
     web.add_NewWindowRequested(
         &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
@@ -886,49 +587,8 @@ unsafe fn configure(
         })),
         &mut token,
     )?;
-    web.add_PermissionRequested(
-        &PermissionRequestedEventHandler::create(Box::new(|_, args| {
-            if let Some(args) = args {
-                args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
-            }
-            Ok(())
-        })),
-        &mut token,
-    )?;
-    if let Ok(w4) = web.cast::<ICoreWebView2_4>() {
-        w4.add_DownloadStarting(
-            &DownloadStartingEventHandler::create(Box::new(|_, args| {
-                if let Some(args) = args {
-                    args.SetCancel(true)?;
-                    args.SetHandled(true)?;
-                }
-                Ok(())
-            })),
-            &mut token,
-        )?;
-    }
-    if let Ok(w18) = web.cast::<ICoreWebView2_18>() {
-        w18.add_LaunchingExternalUriScheme(
-            &LaunchingExternalUriSchemeEventHandler::create(Box::new(|_, args| {
-                if let Some(args) = args {
-                    args.SetCancel(true)?;
-                }
-                Ok(())
-            })),
-            &mut token,
-        )?;
-    }
-    if let Ok(w10) = web.cast::<ICoreWebView2_10>() {
-        w10.add_BasicAuthenticationRequested(
-            &BasicAuthenticationRequestedEventHandler::create(Box::new(|_, args| {
-                if let Some(args) = args {
-                    args.SetCancel(true)?;
-                }
-                Ok(())
-            })),
-            &mut token,
-        )?;
-    }
+    attach_common_security_guards(&web)?;
+
     let failed_events = events.clone();
     web.add_ProcessFailed(
         &ProcessFailedEventHandler::create(Box::new(move |_, args| {
@@ -1038,12 +698,7 @@ unsafe fn configure(
             }
             let mut vk = 0u32;
             args.VirtualKey(&mut vk)?;
-            let modifiers = Modifiers {
-                control: GetKeyState(VK_CONTROL.0 as i32) < 0,
-                alt: GetKeyState(VK_MENU.0 as i32) < 0,
-                shift: GetKeyState(VK_SHIFT.0 as i32) < 0,
-                ..Default::default()
-            };
+            let modifiers = current_modifiers();
             if let Some(keystroke) = forwarded_key(vk, modifiers) {
                 args.SetHandled(true)?;
                 send(&key_events, BackendEvent::Key(keystroke));
@@ -1094,75 +749,10 @@ unsafe fn configure(
     Ok(())
 }
 
-/// 网页里按下的哪些键交给 Rove 的键位服务：Ctrl/Alt 组合（复制、全选除外，它们由网页原生处理）、
-/// F1–F12 与 Esc。方向键、翻页等仍由网页自己滚动。
-pub fn forwarded_key(vk: u32, modifiers: Modifiers) -> Option<Keystroke> {
-    let key: String = match vk {
-        0x41..=0x5A => ((vk as u8 - 0x41 + b'a') as char).to_string(),
-        0x30..=0x39 => ((vk as u8 - 0x30 + b'0') as char).to_string(),
-        0x70..=0x7B => format!("f{}", vk - 0x6F),
-        0x1B => "escape".into(),
-        0x0D => "enter".into(),
-        0x20 => "space".into(),
-        0x09 => "tab".into(),
-        0x08 => "backspace".into(),
-        0x2E => "delete".into(),
-        0x2D => "insert".into(),
-        0x24 => "home".into(),
-        0x23 => "end".into(),
-        0x21 => "pageup".into(),
-        0x22 => "pagedown".into(),
-        0x25 => "left".into(),
-        0x26 => "up".into(),
-        0x27 => "right".into(),
-        0x28 => "down".into(),
-        0xBA => ";".into(),
-        0xBB => "=".into(),
-        0xBC => ",".into(),
-        0xBD => "-".into(),
-        0xBE => ".".into(),
-        0xBF => "/".into(),
-        0xC0 => "`".into(),
-        0xDB => "[".into(),
-        0xDC => "\\".into(),
-        0xDD => "]".into(),
-        0xDE => "'".into(),
-        _ => return None,
-    };
-    let function = key.starts_with('f') && key.len() > 1 && key[1..].parse::<u32>().is_ok();
-    let chord = modifiers.control || modifiers.alt;
-    let forward = function || key == "escape" || chord;
-    if !forward {
-        return None;
-    }
-    // 网页原生的复制与全选。
-    if modifiers.control
-        && !modifiers.alt
-        && !modifiers.shift
-        && matches!(key.as_str(), "c" | "a" | "insert")
-    {
-        return None;
-    }
-    // 只按着 Ctrl/Alt 时的方向键、翻页留给网页滚动。
-    if !function
-        && matches!(
-            key.as_str(),
-            "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown"
-        )
-        && !modifiers.alt
-    {
-        return None;
-    }
-    Some(Keystroke {
-        modifiers,
-        key,
-        key_char: None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::Modifiers;
 
     fn ctrl() -> Modifiers {
         Modifiers {
@@ -1197,62 +787,6 @@ mod tests {
         assert!(forwarded_key(0x28, Modifiers::default()).is_none());
         assert!(forwarded_key(0x22, ctrl()).is_none());
         assert!(forwarded_key(0x10, ctrl()).is_none());
-    }
-
-    #[test]
-    fn native_preview_region_excludes_only_overlays_and_can_be_reset() {
-        use windows::Win32::{
-            Graphics::Gdi::{GetWindowRgn, PtInRegion},
-            UI::WindowsAndMessaging::WS_POPUP,
-        };
-
-        // 标准隐藏窗口，无需 COM 和 WebView2，不抢平台焦点。
-        let hwnd = unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                windows::core::w!("Static"),
-                PCWSTR::null(),
-                WS_POPUP,
-                0,
-                0,
-                300,
-                300,
-                None,
-                None,
-                None,
-                None,
-            )
-            .unwrap()
-        };
-        let parent = PreviewWindow {
-            hwnd,
-            bounds: RECT::default(),
-            holes: Vec::new(),
-            clip_size: (0, 0),
-        };
-        let mut preview = PreviewWindow::new(parent.hwnd).unwrap();
-        let bounds = RECT {
-            left: 100,
-            top: 50,
-            right: 300,
-            bottom: 250,
-        };
-        let overlay = Bounds::new(
-            gpui::point(gpui::px(100.0), gpui::px(50.0)),
-            gpui::size(gpui::px(40.0), gpui::px(24.0)),
-        );
-        let viewport = preview.layout(bounds, &[overlay], 1.25).unwrap();
-        assert_eq!((viewport.right, viewport.bottom), (200, 200));
-        let region = Region::new(0, 0, 0, 0).unwrap();
-        unsafe {
-            assert_ne!(GetWindowRgn(preview.hwnd, region.0), RGN_ERROR);
-            assert!(!PtInRegion(region.0, 50, 20).as_bool());
-            assert!(PtInRegion(region.0, 150, 20).as_bool());
-        }
-        assert_eq!(preview.layout(bounds, &[], 1.25), Some(viewport));
-        unsafe {
-            assert_eq!(GetWindowRgn(preview.hwnd, region.0), RGN_ERROR);
-        }
     }
 
     #[test]

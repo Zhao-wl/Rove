@@ -76,3 +76,7 @@ pub(crate) mod follow_tail;
 // #71: graphical editor for the shared user settings.
 mod navigation_history;
 pub mod settings_ui;
+// Review Workbench: shared zero-network WebView2 host primitives & Review Canvas backend/assets.
+pub mod review;
+#[cfg(windows)]
+pub(crate) mod webview_host;
