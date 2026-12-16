@@ -50,6 +50,18 @@ flowchart TD
  search --> base
  ui --> update[rove-update]
  update --> base
+ ui --> ai[rove-ai]
+ ui --> review[rove-review]
+ ai --> base
+ ai --> config
+ review --> base
+ review --> buffer
+ review --> syntax
+ review --> cs
+ review --> workspace
+ review --> config
+ review --> search
+ review --> ai
 ```
 
 | crate | 职责 | GPUI |
@@ -69,6 +81,8 @@ flowchart TD
 | rove-update | 自动更新（#149，见 §52）：清单解析、ed25519 验签、版本比较、WinHTTP 下载、状态机、组件更新。**全程序唯一允许联网的 crate** | 禁止 |
 | rove-ui | 打开/定位/关闭、反馈、列表/树、快速输入、贡献点 | 允许 |
 | rove-app | 入口、服务装配与窗口生命周期 | 允许 |
+| rove-ai | 本机 AI 接入层（`feat/review-workbench`）：订阅 CLI（`claude`/`codex`/`agy`）、Direct API（Windows 原生 WinHTTP，受控例外见 `PROJECT_CHARTER` §2.1）、DPAPI 凭据加密存储与连通测试探针 | 禁止 |
+| rove-review | 分支审查核心分析引擎（`feat/review-workbench`）：只读 Git 范围读取、F3 实体与重构感知 Diff、F4 虚拟分层、F2 确定性热力图、F5 影响半径图谱、F1 空间画布 IR、F6 运行时序差分与 AI 结构化校验桥 | 禁止 |
 
 核心类型不引用 GPUI Color、Entity、Context 或窗口；UI 在边界转换。UI 服务不要求 Send/Sync，必须只由所属窗口线程调用。后台核心服务要求 Send + Sync，使用 Arc 不可变快照。
 
@@ -2829,3 +2843,15 @@ UNC 路径、映射网络驱动器和重解析点均被拒绝。重新扫描时�
 资源管理器在后台按可见变更文件汇总祖先目录。普通文件树显示文件与目录装饰，「只看本地变更」从同一份快照构建文件树。
 编辑器分别比较 HEAD、暂存区和磁盘正文，将暂存差异映射到工作树，再按实际显示的文本快照映射行号。
 行号槽、缩略图和概览标尺共享行区间，Git 标记使用概览标尺的左通道。提交、还原和切换文档会更新相应标记。
+
+## 分支审查工作台（`feat/review-workbench`）
+
+以独立审查工作台替代旧的资源管理器分支筛选（已移除 `explorer/branch_view.rs`、`branch_history.rs`、`branch_tree.rs`，抽离公共只读读取至 `explorer/git_repo.rs` 与 `filtered_tree.rs`，保留本地工作区状态与编辑器 Git 边栏）。完整需求与设计见 [PRD](review/PRD.md)、[TECHNICAL_DESIGN](review/TECHNICAL_DESIGN.md) 与 [PLAN](review/PLAN.md)。
+
+- **核心层隔离**：新增无 GPUI 核心 crate `rove-review` 与 `rove-ai`（已登记于 `.github/core-crates.txt`）。
+  - `rove-review` 通过只读 `git2` 读取比较范围（`WorkingTree` 或历史 `Commit`），严格遵循 `Workspace::rules`（`files.exclude` / `rove.files.extraExclude`，不读 `.gitignore`），在后台由 `ReviewEngine` 并行生成不可变 `Arc<ReviewSnapshot>`，集成 F3 实体/重构感知 Diff（`entity_diff`）、F4 虚拟五层剥离与进度持久化（`layers`）、F2 确定性 0–100 热力图（`heatmap`）、F5 影响半径图谱（`blast_radius`，复用 `CsQueries` 与 `rove-search` 回退）、F1 空间画布 DAG（`canvas`）与 F6 运行时序差分（`sequence`，支持 `.rove-trace.json` LCS 与静态推演回退）。超大分支自动降级限幅，UI 侧按代次与 `Cancellation` 令牌丢弃过期结果。
+  - `rove-ai` 为第二个受控网络出口（与 `rove-update` 一并列入 `xtask/src/deps.rs` 的 `NETWORK_CRATES`，见 `PROJECT_CHARTER` §2.1 2026-12-16 补充），仅在用户显式执行连通测试或开启 `rove.ai.enabled`（默认 `false`）时调用本机订阅 CLI（`claude`/`codex`/`agy`）或通过 Windows 原生 WinHTTP 访问 Direct API（OpenAI Compatible / Anthropic / Gemini）。API Key 经 Windows DPAPI 加密存于本地 `ai-secrets.bin` 或读取环境变量，不写入 `settings.json`。`rove-review::ai_bridge` 对 AI 返回的结构化增压信号执行严格快照存在性校验，非法或超时回退确定性基线。
+- **UI 集成与共用 WebView2 宿主**：
+  - 将原 Markdown WebView2 壳层抽离为 `rove-ui::webview_host`（零外网拦截 403、GDI 洞裁切、DPI 同步、空闲回收），由 Markdown 预览与 `rove-ui::review::canvas_webview` 共享；Review Canvas 前端资源位于 `crates/rove-ui/assets/review/`，构建期 DEFLATE 压缩嵌入并在 `packaging/package-contents.toml` 分项登记。
+  - `rove-ui::code_view` 接入 `review_overlay`（3px 热力边栏、低饱和度行底色、热力过滤淡化、悬停 Tooltip 因子说明）、缩略图/概览标尺标记（`MarkerKind::ReviewHeatHigh` / `ReviewHeatMid`）以及 `FoldKind::ReviewRefactor` 单行纯重构折叠胶囊。
+  - `rove-ui::review`（侧边栏 `sidebar`、本机 AI 配置与连通测试弹窗 `ai_modal`、画布视图 `canvas_view`）与 `skeleton/workbench/review_host.rs` 负责窗口装配；全部命令（`rove.review.*`）、设置项（`rove.review.*` / `rove.ai.*`）、颜色键（`review.*`）、中英文界面字符串与视图/状态栏贡献点均通过 `rove-ui::review::registry` 经五类登记机制注册。
