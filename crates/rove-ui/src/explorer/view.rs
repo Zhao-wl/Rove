@@ -272,7 +272,7 @@ fn row_renderer(state: Rc<RefCell<RenderState>>, theme: Arc<dyn Theme>) -> RowRe
                         .deemphasized_fg
                         .unwrap_or_else(gpui::transparent_black),
                 )
-                .child(SharedString::from(row.label.to_string()))
+                .child(SharedString::new(row.label.clone()))
                 .into_any_element();
         }
         let is_dir = row.expandable;
