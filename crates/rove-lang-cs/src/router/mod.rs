@@ -325,12 +325,14 @@ impl Cap {
     }
 }
 
-/// 一条拥有精确引用数的 C# 类型或成员声明。
+/// 一条 C# 类型或成员声明的引用数。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeclarationReferenceCount {
     pub declaration: Position,
     pub symbol: Arc<str>,
     pub count: usize,
+    /// 有引用落在未保存改动区域、无法映射到当前文本时为真：计数按索引旧位置统计，仅供参考。
+    pub approximate: bool,
 }
 
 /// 统一的 C# 查询入口（实现 #1 的 [`CsQueries`]）。
@@ -524,14 +526,15 @@ impl CsRouter {
             let count = match by_symbol.entry(occurrence.symbol) {
                 std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
                 std::collections::hash_map::Entry::Vacant(entry) => *entry.insert(
-                    Self::count_exact_references(&mut mapper, occurrence.symbol, cancel)?,
+                    Self::count_references(&mut mapper, occurrence.symbol, cancel)?,
                 ),
             };
-            if let (Some(count), Some(symbol)) = (count, index.display(occurrence.symbol)) {
+            if let Some(symbol) = index.display(occurrence.symbol) {
                 declarations.push(DeclarationReferenceCount {
                     declaration,
                     symbol: symbol.into(),
-                    count,
+                    count: count.0,
+                    approximate: count.1,
                 });
             }
         }
@@ -551,14 +554,15 @@ impl CsRouter {
         }
     }
 
-    fn count_exact_references(
+    fn count_references(
         mapper: &mut ResultMapper<'_>,
         symbol: u32,
         cancel: &Cancellation,
-    ) -> Result<Option<usize>> {
+    ) -> Result<(usize, bool)> {
         let index = mapper.index;
 
         let mut locations = HashSet::new();
+        let mut approximate = false;
         for (i, occurrence) in index.occurrences(symbol).into_iter().enumerate() {
             if i % 1024 == 0 {
                 cancel.check()?;
@@ -567,15 +571,27 @@ impl CsRouter {
                 continue;
             };
             let old = position(occurrence.line, occurrence.col.0);
-            let Some(at) = map_position(state, old, true) else {
-                return Ok(None);
-            };
-            if !Role(occurrence.role).is_def() {
-                let end = shifted(at, occurrence.len);
-                locations.insert((resource.clone(), at.line.0, at.column.0, end.column.0));
+            if Role(occurrence.role).is_def() {
+                continue;
             }
+            // 落在改动区域的引用无法映射：按索引旧位置计入，并把整条计数标为近似。
+            let (mapped, at) = match map_position(state, old, true) {
+                Some(at) => (true, at),
+                None => {
+                    approximate = true;
+                    (false, old)
+                }
+            };
+            let end = shifted(at, occurrence.len);
+            locations.insert((
+                resource.clone(),
+                mapped,
+                at.line.0,
+                at.column.0,
+                end.column.0,
+            ));
         }
-        Ok(Some(locations.len()))
+        Ok((locations.len(), approximate))
     }
 
     fn rel_path(&self, resource: &Resource) -> Option<String> {

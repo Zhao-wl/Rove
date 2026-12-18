@@ -77,7 +77,7 @@ fn point_in(path: &str, text: &dyn TextSource, (line, col): (u32, u32)) -> Query
 }
 
 #[test]
-fn declaration_reference_count_matches_exact_navigation_and_hides_unavailable_results() {
+fn declaration_reference_count_matches_exact_navigation_and_degrades_to_approximate() {
     let f = fixture();
     let player = point(PLAYER_PATH, word(PLAYER_CS, "Player", 0));
     let hero = point(HERO_PATH, word(HERO_CS, "Hero", 0));
@@ -109,8 +109,13 @@ fn declaration_reference_count_matches_exact_navigation_and_hides_unavailable_re
     let (_, rows) = counts(&hero).unwrap();
     assert_eq!(count_at(&rows, &hero), Some(0));
 
+    // 引用所在文件失效：不再隐藏，按索引旧位置给出近似计数。
     f.semantic.mark_stale(HERO_PATH);
-    assert_eq!(count_at(&counts(&player).unwrap().1, &player), None);
+    let rows = counts(&player).unwrap().1;
+    assert_eq!(count_at(&rows, &player), Some(expected));
+    assert!(rows
+        .iter()
+        .any(|row| row.declaration == player.position && row.approximate));
     f.semantic
         .set(None, SemanticStatus::Building { percent: None });
     assert_eq!(counts(&hero), None);
@@ -211,6 +216,42 @@ fn declaration_reference_counts_include_members_and_distinguish_overloads() {
                 .count()
         );
     }
+}
+
+#[test]
+fn declaration_reference_counts_turn_approximate_when_a_reference_is_edited() {
+    const PATH: &str = "Assets/Z.cs";
+    const SOURCE: &str =
+        "class C {\n    void Run() {}\n    void Use() { Run(); }\n    void Other() { Run(); }\n}";
+    let f = fixture_files(&[(PATH, SOURCE)], |index, _| {
+        let run = index.symbol("Game|M:C.Run", "Run", KIND_METHOD, None);
+        let (line, column) = find_word(SOURCE, "Run", 0);
+        index.def(run, 2, line, column);
+        for nth in 1..3 {
+            let (line, column) = find_word(SOURCE, "Run", nth);
+            index.reference(run, 2, line, column);
+        }
+    });
+    let cancel = Cancellation::default();
+    let resource = Resource::Workspace(wp(PATH));
+    let v0 = open(&f, PATH, SOURCE);
+    let (_, rows) = f
+        .router
+        .declaration_reference_counts(&resource, v0.version(), &cancel)
+        .unwrap()
+        .unwrap();
+    assert_eq!((rows[0].count, rows[0].approximate), (2, false));
+
+    // 改写第一个调用 `Run();` → `Run(); ;`，覆盖该引用所在位置。
+    let at = SOURCE.find("Run(); }").unwrap();
+    let v1 = edit(&f, PATH, &v0, at, at + 3, "Run");
+    let (_, rows) = f
+        .router
+        .declaration_reference_counts(&resource, v1.version(), &cancel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(rows.len(), 1, "声明未改动，计数行仍要显示");
+    assert_eq!((rows[0].count, rows[0].approximate), (2, true));
 }
 
 const EXACT: u8 = 0;

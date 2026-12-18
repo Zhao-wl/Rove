@@ -167,12 +167,19 @@ impl Workbench {
                             symbol: count.symbol,
                             label: view
                                 .label(
-                                    if count.count == 1 {
+                                    if count.count == 1 && !count.approximate {
                                         "peek.referenceCount.single"
                                     } else {
                                         "peek.referenceCount"
                                     },
-                                    &[("count", count.count.to_string())],
+                                    &[(
+                                        "count",
+                                        if count.approximate {
+                                            format!("~{}", count.count)
+                                        } else {
+                                            count.count.to_string()
+                                        },
+                                    )],
                                 )
                                 .into(),
                         })
