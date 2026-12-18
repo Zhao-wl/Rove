@@ -744,6 +744,19 @@ TextureImporter:
         .expect("missing Android/iPhone meta alert");
     assert!(meta_alert.detail_tooltip.contains("Android"));
     assert!(meta_alert.detail_tooltip.contains("iPhone"));
+    assert_eq!(
+        meta_alert.detail_text.key,
+        "review.layer.alert.metaPlatform"
+    );
+    let arg = |t: &rove_review::TextKey, k: &str| {
+        t.args
+            .iter()
+            .find(|(name, _)| name == k)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
+    assert!(arg(&meta_alert.detail_text, "platforms").contains("Android"));
+    assert!(arg(&meta_alert.detail_text, "platforms").contains("iPhone"));
 
     // Deterministic zero-test alert referencing untouched `ResearchControllerTests.cs`.
     let test_alert = layer_of(LayerId::Tests)
@@ -755,6 +768,8 @@ TextureImporter:
         .related_paths
         .iter()
         .any(|p| p == "Assets/Tests/ResearchControllerTests.cs"));
+    assert_eq!(test_alert.detail_text.key, "review.layer.alert.zeroTest");
+    assert!(arg(&test_alert.detail_text, "files").contains("ResearchControllerTests.cs"));
 
     // ReviewProgressStore persistence roundtrip with injectable directory.
     let store_dir = TempDir::new().unwrap();

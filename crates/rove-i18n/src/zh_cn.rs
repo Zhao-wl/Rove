@@ -1247,6 +1247,12 @@ pub const REVIEW_LAYER_ASSETS: &str = "资产";
 pub const REVIEW_LAYER_ASSETS_FULL: &str = "资产与元数据层";
 pub const REVIEW_LAYER_REFACTOR: &str = "重构";
 pub const REVIEW_LAYER_REFACTOR_FULL: &str = "自动生成与纯重构层";
+pub const REVIEW_LAYER_ALERT_META_PLATFORM: &str =
+    "`{path}` 缺少平台覆盖块 [{platforms}]，`{dir}` 中 {count} 个同类 `*{ext}` 文件都有";
+pub const REVIEW_LAYER_ALERT_ZERO_TEST: &str =
+    "{count} 个现有测试文件引用了改动的核心类型，但测试零改动：{files}";
+pub const REVIEW_LAYER_ALERT_ZERO_TEST_MORE: &str =
+    "{count} 个现有测试文件引用了改动的核心类型，但测试零改动：{files} 等，另 {more} 个";
 pub const REVIEW_LAYER_CONTRACTS: &str = "契约";
 pub const REVIEW_LAYER_CONTRACTS_FULL: &str = "契约与数据结构层";
 pub const REVIEW_LAYER_CORE: &str = "核心";

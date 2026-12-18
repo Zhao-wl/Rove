@@ -663,7 +663,19 @@ impl ReviewSidebar {
             let extra = layer
                 .alerts
                 .iter()
-                .map(|a| a.detail_tooltip.as_str())
+                .map(|a| {
+                    if a.detail_text.is_empty() {
+                        a.detail_tooltip.clone()
+                    } else {
+                        let args: Vec<(&str, String)> = a
+                            .detail_text
+                            .args
+                            .iter()
+                            .map(|(k, v)| (k.as_str(), v.clone()))
+                            .collect();
+                        tr(self.strings.as_ref(), &a.detail_text.key, &args)
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join("\n");
             tr(

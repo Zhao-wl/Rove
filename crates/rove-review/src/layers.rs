@@ -15,7 +15,7 @@ use crate::git_reader::{
     is_path_excluded, list_tree_dir_files, workspace_repository, TargetSource,
 };
 use crate::heatmap::HeatIndex;
-use crate::model::{io_other, ChangeKind, ChangedFile, ReviewTarget};
+use crate::model::{io_other, ChangeKind, ChangedFile, ReviewTarget, TextKey};
 use rove_base::{Cancellation, Error, Result, WorkspacePath};
 use rove_workspace::{Workspace, WorkspaceConfig};
 use serde::{Deserialize, Serialize};
@@ -72,7 +72,11 @@ pub struct LayerAlert {
     pub kind: LayerAlertKind,
     pub path: Option<String>,
     pub summary: String,
+    /// English fallback for logs and serialized payloads; the UI shows [`Self::detail_text`].
     pub detail_tooltip: String,
+    /// Registered string key + arguments for the localized tooltip.
+    #[serde(default)]
+    pub detail_text: TextKey,
     pub related_paths: Vec<String>,
 }
 
@@ -174,6 +178,23 @@ pub fn classify_layers(
         if !existing_tests.is_empty() {
             let preview: Vec<&str> = existing_tests.iter().take(6).map(String::as_str).collect();
             let more = existing_tests.len().saturating_sub(preview.len());
+            let count = existing_tests.len().to_string();
+            let files = preview.join(", ");
+            let detail_text = if more > 0 {
+                TextKey::new(
+                    "review.layer.alert.zeroTestMore",
+                    &[
+                        ("count", count),
+                        ("files", files),
+                        ("more", more.to_string()),
+                    ],
+                )
+            } else {
+                TextKey::new(
+                    "review.layer.alert.zeroTest",
+                    &[("count", count), ("files", files)],
+                )
+            };
             let detail = if more > 0 {
                 format!(
                     "{} existing test file(s) reference modified core types (0 test changes): {}, +{} more",
@@ -194,6 +215,7 @@ pub fn classify_layers(
                     path: None,
                     summary: format!("0 test edits ({} related)", existing_tests.len()),
                     detail_tooltip: detail,
+                    detail_text,
                     related_paths: existing_tests,
                 });
             }
@@ -581,6 +603,19 @@ fn check_meta_sibling_baselines(
                     missing.join(", "),
                     sibling_paths.len(),
                     if parent_dir.is_empty() { "." } else { parent_dir }
+                ),
+                detail_text: TextKey::new(
+                    "review.layer.alert.metaPlatform",
+                    &[
+                        ("path", path.to_owned()),
+                        ("platforms", missing.join(", ")),
+                        ("count", sibling_paths.len().to_string()),
+                        ("ext", asset_ext.to_string()),
+                        (
+                            "dir",
+                            if parent_dir.is_empty() { "." } else { parent_dir }.to_owned(),
+                        ),
+                    ],
                 ),
                 related_paths: sibling_paths,
             });
