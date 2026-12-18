@@ -611,7 +611,7 @@
 | P2 | `explorer.fileNesting.patterns` | `{"*.ts": "${capture}.js", "*.js": "${capture}.js.map, ${cap…` | 控制资源管理器中的文件嵌套。必须设置 `explorer.fileNesting.enabled` 才能让它生效。每个 __Item__ … |
 | P2 | `explorer.openEditors.minVisible` | `0` | “打开编辑器”窗格中预分配的编辑器槽数下限。如果设置为 0，则“打开编辑器”窗格将根据编辑器数量动态重设大小。 |
 | P2 | `explorer.openEditors.sortOrder` | `"editorOrder"` | 控制编辑器在“打开编辑器”窗格中的排序顺序。 |
-| P2 | `explorer.openEditors.visible` | `9` | “打开编辑器”窗格中显示的初始编辑器数上限。超过此限制将显示滚动条，并允许调整窗格大小以显示更多项目。 |
+| P2 | `explorer.openEditors.visible` | `0` | “打开编辑器”窗格中显示的初始编辑器数上限。超过此限制将显示滚动条，并允许调整窗格大小以显示更多项目。 |
 
 ### 键位（1）
 

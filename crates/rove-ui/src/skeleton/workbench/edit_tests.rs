@@ -834,6 +834,9 @@ fn open_editors_selects_existing_groups_and_confirms_dirty_close(cx: &mut TestAp
     fixture.file("A/Same.cs", "class First {}");
     fixture.file("B/Same.cs", "class Second {}");
     let (view, cx) = fixture.open(cx);
+    view.update(cx, |v, _| {
+        v.shell.override_setting("explorer.openEditors.visible", rove_base::Value::Number(9.0))
+    });
     open_file(&view, cx, "A/Same.cs");
     cx.simulate_input("x");
     settle(cx);
