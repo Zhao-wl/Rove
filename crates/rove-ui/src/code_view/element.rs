@@ -69,6 +69,7 @@ pub struct Frame {
     gutter_widths: (f32, f32, f32),
     focused: bool,
     blame: Option<gpui::AnyElement>,
+    review_overlays: Vec<gpui::AnyElement>,
 }
 
 impl Element for CodeElement {
@@ -159,6 +160,13 @@ impl Element for CodeElement {
             register_mouse(&view, frame, window, v.link_cursor);
             if let Some(annotation) = &mut frame.blame {
                 annotation.paint(window, cx);
+            }
+            if !frame.review_overlays.is_empty() {
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    for overlay in &mut frame.review_overlays {
+                        overlay.paint(window, cx);
+                    }
+                });
             }
             if let Some(start) = paint_start {
                 v.last_frame.paint = start.elapsed();
@@ -366,7 +374,11 @@ impl CodeView {
                 _ => 0..u32::MAX,
             };
             let fold = (seg == 0)
-                .then(|| self.folding.header(line).map(|(_, c)| c))
+                .then(|| {
+                    self.review
+                        .refactor_header_state(line)
+                        .or_else(|| self.folding.header(line).map(|(_, c)| c))
+                })
                 .flatten();
             lines.push(PaintLine {
                 line,
@@ -487,9 +499,10 @@ impl CodeView {
             let n = (doc_count.max(1) as f64).log10().floor() as u32 + 1;
             (n.max(LINE_NUMBERS_MIN_CHARS) as f32 * digit_w).round()
         };
-        let controls = o.folding
+        let controls = (o.folding
             && o.show_folding_controls != FoldingControls::Never
-            && self.folding_enabled();
+            && self.folding_enabled())
+            || self.review.has_active_refactor_folds();
         let deco_w = if controls {
             (self.font.cell_width * 1.8).round().max(10.0)
         } else {
@@ -868,6 +881,8 @@ impl CodeView {
         } else {
             None
         };
+        let review_overlays =
+            self.layout_review_overlays(&lines, (glyph_w, ln_w, deco_w), &view, window, cx);
         if let Some(start) = self.frame_started {
             self.last_frame.layout = start.elapsed();
         }
@@ -880,6 +895,7 @@ impl CodeView {
             gutter_widths: (glyph_w, ln_w, deco_w),
             focused,
             blame,
+            review_overlays,
         }
     }
 
@@ -892,6 +908,9 @@ impl CodeView {
         use gpui::{div, prelude::*, AvailableSpace};
 
         let line = self.cursor.selection.active.line.0;
+        if self.review.is_collapsed_refactor_header(line) {
+            return None;
+        }
         let commit = self.blame.commit(self.text.as_ref()?, line)?;
         let row = lines
             .iter()
@@ -957,7 +976,7 @@ impl CodeView {
 
     /// 某行字素簇边界的 x：有整形结果时借用缓存，占位行按等宽近似现算。
     /// 某行字素簇边界的 x（按本行自己的 stops 计算，见 [`CodeView::xs_for`]）。
-    fn line_xs(&self, l: &PaintLine) -> Option<Rc<[f32]>> {
+    pub(super) fn line_xs(&self, l: &PaintLine) -> Option<Rc<[f32]>> {
         let entry = l.entry.as_ref()?;
         Some(self.xs_for(entry, l.shaped.as_deref()))
     }
@@ -1080,9 +1099,23 @@ impl CodeView {
             // 整个文本区放在一个绘制层里：层内图元共用同一个绘制次序，GPUI 不再为每个字形
             // 做 BoundsTree 插入（逐字形开销从约 0.7 µs 降到约 0.1 µs）。同层内四边形先于
             // 字形绘制，所以背景、选区、占位条都在文字下面；插入符在层外，位于文字之上。
+            let has_review_heat = self.review.has_heat();
+            let has_review_refactors = self.review.has_active_refactor_folds();
             window.paint_layer(text, |window| {
                 for l in &frame.lines {
                     let y = text.origin.y + px(l.y);
+                    // F2 热力图低饱和度行底色（全行宽，在选区和文字下方）。
+                    if has_review_heat {
+                        if let Some(bg) = self.review_heat_background(l.line) {
+                            let b =
+                                Bounds::new(point(text.origin.x, y), size(text.size.width, px(lh)));
+                            window.paint_quad(fill(b, hsla(bg)));
+                        }
+                    }
+                    // F3 已折叠的纯重构首行由交互式内联胶囊替代原行文本绘制。
+                    if has_review_refactors && self.review.is_collapsed_refactor_header(l.line) {
+                        continue;
+                    }
                     let Some(entry) = &l.entry else { continue };
                     let Some(xs) = self.line_xs(l) else { continue };
                     // #58：续行整体左移到自己那一段的起点，再按视觉行裁剪，于是同一条缓冲行的
@@ -1215,7 +1248,9 @@ impl CodeView {
                                     glyph_cpu += start.elapsed();
                                 }
                             }
-                            None => self.paint_placeholder(entry, left, y, &xs, text, window),
+                            None => {
+                                self.paint_placeholder(l.line, entry, left, y, &xs, text, window)
+                            }
                         }
                         self.paint_whitespace(l, entry, &xs, left, y, window);
                         self.paint_unicode(l, entry, &xs, left, y, window);
@@ -1335,6 +1370,9 @@ impl CodeView {
                 for (index, s) in selections.iter().enumerate() {
                     let primary = index == 0;
                     let line = if primary { caret_line } else { s.active.line.0 };
+                    if has_review_refactors && self.review.is_collapsed_refactor_header(line) {
+                        continue;
+                    }
                     let column = match (primary, &composing) {
                         (true, Some((_, c))) => *c,
                         _ => s.active.column.0 as u32,
@@ -1477,7 +1515,9 @@ impl CodeView {
                     let Some(xs) = self.line_xs(l) else { continue };
                     match &l.shaped {
                         Some(s) => self.paint_glyphs(l, entry, s, left, y, &xs, window),
-                        None => self.paint_placeholder(entry, left, y, &xs, text_band, window),
+                        None => {
+                            self.paint_placeholder(l.line, entry, left, y, &xs, text_band, window)
+                        }
                     }
                 }
             });
@@ -1879,12 +1919,18 @@ impl CodeView {
         let size = self.font.size;
         let runs = &entry.paint_runs;
         let bytes = entry.display.text.as_bytes();
-        // #59（D9）：不生效的 `#if` 区域整行变淡（`editorUnnecessaryCode.opacity` 的 alpha）。
+        // #59（D9）：不生效的 `#if` 区域整行变淡（`editorUnnecessaryCode.opacity` 的 alpha）；
+        // F2 热力过滤下低于阈值的行以非破坏性 alpha 淡化，与 `#if` 淡化乘法叠加。
         let dim = entry
             .merged
             .as_ref()
             .and_then(|m| m.line.opacity)
             .filter(|a| *a < u8::MAX);
+        let dim = match (dim, self.review_line_opacity(l.line)) {
+            (Some(a), Some(b)) => Some(((u16::from(a) * u16::from(b)) / 255) as u8),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        };
         let fade = |c: Color| match dim {
             Some(a) => Color(c.0, c.1, c.2, ((c.3 as u16 * a as u16) / 255) as u8),
             None => c,
@@ -1965,8 +2011,10 @@ impl CodeView {
     }
 
     /// 等宽近似占位：每段连续的非空白字素画一条淡色条，宽度按可见列估算。
+    #[allow(clippy::too_many_arguments)]
     fn paint_placeholder(
         &self,
+        line: u64,
         entry: &LineEntry,
         left: Pixels,
         y: Pixels,
@@ -1975,7 +2023,10 @@ impl CodeView {
         window: &mut Window,
     ) {
         let lh = self.font.line_height;
-        let color = alpha(self.palette.foreground, 0.25);
+        let opacity = self
+            .review_line_opacity(line)
+            .map_or(0.25, |a| 0.25 * (f32::from(a) / 255.0));
+        let color = alpha(self.palette.foreground, opacity);
         let stops = entry.display.stops();
         let bytes = entry.display.text.as_bytes();
         let max_x = f32::from(text.origin.x + text.size.width - left);
@@ -2012,11 +2063,27 @@ impl CodeView {
         let caret_line = self.cursor.selection.active.line.0;
         let line_count = self.text.as_ref().map_or(1, |t| t.lines().known.max(1));
         let git_colors = self.git_gutter_colors();
+        let has_review_heat = self.review.has_heat();
+        let review_filtering = self.review.is_filtering_heat();
         let complete = self.text.as_ref().is_none_or(|t| t.lines().complete);
         window.with_content_mask(Some(ContentMask { bounds: lay.gutter }), |window| {
             window.paint_layer(lay.gutter, |window| {
                 let mut buf = [0u8; 20];
                 for l in &frame.lines {
+                    // F2 热力图：行号左侧 3px 热力色带（软换行续行一并连贯绘制）。
+                    if has_review_heat {
+                        if let Some(color) = self.review_heat_gutter_color(l.line) {
+                            let y = lay.text.origin.y + px(l.y);
+                            let bounds = Bounds::new(
+                                point(lay.gutter.origin.x, y),
+                                size(
+                                    px(super::review_overlay::HEAT_GUTTER_WIDTH),
+                                    px(self.font.line_height),
+                                ),
+                            );
+                            window.paint_quad(fill(bounds, hsla(color)));
+                        }
+                    }
                     // #58：续行的行号栏留空（照搬 VS Code），只有首条视觉行画行号与控件。
                     if l.seg > 0 {
                         continue;
@@ -2089,13 +2156,27 @@ impl CodeView {
                         }
                         _ => l.line + 1,
                     };
-                    let color = if final_newline && o.render_final_newline == FinalNewline::Dimmed {
-                        p.line_number_dimmed
-                    } else if l.line == caret_line {
-                        p.line_number_active
-                    } else {
-                        p.line_number
-                    };
+                    let mut color =
+                        if final_newline && o.render_final_newline == FinalNewline::Dimmed {
+                            p.line_number_dimmed
+                        } else if l.line == caret_line {
+                            p.line_number_active
+                        } else {
+                            p.line_number
+                        };
+                    if review_filtering
+                        && l.line != caret_line
+                        && self.review.is_line_dimmed(l.line)
+                    {
+                        color = Color(
+                            color.0,
+                            color.1,
+                            color.2,
+                            ((u16::from(color.3)
+                                * u16::from(super::review_overlay::HEAT_DIM_OPACITY))
+                                / 255) as u8,
+                        );
+                    }
                     let ds = digits(number, &mut buf);
                     let right = lay.gutter.origin.x + px(glyph_w + ln_w);
                     let baseline = self.baseline(y);

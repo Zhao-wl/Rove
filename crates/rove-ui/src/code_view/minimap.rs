@@ -76,6 +76,8 @@ pub enum MarkerKind {
     GitAdded,
     GitModified,
     GitDeleted,
+    ReviewHeatMid,
+    ReviewHeatHigh,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,7 +108,7 @@ impl Lane {
 }
 
 impl MarkerKind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::Range,
         Self::Selection,
         Self::Occurrence,
@@ -121,6 +123,8 @@ impl MarkerKind {
         Self::GitAdded,
         Self::GitModified,
         Self::GitDeleted,
+        Self::ReviewHeatMid,
+        Self::ReviewHeatHigh,
     ];
 
     pub(crate) fn git_gutter(self) -> Option<&'static str> {
@@ -130,6 +134,10 @@ impl MarkerKind {
             Self::GitDeleted => Some("editorGutter.deletedBackground"),
             _ => None,
         }
+    }
+
+    pub(crate) fn is_gutter_strip(self) -> bool {
+        self.git_gutter().is_some() || matches!(self, Self::ReviewHeatMid | Self::ReviewHeatHigh)
     }
 
     pub fn style(self) -> MarkerStyle {
@@ -149,6 +157,16 @@ impl MarkerKind {
             Self::GitDeleted => (
                 Some("minimapGutter.deletedBackground"),
                 "editorOverviewRuler.deletedForeground",
+                Left,
+            ),
+            Self::ReviewHeatMid => (
+                Some(super::colors::REVIEW_HEAT_MID_GUTTER),
+                super::colors::REVIEW_HEAT_MID_GUTTER,
+                Left,
+            ),
+            Self::ReviewHeatHigh => (
+                Some(super::colors::REVIEW_HEAT_HIGH_GUTTER),
+                super::colors::REVIEW_HEAT_HIGH_GUTTER,
                 Left,
             ),
             Self::Selection => (
@@ -943,5 +961,42 @@ mod tests {
         );
         assert_eq!(raster.row(6), Some([Some(range), Some(find), Some(error)]));
         assert_eq!(raster.row(11), Some([None, None, Some(error)]));
+    }
+
+    #[test]
+    fn review_heat_markers_outrank_git_modified_in_left_lane() {
+        assert!(MarkerKind::ReviewHeatMid > MarkerKind::GitModified);
+        assert!(MarkerKind::ReviewHeatHigh > MarkerKind::ReviewHeatMid);
+        assert!(MarkerKind::ReviewHeatMid.is_gutter_strip());
+        assert!(MarkerKind::ReviewHeatHigh.is_gutter_strip());
+        assert_eq!(
+            MarkerKind::ReviewHeatMid.style(),
+            MarkerStyle {
+                minimap: Some("review.heatMidGutter"),
+                ruler: "review.heatMidGutter",
+                lanes: Lane::Left,
+            }
+        );
+        assert_eq!(
+            MarkerKind::ReviewHeatHigh.style(),
+            MarkerStyle {
+                minimap: Some("review.heatHighGutter"),
+                ruler: "review.heatHighGutter",
+                lanes: Lane::Left,
+            }
+        );
+
+        let mut raster = RulerRaster::new(3);
+        let git_mod = Color(106, 184, 144, 255);
+        let heat_mid = Color(229, 186, 125, 255);
+        let heat_high = Color(244, 135, 113, 255);
+        let error = Color(255, 0, 0, 255);
+        raster.mark(0..3, MarkerKind::GitModified, git_mod);
+        raster.mark(1..3, MarkerKind::ReviewHeatMid, heat_mid);
+        raster.mark(2..3, MarkerKind::ReviewHeatHigh, heat_high);
+        raster.mark(2..3, MarkerKind::Error, error);
+        assert_eq!(raster.row(0), Some([Some(git_mod), None, None]));
+        assert_eq!(raster.row(1), Some([Some(heat_mid), None, None]));
+        assert_eq!(raster.row(2), Some([Some(heat_high), None, Some(error)]));
     }
 }

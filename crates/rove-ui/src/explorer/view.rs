@@ -39,12 +39,7 @@ use rove_theme::{file_icons::IconTarget, Theme, ThemeKind};
 use rove_workspace::{FileEvent, Workspace};
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
-use super::{
-    branch_history::{Change, Changes},
-    worktree_status::{self, Statuses},
-};
-#[path = "branch_view.rs"]
-mod branch_view;
+use super::worktree_status::{self, Statuses};
 mod file_menu;
 mod name_edit;
 
@@ -112,9 +107,7 @@ struct RenderState {
     theme_kind: ThemeKind,
     name_edit: Option<name_edit::NameEdit>,
     cut_paths: std::collections::BTreeSet<String>,
-    changes: Changes,
     worktree: WorktreeTree,
-    showing_branch: bool,
     providers: Vec<Arc<dyn DecorationProvider>>,
     badges: bool,
     colors: bool,
@@ -125,7 +118,7 @@ struct RenderState {
 #[derive(Default)]
 struct WorktreeTree {
     statuses: Arc<Statuses>,
-    entries: Arc<super::model::BranchEntries>,
+    entries: Arc<super::model::FilteredEntries>,
     dirs: std::collections::BTreeSet<String>,
 }
 
@@ -135,7 +128,7 @@ impl WorktreeTree {
             hide_meta_files,
             ..ExplorerSettings::default()
         };
-        let mut paths = statuses
+        let paths = statuses
             .files
             .values()
             .filter(|(path, _)| {
@@ -144,16 +137,8 @@ impl WorktreeTree {
                     kind: rove_workspace::EntryKind::File,
                 })
             })
-            .map(|(path, status)| {
-                let change = if status.deleted {
-                    Change::Deleted
-                } else {
-                    status.staged.unwrap_or(Change::Modified)
-                };
-                (path.as_str().to_owned(), change)
-            })
-            .collect();
-        let entries = super::branch_tree::entries(&mut paths, workspace);
+            .map(|(path, _)| path.as_str().to_owned());
+        let entries = super::filtered_tree::entries(paths, workspace);
         let dirs = entries
             .keys()
             .filter(|path| !path.is_empty())
@@ -169,7 +154,7 @@ impl WorktreeTree {
 
 impl RenderState {
     fn worktree_status(&self, path: &str) -> Option<worktree_status::Status> {
-        if self.showing_branch || self.worktree.statuses.files.is_empty() {
+        if self.worktree.statuses.files.is_empty() {
             return None;
         }
         self.worktree
@@ -183,7 +168,6 @@ impl RenderState {
 pub struct ExplorerView {
     worktree_only: bool,
     worktree_hide_meta: Arc<std::sync::atomic::AtomicBool>,
-    branch_filter: branch_view::Filter,
     operations_folder: Option<Arc<rove_workspace::Folder>>,
     operation_saves: Option<(
         std::path::PathBuf,
@@ -289,7 +273,6 @@ fn row_renderer(state: Rc<RefCell<RenderState>>, theme: Arc<dyn Theme>) -> RowRe
             .then(|| state.worktree_status(&row.id.0))
             .flatten();
         let worktree_dir = is_dir
-            && !state.showing_branch
             && !state.worktree.dirs.is_empty()
             && paths.iter().any(|path| {
                 state
@@ -429,20 +412,6 @@ fn row_renderer(state: Rc<RefCell<RenderState>>, theme: Arc<dyn Theme>) -> RowRe
             }
             el = el.child(badge);
         }
-        if let Some(change) = state.changes.get(row.id.0.as_ref()).filter(|_| !is_dir) {
-            let key = match change {
-                Change::Added => "list.highlightForeground",
-                Change::Modified => "list.warningForeground",
-                Change::Deleted => "list.errorForeground",
-            };
-            el = el.child(
-                div()
-                    .pl(px(6.))
-                    .flex_shrink_0()
-                    .text_color(color_of(&*theme, key).unwrap_or_else(gpui::white))
-                    .child(change.badge()),
-            );
-        }
         if worktree_dir && state.badges {
             el = el.child(
                 div()
@@ -517,9 +486,7 @@ impl ExplorerView {
         let render = Rc::new(RefCell::new(RenderState {
             name_edit: None,
             cut_paths: std::collections::BTreeSet::new(),
-            changes: Changes::new(),
             worktree: WorktreeTree::default(),
-            showing_branch: false,
             file_icons: FileIcons::default(),
             theme_kind: ThemeKind::Dark,
             providers: Vec::new(),
@@ -563,7 +530,6 @@ impl ExplorerView {
             worktree_hide_meta: Arc::new(std::sync::atomic::AtomicBool::new(
                 explorer.hide_meta_files,
             )),
-            branch_filter: branch_view::Filter::new(cx),
             operations_folder: None,
             operation_saves: None,
             files_enable_trash: rove_config::Key::<bool>::new("files.enableTrash")
@@ -651,7 +617,6 @@ impl ExplorerView {
         if workspace_changed {
             self.restart_worktree_status(workspace.clone(), cx);
         }
-        self.render.borrow_mut().showing_branch = self.branch_filter.enabled;
         let Some(workspace) = workspace else {
             self.source = None;
             self.workspace = None;
@@ -666,18 +631,16 @@ impl ExplorerView {
             return;
         };
         self.workspace = Some(workspace.clone());
-        let entries = if self.worktree_only {
-            Some(self.render.borrow().worktree.entries.clone())
-        } else {
-            self.filtered_entries().map(Arc::new)
-        };
+        let entries = self
+            .worktree_only
+            .then(|| self.render.borrow().worktree.entries.clone());
         let source = Arc::new(
             ExplorerSource::new(
                 workspace.clone(),
                 self.settings.clone(),
                 self.strings.clone(),
             )
-            .with_branch_entries(entries),
+            .with_filtered_entries(entries),
         );
         self.render.borrow_mut().providers = vec![
             Arc::new(ReadOnlyDecorations(workspace.clone())),
@@ -686,19 +649,10 @@ impl ExplorerView {
         self.source = Some(source.clone());
         self.workspace = Some(workspace);
         self.show_empty_state(false, cx);
-        if self.worktree_only
-            || (self.branch_filter.enabled
-                && !self.branch_filter.busy
-                && !self.branch_filter.failed)
-        {
-            let empty_key = if self.worktree_only {
-                "explorer.git.empty"
-            } else {
-                "explorer.branch.empty"
-            };
+        if self.worktree_only {
             self.list.update(cx, |list, cx| {
                 list.set_empty_state(Some(EmptyState {
-                    message: Message::key(empty_key),
+                    message: Message::key("explorer.git.empty"),
                     actions: Vec::new(),
                 }));
                 cx.notify();
@@ -767,14 +721,10 @@ impl ExplorerView {
             while let Ok(tree) = receive.recv().await {
                 if this
                     .update(cx, |view, cx| {
-                        let showing_branch = {
-                            let mut state = view.render.borrow_mut();
-                            state.worktree = tree;
-                            state.showing_branch
-                        };
+                        view.render.borrow_mut().worktree = tree;
                         if view.worktree_only {
                             view.set_workspace(view.workspace.clone(), cx);
-                        } else if !showing_branch {
+                        } else {
                             view.list.update(cx, |_, cx| cx.notify());
                         }
                         cx.notify();
@@ -787,31 +737,31 @@ impl ExplorerView {
         }));
     }
 
+    fn label(&self, key: &str) -> SharedString {
+        SharedString::from(self.strings.text(&Message::key(key)).unwrap_or_default())
+    }
+
     fn is_deleted_row(&self, path: &str) -> bool {
-        let state = self.render.borrow();
-        state.changes.get(path) == Some(&Change::Deleted)
-            || (self.worktree_only
-                && state
-                    .worktree_status(path)
-                    .is_some_and(|status| status.deleted))
+        self.worktree_only
+            && self
+                .render
+                .borrow()
+                .worktree_status(path)
+                .is_some_and(|status| status.deleted)
     }
 
     fn toggle_worktree_only(&mut self, cx: &mut Context<Self>) {
         self.worktree_only = !self.worktree_only;
-        if self.worktree_only {
-            self.leave_branch_mode();
-        }
         self.set_workspace(self.workspace.clone(), cx);
     }
 
     #[cfg(test)]
     pub(crate) fn worktree_folder_marked(&self, path: &str) -> bool {
-        let state = self.render.borrow();
-        !state.showing_branch
-            && state
-                .worktree
-                .dirs
-                .contains(&rove_workspace::fold_key(path))
+        self.render
+            .borrow()
+            .worktree
+            .dirs
+            .contains(&rove_workspace::fold_key(path))
     }
 
     #[cfg(test)]
@@ -885,7 +835,7 @@ impl ExplorerView {
 
     /// 文件事件的增量应用：只重新装填受影响的节点，展开状态与选中项按 ID 保留。
     pub fn files_changed(&mut self, events: &[FileEvent], cx: &mut Context<Self>) {
-        if self.branch_filter.enabled || self.worktree_only {
+        if self.worktree_only {
             return;
         }
         // Changed also carries file attributes. Preserve permission badges and
@@ -1250,15 +1200,9 @@ impl Render for ExplorerView {
             .selected(cx)
             .iter()
             .any(|path| self.is_deleted_row(path));
-        let deleted_key = if self.worktree_only {
-            "explorer.git.deleted"
-        } else {
-            "explorer.branch.deleted"
-        };
-        let status = self.branch_summary();
         let local_changes =
             self.worktree_only || !self.render.borrow().worktree.statuses.files.is_empty();
-        let label = self.branch_label(if self.worktree_only {
+        let label = self.label(if self.worktree_only {
             "explorer.git.allFiles"
         } else {
             "explorer.git.onlyChanges"
@@ -1305,7 +1249,7 @@ impl Render for ExplorerView {
                 }
             }))
             .children(menu)
-            .when(local_changes && !self.branch_filter.enabled, |div| {
+            .when(local_changes, |div| {
                 div.child(
                     gpui::div()
                         .id("explorer-local-changes")
@@ -1318,20 +1262,11 @@ impl Render for ExplorerView {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_worktree_only(cx))),
                 )
             })
-            .children(status.map(|(label, count)| {
-                div()
-                    .flex()
-                    .gap(px(6.))
-                    .text_xs()
-                    .px(px(8.))
-                    .child(div().flex_1().min_w_0().truncate().child(label))
-                    .children(count.map(|count| div().flex_shrink_0().child(count)))
-            }))
             .children(selected_deleted.then(|| {
                 div()
                     .text_xs()
                     .px(px(8.))
-                    .child(self.branch_label(deleted_key))
+                    .child(self.label("explorer.git.deleted"))
             }))
             .child(div().flex_1().min_h_0().child(self.list.clone()))
     }

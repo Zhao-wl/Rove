@@ -91,6 +91,13 @@ impl EditorTypes {
                 label: crate::settings_ui::registry::TAB_TITLE,
             },
         )?;
+        types.register(
+            crate::review::registry::CANVAS_EDITOR_ID,
+            EditorKind::Placeholder {
+                id: crate::review::registry::CANVAS_EDITOR_ID.into(),
+                label: "review.canvas.tab.canvas",
+            },
+        )?;
         let mut rules = Vec::new();
         if let Value::Object(patterns) = associations {
             for (pattern, id) in patterns.iter().rev() {
@@ -151,6 +158,13 @@ impl EditorTypes {
             return self
                 .types
                 .get(crate::settings_ui::registry::EDITOR)
+                .cloned()
+                .ok_or(Error::Unsupported);
+        }
+        if is_review_canvas_resource(resource) {
+            return self
+                .types
+                .get(crate::review::registry::CANVAS_EDITOR_ID)
                 .cloned()
                 .ok_or(Error::Unsupported);
         }
@@ -229,6 +243,14 @@ pub(crate) fn is_markdown_preview(kind: &EditorKind) -> bool {
 
 pub(crate) fn is_image_preview(kind: &EditorKind) -> bool {
     matches!(kind, EditorKind::Placeholder { id, .. } if id.as_ref() == image_preview::EDITOR_ID)
+}
+
+pub(crate) fn is_review_canvas_resource(resource: &Resource) -> bool {
+    matches!(resource, Resource::Virtual(name) if name.as_ref() == crate::review::registry::CANVAS_RESOURCE)
+}
+
+pub(crate) fn is_review_canvas(kind: &EditorKind) -> bool {
+    matches!(kind, EditorKind::Placeholder { id, .. } if id.as_ref() == crate::review::registry::CANVAS_EDITOR_ID)
 }
 
 /// #29：Markdown 预览的编辑器类型。

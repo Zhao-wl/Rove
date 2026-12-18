@@ -80,6 +80,7 @@ fn modules() -> &'static [(&'static str, Register)] {
                 crate::outline::structure::SETTING_KEYS.iter().copied(),
             )
         }),
+        ("review", crate::review::registry::register_settings),
     ]
 }
 

@@ -119,6 +119,7 @@ pub fn default_commands() -> Result<CommandCenter> {
     // #149：检查更新 / 重启以更新。
     crate::update::registry::register_commands(&mut registry)?;
     crate::follow_tail::register_commands(&mut registry)?;
+    crate::review::registry::register_commands(&mut registry)?;
     let mut center = CommandCenter::default();
     for (id, command) in registry.entries() {
         center.register(id, command.clone())?;
@@ -134,6 +135,8 @@ pub(crate) fn module_defaults() -> Vec<RawRule> {
         .iter()
         // #41：预览里 `alt+f12` 嵌套速览。
         .chain(crate::peek::registry::EXTRA_DEFAULTS)
+        // Review Workbench default keybindings (`Ctrl+Shift+G`, `Alt+H`, `Alt+R`, `Alt+Left`).
+        .chain(crate::review::registry::EXTRA_DEFAULTS)
         .map(|(key, command, when)| RawRule {
             key: Some((*key).into()),
             command: (*command).into(),
@@ -184,6 +187,7 @@ pub fn action_for(id: &str) -> Option<Box<dyn Action>> {
         // #149：检查更新 / 重启以更新（窗口在 `update_host` 里处理）。
         .or_else(|| crate::update::registry::action_for(id))
         .or_else(|| crate::follow_tail::action_for(id))
+        .or_else(|| crate::review::registry::action_for(id))
 }
 
 /// Whether the module that owns `id` implements it, i.e. it provides a GPUI action

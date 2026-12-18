@@ -43,6 +43,8 @@ pub struct TextInput {
     scroll_x: Pixels,
     /// Enables `history.showPrevious/showNext` (find widget, search inputs).
     pub history: Option<InputHistory>,
+    /// Masks rendered text with bullet characters (`•`) for sensitive inputs such as API keys.
+    pub masked: bool,
     /// Extra context keys published by the owner (e.g. `cursorAtEndOfQuickInputBox`).
     pub colors: TextInputColors,
 }
@@ -62,6 +64,7 @@ impl TextInput {
             last_bounds: None,
             scroll_x: px(0.0),
             history: None,
+            masked: false,
             colors,
         }
     }
@@ -80,6 +83,47 @@ impl TextInput {
 
     pub fn set_placeholder(&mut self, text: impl Into<SharedString>) {
         self.placeholder = text.into();
+    }
+
+    pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
+        if self.masked != masked {
+            self.masked = masked;
+            cx.notify();
+        }
+    }
+
+    fn display_text(&self) -> String {
+        if self.masked {
+            "•".repeat(self.content.chars().count())
+        } else {
+            self.content.clone()
+        }
+    }
+
+    fn display_index(&self, content_offset: usize) -> usize {
+        if !self.masked {
+            return content_offset;
+        }
+        let mut clamped = content_offset.min(self.content.len());
+        while clamped > 0 && !self.content.is_char_boundary(clamped) {
+            clamped -= 1;
+        }
+        self.content[..clamped].chars().count() * "•".len()
+    }
+
+    fn content_index(&self, display_offset: usize) -> usize {
+        if !self.masked {
+            let mut clamped = display_offset.min(self.content.len());
+            while clamped > 0 && !self.content.is_char_boundary(clamped) {
+                clamped -= 1;
+            }
+            return clamped;
+        }
+        let char_idx = display_offset / "•".len();
+        self.content
+            .char_indices()
+            .nth(char_idx)
+            .map_or(self.content.len(), |(i, _)| i)
     }
 
     /// Selects the whole content (a focused find box starts with its text selected, like VS Code).
@@ -339,8 +383,14 @@ impl EntityInputHandler for TextInput {
         let range = self.range_from_utf16(&range);
         let text_left = bounds.left() - self.scroll_x;
         Some(Bounds::from_corners(
-            point(text_left + layout.x_for_index(range.start), bounds.top()),
-            point(text_left + layout.x_for_index(range.end), bounds.bottom()),
+            point(
+                text_left + layout.x_for_index(self.display_index(range.start)),
+                bounds.top(),
+            ),
+            point(
+                text_left + layout.x_for_index(self.display_index(range.end)),
+                bounds.bottom(),
+            ),
         ))
     }
 
@@ -353,7 +403,8 @@ impl EntityInputHandler for TextInput {
         let local = self.last_bounds?.localize(&p)?;
         let layout = self.last_layout.as_ref()?;
         let i = layout.index_for_x(local.x + self.scroll_x)?;
-        Some(self.offset_to_utf16(i))
+        let content_i = self.content_index(i);
+        Some(self.offset_to_utf16(content_i))
     }
 }
 
@@ -428,7 +479,7 @@ impl Render for TextInput {
                 }
             }))
             .on_action(cx.listener(|v, _: &Copy, _, cx| {
-                if !v.selected.is_empty() {
+                if !v.selected.is_empty() && !v.masked {
                     cx.write_to_clipboard(ClipboardItem::new_string(
                         v.content[v.selected.clone()].to_string(),
                     ));
@@ -436,9 +487,11 @@ impl Render for TextInput {
             }))
             .on_action(cx.listener(|v, _: &Cut, w, cx| {
                 if !v.selected.is_empty() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        v.content[v.selected.clone()].to_string(),
-                    ));
+                    if !v.masked {
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            v.content[v.selected.clone()].to_string(),
+                        ));
+                    }
                     v.replace_text_in_range(None, "", w, cx)
                 }
             }))
@@ -448,7 +501,8 @@ impl Render for TextInput {
                     w.focus(&v.focus);
                     let i = match (v.last_bounds, v.last_layout.as_ref()) {
                         (Some(b), Some(l)) => {
-                            l.closest_index_for_x(e.position.x - b.left() + v.scroll_x)
+                            let disp = l.closest_index_for_x(e.position.x - b.left() + v.scroll_x);
+                            v.content_index(disp)
                         }
                         _ => v.content.len(),
                     };
@@ -520,7 +574,7 @@ impl Element for TextElement {
         let (text, color) = if input.content.is_empty() {
             (input.placeholder.clone(), input.colors.placeholder)
         } else {
-            (SharedString::from(input.content.clone()), input.colors.text)
+            (SharedString::from(input.display_text()), input.colors.text)
         };
         let run = TextRun {
             len: text.len(),
@@ -530,7 +584,11 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = match input.marked.as_ref().filter(|_| !input.content.is_empty()) {
+        let runs = match input
+            .marked
+            .as_ref()
+            .filter(|_| !input.content.is_empty() && !input.masked)
+        {
             Some(m) => [
                 TextRun {
                     len: m.start,
@@ -562,7 +620,7 @@ impl Element for TextElement {
         let caret_x = if input.content.is_empty() {
             px(0.0)
         } else {
-            line.x_for_index(input.cursor())
+            line.x_for_index(input.display_index(input.cursor()))
         };
         let scale = window.scale_factor();
         let visible_width = (bounds.size.width - px(crate::dpi::hairline(scale))).max(px(0.0));
@@ -592,11 +650,11 @@ impl Element for TextElement {
                 Some(fill(
                     Bounds::from_corners(
                         point(
-                            text_left + line.x_for_index(input.selected.start),
+                            text_left + line.x_for_index(input.display_index(input.selected.start)),
                             bounds.top(),
                         ),
                         point(
-                            text_left + line.x_for_index(input.selected.end),
+                            text_left + line.x_for_index(input.display_index(input.selected.end)),
                             bounds.bottom(),
                         ),
                     ),

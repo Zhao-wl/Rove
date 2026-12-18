@@ -414,58 +414,6 @@ pub const STRINGS: &[(&str, &str)] = &[
         rove_i18n::zh_cn::CODE_VIEW_READONLY_LOCK,
     ),
     (
-        "explorer.branch.title",
-        rove_i18n::zh_cn::EXPLORER_BRANCH_TITLE,
-    ),
-    (
-        "explorer.branch.only",
-        rove_i18n::zh_cn::EXPLORER_BRANCH_ONLY,
-    ),
-    (
-        "explorer.branch.author",
-        rove_i18n::zh_cn::EXPLORER_BRANCH_AUTHOR,
-    ),
-    (
-        "explorer.branch.commit",
-        rove_i18n::zh_cn::EXPLORER_BRANCH_COMMIT,
-    ),
-    (
-        "explorer.branch.allAuthors",
-        rove_i18n::zh_cn::EXPLORER_BRANCH_ALL_AUTHORS,
-    ),
-    (
-        "explorer.branch.whole",
-        rove_i18n::zh_cn::EXPLORER_BRANCH_WHOLE,
-    ),
-    (
-        "explorer.branch.parent",
-        rove_i18n::zh_cn::EXPLORER_BRANCH_PARENT,
-    ),
-    (
-        "explorer.branch.base",
-        rove_i18n::zh_cn::EXPLORER_BRANCH_BASE,
-    ),
-    (
-        "explorer.branch.clear",
-        rove_i18n::zh_cn::EXPLORER_BRANCH_CLEAR,
-    ),
-    (
-        "explorer.branch.files",
-        rove_i18n::zh_cn::EXPLORER_BRANCH_FILES,
-    ),
-    (
-        "explorer.branch.empty",
-        rove_i18n::zh_cn::EXPLORER_BRANCH_EMPTY,
-    ),
-    (
-        "explorer.branch.unavailable",
-        rove_i18n::zh_cn::EXPLORER_BRANCH_UNAVAILABLE,
-    ),
-    (
-        "explorer.branch.deleted",
-        rove_i18n::zh_cn::EXPLORER_BRANCH_DELETED,
-    ),
-    (
         "explorer.git.onlyChanges",
         rove_i18n::zh_cn::EXPLORER_GIT_ONLY_CHANGES,
     ),

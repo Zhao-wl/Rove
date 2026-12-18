@@ -50,6 +50,18 @@ flowchart TD
  search --> base
  ui --> update[rove-update]
  update --> base
+ ui --> ai[rove-ai]
+ ui --> review[rove-review]
+ ai --> base
+ ai --> config
+ review --> base
+ review --> buffer
+ review --> syntax
+ review --> cs
+ review --> workspace
+ review --> config
+ review --> search
+ review --> ai
 ```
 
 | crate | 职责 | GPUI |
@@ -69,6 +81,8 @@ flowchart TD
 | rove-update | 自动更新（#149，见 §52）：清单解析、ed25519 验签、版本比较、WinHTTP 下载、状态机、组件更新。**全程序唯一允许联网的 crate** | 禁止 |
 | rove-ui | 打开/定位/关闭、反馈、列表/树、快速输入、贡献点 | 允许 |
 | rove-app | 入口、服务装配与窗口生命周期 | 允许 |
+| rove-ai | 本机 AI 接入层（`feat/review-workbench`）：订阅 CLI（`claude`/`codex`/`agy`）、Direct API（Windows 原生 WinHTTP，受控例外见 `PROJECT_CHARTER` §2.1）、DPAPI 凭据加密存储与连通测试探针 | 禁止 |
+| rove-review | 分支审查核心分析引擎（`feat/review-workbench`）：只读 Git 范围读取、F3 实体与重构感知 Diff、F4 虚拟分层、F2 确定性热力图、F5 影响半径图谱、F1 空间画布 IR、F6 运行时序差分与 AI 结构化校验桥 | 禁止 |
 
 核心类型不引用 GPUI Color、Entity、Context 或窗口；UI 在边界转换。UI 服务不要求 Send/Sync，必须只由所属窗口线程调用。后台核心服务要求 Send + Sync，使用 Arc 不可变快照。
 
@@ -2481,22 +2495,18 @@ Rust 侧一行没改：这些位置和标识符的出现位置同构，`CsIndex`
 **没有做的事**：私有提交若最终改判，需要为它**单独定一个目标值**（不能沿用 60 MB）并另开 issue；
 空闲机器上的复测（#150 与本次都在负载较高的本机）留在人工清单里。
 
-## 分支变更筛选（#273）
+## 分支变更筛选（#273，已移除）
 
-资源管理器标题栏通过 `ShellHost::sidebar_title_action` 挂载一个分支筛选入口。`explorer/branch_view.rs` 维护会话内的开关、作者、提交和弹层焦点，后台读取完成后按代次丢弃过期结果。`branch_history.rs` 复用禁用默认功能的 `git2`，读取本地提交与树对象，整个分支相对 main 的分叉点，单次提交相对第一父提交。作者筛选取其提交触及的路径与分支净变更的交集。重新打开菜单或开启模式时刷新提交快照。
-
-`branch_tree.rs` 通过现有工作区排除规则过滤路径，为删除文件补回父目录，再交给 `ExplorerSource` 的分支快照适配层，排序、紧凑目录与树虚拟化继续走现有实现。新增字符串登记在 `explorer/registry.rs`，A/M/D 装饰复用已有主题颜色。删除文件在树内显示状态。
-
-入口验证为 `cargo test -p rove-ui --lib explorer_branch_menu_filters_real_commit_history`，使用两位提交者的真实临时 Git 仓库覆盖净变更、作者筛选、单次提交、关闭恢复以及 Esc 与焦点交接。
+资源管理器标题栏的分支筛选（`explorer/branch_view.rs`、`branch_history.rs`、`branch_tree.rs` 及 `explorer.branch.*` 文案与 `explorer_branch_menu_*` 测试）已在 `feat/review-workbench` 中删除，由活动栏「审查」视图取代，见文末「分支审查工作台」。只读 Git 辅助（`workspace_repository`、`relative_path`、`Change`）抽到 `explorer/git_repo.rs`，路径过滤树改名为 `explorer/filtered_tree.rs`，本地工作区改动标记与编辑器 Git 边栏不变。
 
 ## 发布包体积报告（#280）
 
 `xtask/src/size.rs` 报告 `rove.exe` 相对 M0 基线的变化、发布包总体积和资产分项。
 2026-11-18 取消发布包体积上限。CI 和 Release 继续运行 `cargo xtask check-size` 生成报告，取代上文的体积判定。
 
-## 分支变更筛选的基准回退
+## 审查比较基准的回退
 
-基准依次查找本地 `main`、本地保存的 `origin/main` 和 `origin/HEAD`。`origin/HEAD` 通常指向本地保存的远端默认分支引用，例如 `origin/dev`。筛选仍从基准与当前分支的共同祖先计算差异，全程只读取本地 Git 数据。
+分支审查工作台（`rove-review::git_reader::detect_base_commit`）的自动基准依次查找本地 `main`、本地保存的 `origin/main` 和 `origin/HEAD`（通常指向本地保存的远端默认分支引用，例如 `origin/dev`），从基准与当前分支的共同祖先计算差异，全程只读取本地 Git 数据。
 
 ## 括号对树与括号对着色（#57 第一部分）
 
@@ -2829,3 +2839,21 @@ UNC 路径、映射网络驱动器和重解析点均被拒绝。重新扫描时�
 资源管理器在后台按可见变更文件汇总祖先目录。普通文件树显示文件与目录装饰，「只看本地变更」从同一份快照构建文件树。
 编辑器分别比较 HEAD、暂存区和磁盘正文，将暂存差异映射到工作树，再按实际显示的文本快照映射行号。
 行号槽、缩略图和概览标尺共享行区间，Git 标记使用概览标尺的左通道。提交、还原和切换文档会更新相应标记。
+
+## 分支审查工作台（`feat/review-workbench`）
+
+以独立审查工作台替代旧的资源管理器分支筛选（已移除 `explorer/branch_view.rs`、`branch_history.rs`、`branch_tree.rs`，抽离公共只读读取至 `explorer/git_repo.rs` 与 `filtered_tree.rs`，保留本地工作区状态与编辑器 Git 边栏）。完整需求与设计见 [PRD](review/PRD.md)、[TECHNICAL_DESIGN](review/TECHNICAL_DESIGN.md) 与 [PLAN](review/PLAN.md)。
+
+- **核心层隔离**：新增无 GPUI 核心 crate `rove-review` 与 `rove-ai`（已登记于 `.github/core-crates.txt`）。
+  - `rove-review` 通过只读 `git2` 读取比较范围（`WorkingTree` 或历史 `Commit`），严格遵循 `Workspace::rules`（`files.exclude` / `rove.files.extraExclude`，不读 `.gitignore`），在后台由 `ReviewEngine` 并行生成不可变 `Arc<ReviewSnapshot>`，集成 F3 实体/重构感知 Diff（`entity_diff`）、F4 虚拟五层剥离与进度持久化（`layers`）、F2 确定性 0–100 热力图（`heatmap`）、F5 影响半径图谱（`blast_radius`，复用 `CsQueries` 与 `rove-search` 回退）、F1 空间画布 DAG（`canvas`）与 F6 运行时序差分（`sequence`，支持 `.rove-trace.json` LCS 与静态推演回退）。超大分支自动降级限幅，UI 侧按代次与 `Cancellation` 令牌丢弃过期结果。
+  - `rove-ai` 为第二个受控网络出口（与 `rove-update` 一并列入 `xtask/src/deps.rs` 的 `NETWORK_CRATES`，见 `PROJECT_CHARTER` §2.1 2026-12-16 补充），仅在用户显式执行连通测试或开启 `rove.ai.enabled`（默认 `false`）时调用本机订阅 CLI（`claude`/`codex`/`agy`）或通过 Windows 原生 WinHTTP 访问 Direct API（OpenAI Compatible / Anthropic / Gemini）。API Key 经 Windows DPAPI 加密存于本地 `ai-secrets.bin` 或读取环境变量，不写入 `settings.json`。`rove-review::ai_bridge` 对 AI 返回的结构化增压信号执行严格快照存在性校验，非法或超时回退确定性基线。
+- **验收加固（2026-12-17）**：
+  - `rove-ai`：`.cmd` / `.bat` 包装直接交给标准库启动，由其批处理参数转义拦截注入（不再显式 `cmd.exe /C call`）；`.ps1` 用 `%SystemRoot%` 下的绝对路径启动 PowerShell；CLI 进程树绑定 kill-on-close Job Object，超时、取消或正常退出后连同孙进程一并清理。Direct API 只允许 `https`，明文 `http` 仅限 loopback；关闭 WinHTTP 自动重定向，避免鉴权头被转发到其他主机；取消或超过总时限时关闭请求句柄，中断阻塞中的 WinHTTP 调用；`HttpRequest` 的 `Debug` 只输出头名称。
+  - `rove.ai.*` 设置：`rove.ai.enabled` 以 `settings.json` 为唯一权威（`AiConfig::enabled_setting`）：弹窗总开关写回该项，设置文件改为 `false` 时 `Workbench::settings_changed` 热关闭 AI（同步打开中的弹窗、取消探测、重算审查）；`ai-config.json` 的 `enabled` 仅作缓存。其余 `rove.ai.*`（`activeProfile`、功能开关、profiles）只把**非默认值**叠加到 `ai-config.json`。
+  - 提交区间（`ReviewTarget::Commit`）下，影响半径片段、支线卡片与测试层回退扫描统一经 `git_reader::TargetSource` 从该提交的树读取，不再读工作区磁盘；`.rove-trace.json` 读取上限 64 MiB。
+  - 引擎产出的用户可见文本带 `TextKey`（键 + 参数），热力 Tooltip、重构折叠胶囊与精度标签经文案登记表本地化；`review::style::tr` 在调试构建中对未登记键或缺参数直接断言失败，登记表测试同时校验中英文占位符一致。
+  - UI 线程不再同步执行 git、DPAPI 与 PATH 扫描：比较基准选择框、AI 配置持久化 / 已存密钥列表、CLI 自动探测都走后台执行器；轨迹导入与支线卡片按代次丢弃过期结果；WebView2 创建失败后不再逐帧重建，仅用户再次打开画布时重试一次；侧边栏文件列表改为 `uniform_list` 虚拟化，可见文件列表按快照、剥离层与排序缓存。
+- **UI 集成与共用 WebView2 宿主**：
+  - 将原 Markdown WebView2 壳层抽离为 `rove-ui::webview_host`（零外网拦截 403、GDI 洞裁切、DPI 同步、空闲回收），由 Markdown 预览与 `rove-ui::review::canvas_webview` 共享；Review Canvas 前端资源位于 `crates/rove-ui/assets/review/`，构建期 DEFLATE 压缩嵌入并在 `packaging/package-contents.toml` 分项登记。
+  - `rove-ui::code_view` 接入 `review_overlay`（3px 热力边栏、低饱和度行底色、热力过滤淡化、悬停 Tooltip 因子说明）、缩略图/概览标尺标记（`MarkerKind::ReviewHeatHigh` / `ReviewHeatMid`）以及 `FoldKind::ReviewRefactor` 单行纯重构折叠胶囊。
+  - `rove-ui::review`（侧边栏 `sidebar`、本机 AI 配置与连通测试弹窗 `ai_modal`、画布视图 `canvas_view`）与 `skeleton/workbench/review_host.rs` 负责窗口装配；全部命令（`rove.review.*`）、设置项（`rove.review.*` / `rove.ai.*`）、颜色键（`review.*`）、中英文界面字符串与视图/状态栏贡献点均通过 `rove-ui::review::registry` 经五类登记机制注册。

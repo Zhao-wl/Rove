@@ -4396,6 +4396,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rove-ai"
+version = "1.1.0"
+dependencies = [
+ "rove-base",
+ "rove-config",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows 0.61.3",
+]
+
+[[package]]
 name = "rove-app"
 version = "1.1.0"
 dependencies = [
@@ -4506,6 +4518,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "rove-review"
+version = "1.1.0"
+dependencies = [
+ "git2",
+ "rayon",
+ "rove-ai",
+ "rove-base",
+ "rove-buffer",
+ "rove-config",
+ "rove-lang-cs",
+ "rove-search",
+ "rove-syntax",
+ "rove-workspace",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tree-sitter",
+ "tree-sitter-c-sharp",
+]
+
+[[package]]
 name = "rove-search"
 version = "1.1.0"
 dependencies = [
@@ -4591,6 +4624,7 @@ dependencies = [
  "raw-window-handle",
  "rayon",
  "resvg",
+ "rove-ai",
  "rove-base",
  "rove-buffer",
  "rove-commands",
@@ -4599,6 +4633,7 @@ dependencies = [
  "rove-fuzzy",
  "rove-i18n",
  "rove-lang-cs",
+ "rove-review",
  "rove-search",
  "rove-syntax",
  "rove-test-support",

@@ -129,10 +129,7 @@ impl ExplorerView {
         position: DropPosition,
         cx: &mut Context<Self>,
     ) {
-        if !self.drag_enabled
-            || self.branch_filter.enabled
-            || self.render.borrow().name_edit.is_some()
-        {
+        if !self.drag_enabled || self.render.borrow().name_edit.is_some() {
             return;
         }
         let Some(workspace) = self.workspace.as_ref() else {

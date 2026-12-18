@@ -25,9 +25,9 @@
 //! - #15 的快照只有“目录存在与否”，目录读取失败只会表现为 `NotFound`：显示“该文件夹已不存在或无法读取”。
 //! - `explorer.expandSingleFolderWorkspaces` 针对多根工作区，Rove 只有单根且不显示根行，不适用。
 //! - 没有右键菜单（本 issue 没有可放进去的已实现项；文件操作菜单属于 R62）。
-mod branch_history;
-mod branch_tree;
 pub mod decorations;
+mod filtered_tree;
+mod git_repo;
 pub mod model;
 pub mod registry;
 pub mod view;
@@ -35,5 +35,5 @@ pub mod view;
 #[cfg(test)]
 mod tests;
 mod worktree_status;
-pub(crate) use branch_history::workspace_repository;
+pub(crate) use git_repo::workspace_repository;
 pub(crate) use worktree_status::FileStamp;

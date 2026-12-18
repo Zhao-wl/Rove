@@ -3,6 +3,7 @@
 > 版本：v0.3 · 日期：2026-11-13
 > 变更：v0.2（2026-11-09）首版移除 AI 改动感知；明确核心是“高效阅读”（性能 + 跳转/引用响应）；语言智能另立设计文档。
 > v0.3（2026-11-13）新增 §2.1 网络原则（自动更新是唯一的网络出口）；许可证定为 MIT；首个可发布版本改为 v0.1（见 [MILESTONE_v0.1.md](MILESTONE_v0.1.md)）。
+> v0.4（2026-12-16）修订 §2.1 网络原则：在分支审查工作台（`feat/review-workbench`）中新增隔离的 `rove-ai` 模块作为第二个受控网络出口，仅允许用户显式触发连通测试或开启 AI 审查增压时使用 Windows 原生 WinHTTP 发起请求；默认离线零网络请求。
 
 ## 1. 定位
 
@@ -27,14 +28,21 @@
 | 用网页内核构建界面（Electron、整体 WebView） | 违背高性能渲染路线。**唯一例外**：Markdown 预览使用系统自带的 WebView2，按需创建（D5，2026-11-09） |
 | AI 改动感知 | 首版不做，后续视需求再评估 |
 
-### 2.1 网络原则（2026-11-13 修订）
+### 2.1 网络原则（2026-11-13 修订，2026-12-16 补充）
 
-运行时不发起任何网络请求，**唯一的例外是自动更新通道**：
+运行时不发起任何网络请求，**2026-11-13 初版唯一例外为自动更新通道（`rove-update`）**：
 
 - 只访问 GitHub Releases（`Zhao-wl/Rove`）上的更新清单与安装包，不发送任何用户数据、项目数据或设备标识，不做遥测；
-- 设置 `rove.update.mode` 取 `"none"` 时，整个进程零网络连接；
-- 联网代码只能放在更新模块一个 crate 里，其余 crate（含内置的 GPUI）一律不得引入 HTTP 客户端；
+- 设置 `rove.update.mode` 取 `"none"` 时，自动更新通道零网络连接；
+- 联网代码集中在受控白名单 crate 内，其余 crate（含内置的 GPUI）一律不得引入 HTTP/TLS 客户端栈（由 `cargo xtask check-deps` 守卫）；
 - 上下文打包（§4.4）、Markdown 预览（D5）等其他功能仍然完全离线。
+
+**2026-12-16 补充（分支审查工作台 `feat/review-workbench`）**：
+
+- 新增无 GPUI 核心 crate `rove-ai` 作为第二个受控网络出口（与 `rove-update` 一并登记于 `xtask/src/deps.rs` 的 `NETWORK_CRATES` 白名单）；
+- 仅在用户显式点击「连通测试」或主动启用 `rove.ai.enabled`（默认 `false`）执行审查增压时，通过本机订阅 CLI（`claude` / `codex` / `agy`）或用户配置的 API 端点发起请求；
+- Direct API 严格限定使用 Windows 原生 WinHTTP（禁止引入 `reqwest` / `hyper` / `rustls` / `ring` / `tokio`），API Key 仅使用 Windows DPAPI 本地加密或环境变量引用，不写入共用 `settings.json`；
+- 未启用 AI 增压时，日常代码阅读、冷启动与分支审查的 6 项确定性基线能力仍保持 100% 离线零网络请求。
 
 ## 3. 首发范围
 

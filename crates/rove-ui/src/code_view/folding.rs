@@ -19,6 +19,7 @@ pub enum FoldSource {
     Indentation,
     Comment,
     Manual,
+    ReviewRefactor,
 }
 
 /// 一个可折叠区间：`start` 为首行（折叠后可见），`end` 不含。至少隐藏一行（`end >= start + 2`）。
@@ -32,11 +33,12 @@ pub struct FoldRange {
 /// 首末行相同的区间按来源去重时的优先顺序（越具体越优先）。
 fn rank(source: FoldSource) -> u8 {
     match source {
-        FoldSource::Region => 0,
-        FoldSource::Comment => 1,
-        FoldSource::Manual => 2,
-        FoldSource::Syntax => 3,
-        FoldSource::Indentation => 4,
+        FoldSource::ReviewRefactor => 0,
+        FoldSource::Region => 1,
+        FoldSource::Comment => 2,
+        FoldSource::Manual => 3,
+        FoldSource::Syntax => 4,
+        FoldSource::Indentation => 5,
     }
 }
 
@@ -217,6 +219,8 @@ pub struct Folding {
     manual: Vec<FoldRange>,
     /// 已折叠的 (start, end)，有序。
     collapsed: Vec<(u64, u64)>,
+    /// 审查工作台（F3）纯重构内联折叠通道，有序；不持久化到标签的 `ViewState::folds`。
+    review_collapsed: Vec<(u64, u64)>,
     /// 区间是否已经算出来（恢复的折叠在此之前原样保留）。
     ready: bool,
     doc_lines: u64,
@@ -350,8 +354,42 @@ impl Folding {
         &self.collapsed
     }
 
+    /// 当前已折叠的审查重构区间（仅多行范围）。
+    pub fn review_collapsed_keys(&self) -> &[(u64, u64)] {
+        &self.review_collapsed
+    }
+
+    /// 更新审查重构折叠通道（独立于语法与手动折叠）。返回状态是否变化。
+    pub fn set_review_collapsed(&mut self, mut keys: Vec<(u64, u64)>) -> bool {
+        keys.retain(|&(s, e)| e >= s + 2);
+        keys.sort_unstable();
+        keys.dedup();
+        if keys == self.review_collapsed {
+            return false;
+        }
+        self.review_collapsed = keys;
+        self.rebuild();
+        self.generation += 1;
+        true
+    }
+
+    /// 清空审查重构折叠通道。
+    pub fn clear_review(&mut self) -> bool {
+        self.set_review_collapsed(Vec::new())
+    }
+
     fn rebuild(&mut self) {
-        self.map = FoldMap::new(self.collapsed.iter().copied(), self.doc_lines);
+        if self.review_collapsed.is_empty() {
+            self.map = FoldMap::new(self.collapsed.iter().copied(), self.doc_lines);
+        } else {
+            self.map = FoldMap::new(
+                self.collapsed
+                    .iter()
+                    .copied()
+                    .chain(self.review_collapsed.iter().copied()),
+                self.doc_lines,
+            );
+        }
     }
 
     fn is_collapsed(&self, r: &FoldRange) -> bool {
@@ -429,7 +467,16 @@ impl Folding {
             .copied()
             .filter(|&(s, e)| s < line && line < e)
             .collect();
-        self.set(keys, false)
+        let before_review = self.review_collapsed.len();
+        self.review_collapsed
+            .retain(|&(s, e)| !(s < line && line < e));
+        let review_changed = self.review_collapsed.len() != before_review;
+        let normal_changed = self.set(keys, false);
+        if review_changed && !normal_changed {
+            self.rebuild();
+            self.generation += 1;
+        }
+        normal_changed || review_changed
     }
 
     /// 切换首行为 `line` 的折叠（行号栏控件、点击占位标记）。

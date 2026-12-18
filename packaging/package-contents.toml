@@ -88,3 +88,9 @@ owner = "#13"
 name = "Seti 文件图标主题"
 path = "crates/rove-theme/data/seti"
 owner = "#69"
+
+[[embedded]]
+name = "Review Canvas 嵌入式前端资源（F1 空间画布 / F5 影响半径 / F6 运行时序）"
+path = "crates/rove-ui/assets/review"
+owner = "feat/review-workbench"
+note = "零外部 CDN，构建时 DEFLATE 压缩后嵌入，二进制里约占压缩后的体积"

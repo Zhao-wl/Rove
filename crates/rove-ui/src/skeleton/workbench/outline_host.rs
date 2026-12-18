@@ -543,6 +543,30 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.outline.crumbs.enabled {
+            let is_text = self
+                .editor
+                .groups
+                .get(&group)
+                .and_then(|g| g.current())
+                .is_some_and(|t| t.kind == EditorKind::Text);
+            if is_text {
+                if let Some(pill) = self.render_detour_return_pill(group, cx) {
+                    let zoom = self.shell.zoom();
+                    return Some(
+                        div()
+                            .id(element_id("breadcrumbs", group, 0))
+                            .h(px(BAR_HEIGHT * zoom))
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .px(px(8.0 * zoom))
+                            .bg(self.ui_color("breadcrumb.background"))
+                            .child(pill)
+                            .into_any_element(),
+                    );
+                }
+            }
             return None;
         }
         let (document, symbols, segments) = self.group_segments(group)?;
@@ -684,6 +708,9 @@ impl Workbench {
                     .child(ov::codicon("chevron-right", icon_size, Some(fg)))
                     .child(path.to_string());
             }
+        }
+        if let Some(pill) = self.render_detour_return_pill(group, cx) {
+            bar = bar.child(pill);
         }
         Some(bar.into_any_element())
     }

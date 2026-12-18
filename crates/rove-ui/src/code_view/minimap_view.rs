@@ -149,7 +149,7 @@ struct Header {
 pub(crate) struct MinimapView {
     headers: BTreeMap<u64, Vec<Header>>,
     external_marks: BTreeMap<&'static str, Vec<Marker>>,
-    visual_marks: BTreeMap<MarkerKind, Vec<Range<u64>>>,
+    pub(super) visual_marks: BTreeMap<MarkerKind, Vec<Range<u64>>>,
     marks_dirty: bool,
     mapping_dirty: bool,
     occurrence_key: Option<(u64, rove_base::Version, bool)>,
@@ -180,6 +180,11 @@ impl MinimapView {
         self.task = None;
         self.headers.clear();
         release_images(cx, self.cache.clear().collect());
+    }
+
+    #[cfg(test)]
+    pub(super) fn overview_bands(&self) -> Option<&[(usize, Range<usize>, Color)]> {
+        self.overview.as_ref().map(|o| o.bands.as_slice())
     }
 
     fn invalidate(&mut self, rows: Range<u64>, cx: &mut App) {
@@ -594,7 +599,7 @@ impl CodeView {
                 let rect = Bounds::new(
                     point(panel.bounds.origin.x, panel.bounds.origin.y + px(y)),
                     size(
-                        if kind.git_gutter().is_some() {
+                        if kind.is_gutter_strip() {
                             px(3.)
                         } else {
                             panel.bounds.size.width
@@ -667,7 +672,14 @@ impl CodeView {
     }
 
     pub(super) fn minimap_color(&self, key: &str) -> Option<Color> {
-        self.services.theme.color(key).ok().flatten()
+        match self.services.theme.color(key) {
+            Ok(color) => color,
+            Err(_) => match key {
+                super::colors::REVIEW_HEAT_HIGH_GUTTER => self.palette.review_heat_high_gutter,
+                super::colors::REVIEW_HEAT_MID_GUTTER => self.palette.review_heat_mid_gutter,
+                _ => None,
+            },
+        }
     }
 
     pub(crate) fn update_minimap(
