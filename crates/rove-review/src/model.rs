@@ -13,6 +13,33 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// Registered UI string key plus named arguments for user-visible text produced by the
+/// engines. The UI formats it through the string registry (`rove-i18n`); the plain English
+/// fields next to it stay as a fallback for logs, tests and AI prompts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TextKey {
+    pub key: String,
+    #[serde(default)]
+    pub args: Vec<(String, String)>,
+}
+
+impl TextKey {
+    pub fn new(key: &str, args: &[(&str, String)]) -> Self {
+        Self {
+            key: key.to_owned(),
+            args: args
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        }
+    }
+
+    /// `true` when there is no registered key (free text such as an AI signpost).
+    pub fn is_empty(&self) -> bool {
+        self.key.is_empty()
+    }
+}
+
 /// Git revision identifier (commit OID, branch/ref name, or `"auto"`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct GitRev(pub String);

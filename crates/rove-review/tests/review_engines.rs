@@ -1262,6 +1262,7 @@ fn f1_spatial_canvas_cap_clusters_edges_focus_slice_and_detour_pull() {
         FakeCsQueries::new(Precision::Exact).with_definition("Assets/Shared/UntouchedHelper.cs", 2);
     let detour = pull_detour_card(
         tr.root(),
+        &rove_review::TargetSource::working_tree(tr.root()),
         &SourceAnchor::new("Assets/Core/AlphaService.cs", 2, 10),
         Some(center_id),
         CanvasEdgeKind::Calls,
@@ -1939,4 +1940,82 @@ fn rove_ai_enricher_end_to_end_pipeline_validates_and_rejects_hallucinations() {
         .outer_nodes
         .iter()
         .any(|n| n.tooltip.contains("hallucinated line")));
+}
+
+/// An oversize user-selected trace is rejected instead of being read fully into memory.
+#[test]
+fn oversize_trace_file_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let big = dir.path().join("big.rove-trace.json");
+    std::fs::File::create(&big)
+        .unwrap()
+        .set_len(rove_review::sequence::MAX_TRACE_BYTES + 16)
+        .unwrap();
+    let small = dir.path().join("small.rove-trace.json");
+    std::fs::write(&small, "{}").unwrap();
+    let err =
+        rove_review::sequence::diff_recorded_trace_files(&big, &small, &Cancellation::default())
+            .unwrap_err();
+    assert!(err.to_string().contains("MiB"), "unexpected error: {err}");
+}
+
+/// A commit-range review reads untouched files from that commit's tree, never today's disk.
+#[test]
+fn commit_target_source_reads_git_tree_not_working_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = Repository::init(dir.path()).unwrap();
+    let file = dir.path().join("Helper.cs");
+    std::fs::write(&file, "class Helper { int v = 1; }\n").unwrap();
+    let sub = dir.path().join("Game").join("Assets");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("Nested.cs"), "class Nested { int n = 1; }\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new("Helper.cs")).unwrap();
+    index
+        .add_path(std::path::Path::new("Game/Assets/Nested.cs"))
+        .unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let sig = Signature::now("t", "t@example.com").unwrap();
+    let oid = repo
+        .commit(Some("HEAD"), &sig, &sig, "v1", &tree, &[])
+        .unwrap();
+    // Uncommitted edit on disk.
+    std::fs::write(&file, "class Helper { int v = 2; }\n").unwrap();
+
+    // Workspace opened at a repository subdirectory (Windows prefix uses `\`).
+    let nested = rove_review::TargetSource::for_target(
+        &sub,
+        &rove_review::ReviewTarget::Commit(oid.to_string()),
+    );
+    assert!(nested
+        .read_to_string("Nested.cs")
+        .unwrap()
+        .contains("n = 1"));
+    assert!(nested
+        .list_files()
+        .unwrap()
+        .iter()
+        .any(|p| p.as_str() == "Nested.cs"));
+
+    let at_commit = rove_review::TargetSource::for_target(
+        dir.path(),
+        &rove_review::ReviewTarget::Commit(oid.to_string()),
+    );
+    assert!(at_commit.is_commit());
+    assert!(at_commit
+        .read_to_string("Helper.cs")
+        .unwrap()
+        .contains("v = 1"));
+    let listed = at_commit.list_files().unwrap();
+    assert!(listed.iter().any(|p| p.as_str() == "Helper.cs"));
+
+    let disk = rove_review::TargetSource::working_tree(dir.path());
+    assert!(disk.read_to_string("Helper.cs").unwrap().contains("v = 2"));
+
+    let missing = rove_review::TargetSource::for_target(
+        dir.path(),
+        &rove_review::ReviewTarget::Commit("0000000000000000000000000000000000000000".into()),
+    );
+    assert!(missing.read_to_string("Helper.cs").is_none());
 }

@@ -793,6 +793,9 @@ impl Workbench {
         if keys.contains(rove_update::mode::SETTING_KEY) {
             self.update_mode_changed(cx);
         }
+        if keys.contains(rove_ai::SETTING_ENABLED) {
+            self.review_ai_enabled_setting_changed(cx);
+        }
         // `workbench.editor.*` 与 `workbench.editorAssociations`（#29）。
         if keys.iter().any(|k| k.starts_with("workbench.editor")) {
             match EditorSettings::read(&*self.settings) {

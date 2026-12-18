@@ -41,17 +41,17 @@ use crate::review::{
     style::{codicon, native_tooltip, theme_color, tr, with_alpha},
 };
 use crate::shell::status::{StatusEntry, StatusKind};
-use gpui::MouseButton;
+use gpui::{MouseButton, Task};
 use rove_ai::{
     AiConfig, AiProfile, AiProviderFactory, AiService, DefaultProviderFactory, SecretStore,
 };
 use rove_base::{Line, Utf8Column};
 use rove_review::{
     detect_base_commit, diff_recorded_trace_files, list_branch_commits, pull_detour_card,
-    workspace_repository, AiFeatureFlags, CanvasEdgeKind, GitRev, LayerId, NoopAiEnricher,
-    RangeReviewProgress, ReviewEngine, ReviewOptions, ReviewProgressState, ReviewProgressStore,
-    ReviewRange, ReviewSnapshot, ReviewTarget, RoveAiEnricher, SequenceDiff, SourceAnchor,
-    TracePair,
+    tooltip_factors, workspace_repository, AiFeatureFlags, CanvasEdgeKind, FileHeatMap, GitRev,
+    LayerId, NoopAiEnricher, RangeReviewProgress, RefactorFold, ReviewEngine, ReviewOptions,
+    ReviewProgressState, ReviewProgressStore, ReviewRange, ReviewSnapshot, ReviewTarget,
+    RoveAiEnricher, SequenceDiff, SourceAnchor, TextKey, TracePair,
 };
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -118,6 +118,13 @@ pub(super) struct ReviewHost {
     pub(super) detour_stack: Vec<DetourAnchor>,
     pub(super) ai_config: AiConfig,
     pub(super) ai_secrets: SecretStore,
+    /// Monotonic id of the latest `.rove-trace.json` import; older results are dropped.
+    pub(super) trace_generation: u64,
+    pub(super) trace_cancel: Option<Cancellation>,
+    /// Monotonic id of the latest AI config save request.
+    pub(super) ai_persist_seq: u64,
+    /// Id of the newest save actually written (also serializes background writers).
+    pub(super) ai_persist_written: Arc<Mutex<u64>>,
     pub(super) ai_factory: Arc<dyn AiProviderFactory>,
     pub(super) ai_config_path: Option<PathBuf>,
     pub(super) ai_modal: Option<Entity<AiConfigModal>>,
@@ -142,7 +149,7 @@ impl ReviewHost {
         let refactor_fold_enabled = rev::REFACTOR_FOLD_ENABLED
             .read(settings, &scope)
             .unwrap_or(true);
-        let (progress_store, ai_config, ai_secrets, ai_config_path) = if cfg!(test) {
+        let (progress_store, mut ai_config, ai_secrets, ai_config_path) = if cfg!(test) {
             (
                 None,
                 AiConfig::default(),
@@ -161,6 +168,9 @@ impl ReviewHost {
                 cfg_path,
             )
         };
+        // `rove.ai.*` in settings.json (charter §2.1 gate, default off) on top of the modal's
+        // ai-config.json; non-default values win.
+        ai_config.apply_settings(settings);
         Self {
             activated: false,
             analyzed_once: false,
@@ -183,6 +193,10 @@ impl ReviewHost {
             detour_stack: Vec::new(),
             ai_config,
             ai_secrets,
+            trace_generation: 0,
+            trace_cancel: None,
+            ai_persist_seq: 0,
+            ai_persist_written: Arc::new(Mutex::new(0)),
             ai_factory: Arc::new(DefaultProviderFactory),
             ai_config_path,
             ai_modal: None,
@@ -214,6 +228,21 @@ impl ReviewHost {
         };
         self.progress_state
             .progress(&snap.resolved_base_oid, &snap.resolved_target_key)
+    }
+
+    /// Number of layers currently peeled for the active range (borrowing, no clone).
+    pub(super) fn peeled_layer_count(&self) -> usize {
+        let Some(snap) = &self.snapshot else {
+            return 0;
+        };
+        self.progress_state
+            .progress_ref(&snap.resolved_base_oid, &snap.resolved_target_key)
+            .map_or(0, |p| {
+                snap.layers
+                    .iter()
+                    .filter(|l| l.is_visible() && p.peeled_layers.contains(&l.id))
+                    .count()
+            })
     }
 
     pub(super) fn remaining_unpeeled_count(&self) -> usize {
@@ -320,6 +349,14 @@ impl Workbench {
     }
 
     #[cfg(test)]
+    pub fn review_base_picker_for_test(&self) -> (bool, Vec<String>) {
+        (
+            self.review.base_picker_id.is_some(),
+            self.review.base_choices.keys().cloned().collect(),
+        )
+    }
+
+    #[cfg(test)]
     pub fn review_canvas_sender_for_test(
         &self,
     ) -> crate::review::canvas_backend::CanvasEventSender {
@@ -384,7 +421,17 @@ impl Workbench {
         let range_tooltip = tr(
             self.strings.as_ref(),
             "review.refChip.tooltip",
-            &[("range", self.review.range_label.clone())],
+            &[
+                ("range", self.review.range_label.clone()),
+                (
+                    "count",
+                    self.review
+                        .snapshot
+                        .as_ref()
+                        .map_or(0, |s| s.files.len())
+                        .to_string(),
+                ),
+            ],
         );
         let canvas_open = self.find_review_canvas_tab().is_some();
         let props = SidebarHeaderProps {
@@ -448,7 +495,7 @@ impl Workbench {
             AiStatusDot::Error(err) => tr(
                 self.strings.as_ref(),
                 "review.ai.badge.err",
-                &[("name", active_name), ("error", err.clone())],
+                &[("name", active_name), ("diagnostic", err.clone())],
             ),
         }
     }
@@ -766,7 +813,11 @@ impl Workbench {
                         view.review.applied_overlays.clear();
                         let prog = view.review.current_progress();
                         if let Some(sb) = &view.review.sidebar {
-                            sb.update(cx, |s, cx| s.set_snapshot(Some(snapshot.clone()), prog, cx));
+                            let label = view.review.range_label.clone();
+                            sb.update(cx, |s, cx| {
+                                s.set_base_label(&label, cx);
+                                s.set_snapshot(Some(snapshot.clone()), prog, cx);
+                            });
                         }
                         if view.review.canvas.backend.borrow().lifecycle()
                             != CanvasLifecycle::Absent
@@ -886,8 +937,16 @@ impl Workbench {
                 "review.status.tooltip",
                 &[
                     ("range", self.review.range_label.clone()),
+                    ("peeled", self.review.peeled_layer_count().to_string()),
+                    (
+                        "total",
+                        snap.layers
+                            .iter()
+                            .filter(|l| l.is_visible())
+                            .count()
+                            .to_string(),
+                    ),
                     ("remaining", remaining.to_string()),
-                    ("total", snap.files.len().to_string()),
                     ("ai", ai_label),
                 ],
             );
@@ -973,12 +1032,18 @@ impl Workbench {
                     if self.review.applied_overlays.get(&slot_key) == Some(&desired) {
                         continue;
                     }
+                    let strings = self.strings.as_ref();
                     let heat = heatmap_enabled
-                        .then(|| snap.heat_index.file(&rel_str).cloned().map(Arc::new))
+                        .then(|| {
+                            snap.heat_index.file(&rel_str).cloned().map(|mut map| {
+                                localize_heat_map(strings, &mut map);
+                                Arc::new(map)
+                            })
+                        })
                         .flatten();
                     let folds = snap
                         .entity_diff(&rel_str)
-                        .map(|d| d.folds.clone())
+                        .map(|d| localize_refactor_folds(strings, &d.folds))
                         .unwrap_or_default();
                     code.update(cx, |view, cx| {
                         view.set_review_heat(heat, cx);
@@ -1089,15 +1154,8 @@ impl Workbench {
         let heat_high = theme_color(theme, &[REVIEW_HEAT_HIGH_GUTTER, "editorError.foreground"]);
 
         let filter = self.review.heat_filter;
-        let heat_tip = tr(
-            self.strings.as_ref(),
-            match filter {
-                HeatFilterLevel::All => "review.toolbar.heat.all",
-                HeatFilterLevel::MidAndHigh => "review.toolbar.heat.mid",
-                HeatFilterLevel::HighOnly => "review.toolbar.heat.high",
-            },
-            &[],
-        );
+        let heat_tip =
+            crate::review::sidebar::heat_filter_tooltip(self.strings.as_ref(), filter, cx);
         let heat_color = match filter {
             HeatFilterLevel::All => muted,
             HeatFilterLevel::MidAndHigh => heat_mid,
@@ -1148,6 +1206,12 @@ impl Workbench {
             .into_any_element();
 
         let fold_on = self.review.refactor_fold_enabled;
+        let fold_count = match &tab.resource {
+            Resource::Workspace(rel) => snap.entity_diff(rel.as_str()).map_or(0, |d| d.folds.len()),
+            _ => 0,
+        };
+        let fold_key = crate::keys::key_label(rev::TOGGLE_REFACTOR_FOLD, cx)
+            .unwrap_or_else(|| "Alt+R".to_owned());
         let fold_tip = tr(
             self.strings.as_ref(),
             if fold_on {
@@ -1155,7 +1219,7 @@ impl Workbench {
             } else {
                 "review.editor.fold.off"
             },
-            &[],
+            &[("key", fold_key), ("count", fold_count.to_string())],
         );
         let fold_btn = div()
             .id(SharedString::from(format!(
@@ -1195,6 +1259,12 @@ impl Workbench {
 
     pub(super) fn open_review_canvas(&mut self, mode: CanvasMode, cx: &mut Context<Self>) {
         self.review.activated = true;
+        // A user-initiated open retries a previously failed WebView2 creation exactly once.
+        if self.review.canvas.runtime_missing
+            && self.review.canvas.backend.borrow().lifecycle() == CanvasLifecycle::Absent
+        {
+            self.review.canvas.runtime_missing = false;
+        }
         if !self.review.analyzed_once && !self.review.analyzing {
             self.refresh_review(cx);
         }
@@ -1429,6 +1499,10 @@ impl Workbench {
                 self.review.canvas.backend.borrow_mut().dispose();
                 self.review.canvas.ready = false;
                 self.review.canvas.pushed_generation = None;
+                // Same as a missing runtime: stop the per-frame sync from recreating the
+                // WebView2 on every frame. Only an explicit "open canvas" retries.
+                self.review.canvas.runtime_missing = true;
+                self.review.canvas.visible.set(false);
             }
             CanvasBackendEvent::Message(msg) => {
                 self.handle_review_canvas_message(msg, window, cx);
@@ -1508,9 +1582,12 @@ impl Workbench {
                 let cs_queries = self.nav.router.clone();
                 let anchor = SourceAnchor::new(path, line, col);
                 let existing = (*snap.canvas_graph).clone();
+                let snapshot_generation = snap.generation;
+                let target = snap.range.target.clone();
                 let task = cx.background_executor().spawn(async move {
                     pull_detour_card(
                         &root,
+                        &rove_review::TargetSource::for_target(&root, &target),
                         &anchor,
                         from_card_id.as_deref(),
                         CanvasEdgeKind::References,
@@ -1523,6 +1600,12 @@ impl Workbench {
                 cx.spawn(async move |this, cx| {
                     if let Ok(detour) = task.await {
                         let _ = this.update(cx, |view, cx| {
+                            // Drop cards computed against a snapshot that has since changed.
+                            if view.review.snapshot.as_ref().map(|s| s.generation)
+                                != Some(snapshot_generation)
+                            {
+                                return;
+                            }
                             view.review
                                 .canvas
                                 .post_or_queue(HostToCanvasMessage::from_detour(detour));
@@ -1749,7 +1832,7 @@ impl Workbench {
             self.strings.as_ref(),
             "review.detour.returnTooltip",
             &[
-                ("target", anchor.label.clone()),
+                ("path", anchor.label.clone()),
                 ("line", anchor.line.saturating_add(1).to_string()),
             ],
         );
@@ -1829,15 +1912,42 @@ impl Workbench {
             before_path: before.clone(),
             after_path: after.clone(),
         });
-        let task = cx.background_executor().spawn(async move {
-            diff_recorded_trace_files(&before, &after, &Cancellation::default())
-        });
+        // A newer import supersedes (and cancels) an older one still parsing.
+        if let Some(prev) = self.review.trace_cancel.take() {
+            prev.cancel();
+        }
+        self.review.trace_generation += 1;
+        let generation = self.review.trace_generation;
+        let cancel = Cancellation::default();
+        self.review.trace_cancel = Some(cancel.clone());
+        let task = cx
+            .background_executor()
+            .spawn(async move { diff_recorded_trace_files(&before, &after, &cancel) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |view, cx| match result {
+            let _ = this.update(cx, |view, cx| {
+                if view.review.trace_generation != generation {
+                    return;
+                }
+                view.review.trace_cancel = None;
+                view.apply_trace_import_result(result, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn apply_trace_import_result(
+        &mut self,
+        result: rove_base::Result<SequenceDiff>,
+        cx: &mut Context<Self>,
+    ) {
+        {
+            let view = self;
+            match result {
                 Ok(diff) => {
                     view.apply_recorded_sequence_diff(diff, cx);
                 }
+                Err(Error::Cancelled) => {}
                 Err(err) => {
                     let _ = shell::view::report(
                         view,
@@ -1851,9 +1961,8 @@ impl Workbench {
                         cx,
                     );
                 }
-            });
-        })
-        .detach();
+            }
+        }
     }
 
     fn apply_recorded_sequence_diff(&mut self, diff: SequenceDiff, cx: &mut Context<Self>) {
@@ -1921,13 +2030,8 @@ impl Workbench {
         }
         let config = self.review.ai_config.clone();
         let probe_states = self.review.probe_states.clone();
-        let saved_secrets: BTreeSet<String> = self
-            .review
-            .ai_secrets
-            .list_profile_ids()
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
+        // Listing saved keys decrypts ai-secrets.bin (DPAPI): done off the UI thread below.
+        let saved_secrets = BTreeSet::new();
         let theme = self.theme.clone();
         let strings = self.strings.clone();
         let zoom = self.shell.zoom();
@@ -1948,6 +2052,20 @@ impl Workbench {
                 this.handle_ai_modal_event(event, cx);
             }));
         window.focus(&modal.focus_handle(cx));
+        let secrets = self.review.ai_secrets.clone();
+        let listing = cx
+            .background_executor()
+            .spawn(async move { secrets.list_profile_ids().unwrap_or_default() });
+        let weak_modal = modal.downgrade();
+        cx.spawn(async move |_, cx| {
+            let ids = listing.await;
+            let _ = weak_modal.update(cx, |m, cx| {
+                for id in ids {
+                    m.mark_secret_saved(&id, true, cx);
+                }
+            });
+        })
+        .detach();
         self.review.ai_modal = Some(modal);
         cx.notify();
     }
@@ -1967,50 +2085,127 @@ impl Workbench {
         true
     }
 
+    /// Applies a modal config change in memory and persists it (DPAPI secret + ai-config.json)
+    /// on the background executor. The returned task completes once persistence finished, so a
+    /// connectivity test can wait for a freshly typed key to be stored first.
     fn apply_ai_config_update(
         &mut self,
-        mut config: AiConfig,
+        config: AiConfig,
         pending_secret: Option<(String, String)>,
         cx: &mut Context<Self>,
-    ) -> bool {
-        // Store raw API key strictly in DPAPI SecretStore (or switch to env:VAR and drop DPAPI copy).
-        if let Some((profile_id, raw_input)) = pending_secret {
-            match self
-                .review
-                .ai_secrets
-                .store_user_input(&profile_id, &raw_input)
-            {
-                Ok(key_source) => {
-                    let is_dpapi = matches!(key_source, rove_ai::KeySource::Dpapi);
-                    if !is_dpapi {
-                        let _ = self.review.ai_secrets.remove(&profile_id);
-                    }
-                    if let Some(p) = config.profile_mut(&profile_id) {
-                        p.key_source = key_source;
-                    }
-                    if let Some(modal) = &self.review.ai_modal {
-                        modal.update(cx, |m, cx| m.mark_secret_saved(&profile_id, is_dpapi, cx));
-                    }
-                }
-                Err(err) => {
-                    eprintln!("review ai secret store: {err}");
-                }
-            }
-        }
-
+    ) -> (bool, Task<()>) {
         let prev_enabled = self.review.ai_config.enabled;
         let prev_features = self.review.ai_config.features;
         let enrichment_changed = prev_enabled != config.enabled || prev_features != config.features;
+        if prev_enabled != config.enabled {
+            self.write_ai_enabled_setting(config.enabled, cx);
+        }
+        self.review.ai_config = config;
+        self.update_review_status_bar();
+        (
+            enrichment_changed,
+            self.persist_ai_config(pending_secret, cx),
+        )
+    }
 
-        self.review.ai_config = config.clone();
+    /// The modal's master switch is stored in `settings.json` (`rove.ai.enabled`), the single
+    /// source of truth for the network gate; the change event echoes back harmlessly.
+    fn write_ai_enabled_setting(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let task = self.settings.write(
+            rove_ai::SETTING_ENABLED.into(),
+            Scope::default(),
+            Value::Bool(enabled),
+            Cancellation::default(),
+        );
+        let task = cx.background_executor().spawn(task);
+        cx.spawn(async move |_, _| {
+            if let Err(e) = task.await {
+                // Read-only settings (e.g. tests): this window keeps the in-memory switch.
+                eprintln!("{}: {e}", rove_ai::SETTING_ENABLED);
+            }
+        })
+        .detach();
+    }
 
-        if let Some(path) = &self.review.ai_config_path {
-            if let Err(err) = config.save_to(path) {
-                eprintln!("review ai config save: {err}");
+    /// Hot reload of `rove.ai.enabled` from settings.json (e.g. the user set it to `false`).
+    pub(super) fn review_ai_enabled_setting_changed(&mut self, cx: &mut Context<Self>) {
+        let enabled = AiConfig::enabled_setting(&*self.settings);
+        if self.review.ai_config.enabled == enabled {
+            return;
+        }
+        self.review.ai_config.enabled = enabled;
+        if !enabled {
+            if let Some(cancel) = self.review.probe_cancel.take() {
+                cancel.cancel();
             }
         }
+        if let Some(modal) = &self.review.ai_modal {
+            modal.update(cx, |m, cx| m.sync_enabled(enabled, cx));
+        }
+        self.persist_ai_config(None, cx).detach();
         self.update_review_status_bar();
-        enrichment_changed
+        // Enrichment on/off changes the analysis result.
+        if self.review.snapshot.is_some() {
+            self.refresh_review(cx);
+        }
+        cx.notify();
+    }
+
+    fn persist_ai_config(
+        &mut self,
+        pending_secret: Option<(String, String)>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        self.review.ai_persist_seq += 1;
+        let seq = self.review.ai_persist_seq;
+        let written = self.review.ai_persist_written.clone();
+        let secrets = self.review.ai_secrets.clone();
+        let path = self.review.ai_config_path.clone();
+        let mut config = self.review.ai_config.clone();
+        let task = cx.background_executor().spawn(async move {
+            // Serializes writers and drops a save that a newer one already superseded.
+            let mut last = written.lock().unwrap_or_else(|e| e.into_inner());
+            let mut stored = None;
+            if let Some((profile_id, raw_input)) = pending_secret {
+                match secrets.store_user_input(&profile_id, &raw_input) {
+                    Ok(key_source) => {
+                        let is_dpapi = matches!(key_source, rove_ai::KeySource::Dpapi);
+                        if !is_dpapi {
+                            let _ = secrets.remove(&profile_id);
+                        }
+                        if let Some(p) = config.profile_mut(&profile_id) {
+                            p.key_source = key_source.clone();
+                        }
+                        stored = Some((profile_id, key_source, is_dpapi));
+                    }
+                    Err(err) => eprintln!("review ai secret store: {err}"),
+                }
+            }
+            if *last < seq {
+                if let Some(path) = &path {
+                    if let Err(err) = config.save_to(path) {
+                        eprintln!("review ai config save: {err}");
+                    }
+                }
+                *last = seq;
+            }
+            stored
+        });
+        cx.spawn(async move |this, cx| {
+            let Some((profile_id, key_source, is_dpapi)) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                if let Some(p) = view.review.ai_config.profile_mut(&profile_id) {
+                    p.key_source = key_source;
+                }
+                if let Some(modal) = &view.review.ai_modal {
+                    modal.update(cx, |m, cx| m.mark_secret_saved(&profile_id, is_dpapi, cx));
+                }
+                // A newer save may have cloned the config before the key source landed.
+                view.persist_ai_config(None, cx).detach();
+            });
+        })
     }
 
     fn handle_ai_modal_event(&mut self, event: &AiModalEvent, cx: &mut Context<Self>) {
@@ -2019,22 +2214,45 @@ impl Workbench {
                 config,
                 pending_secret,
             } => {
-                self.apply_ai_config_update(config.clone(), pending_secret.clone(), cx);
+                self.apply_ai_config_update(config.clone(), pending_secret.clone(), cx)
+                    .1
+                    .detach();
             }
             AiModalEvent::TestProfile {
                 config,
                 profile,
                 pending_secret,
             } => {
-                self.apply_ai_config_update(config.clone(), pending_secret.clone(), cx);
-                self.run_ai_profile_probe(profile.clone(), cx);
+                let (_, persisted) =
+                    self.apply_ai_config_update(config.clone(), pending_secret.clone(), cx);
+                if pending_secret.is_some() {
+                    // Probe only after the typed key is stored, with the updated key source.
+                    let fallback = profile.clone();
+                    cx.spawn(async move |this, cx| {
+                        persisted.await;
+                        let _ = this.update(cx, |view, cx| {
+                            let profile = view
+                                .review
+                                .ai_config
+                                .profile(&fallback.id)
+                                .cloned()
+                                .unwrap_or(fallback);
+                            view.run_ai_profile_probe(profile, cx);
+                        });
+                    })
+                    .detach();
+                } else {
+                    persisted.detach();
+                    self.run_ai_profile_probe(profile.clone(), cx);
+                }
             }
             AiModalEvent::Closed {
                 config,
                 pending_secret,
             } => {
-                let enrichment_changed =
+                let (enrichment_changed, persisted) =
                     self.apply_ai_config_update(config.clone(), pending_secret.clone(), cx);
+                persisted.detach();
                 self.review.ai_modal = None;
                 self.review.ai_modal_sub = None;
                 if enrichment_changed && self.review.snapshot.is_some() {
@@ -2108,10 +2326,47 @@ impl Workbench {
 
     // ------------------------------------------------------------------ Base Commit QuickPick
 
+    /// Reads the auto base and recent commits on the background executor (git2 on a cold,
+    /// large repository can take long enough to stall the window), then shows the picker.
     fn show_review_base_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let root = self.root.clone();
+        let default_base = rev::DEFAULT_BASE
+            .read(&*self.settings, &Scope::default())
+            .unwrap_or_else(|_| "auto".to_owned());
+        let task = cx.background_executor().spawn(async move {
+            let Ok((repo, _)) = workspace_repository(&root) else {
+                return (None, Vec::new());
+            };
+            let base = detect_base_commit(&repo, Some(&default_base))
+                .ok()
+                .map(|rev| rev.as_str().chars().take(7).collect::<String>());
+            let commits = list_branch_commits(&repo, None, 20).unwrap_or_default();
+            (base, commits)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (base, commits) = task.await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.show_review_base_picker_rows(base, commits, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn show_review_base_picker_rows(
+        &mut self,
+        auto_base: Option<String>,
+        commits: Vec<rove_review::CommitInfo>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut rows = vec![Row {
             id: ItemId("auto".into()),
-            label: tr(self.strings.as_ref(), "review.base.auto", &[]).into(),
+            label: tr(
+                self.strings.as_ref(),
+                "review.base.auto",
+                &[("base", auto_base.unwrap_or_else(|| "HEAD".to_owned()))],
+            )
+            .into(),
             detail: None,
             depth: 0,
             expandable: false,
@@ -2123,29 +2378,25 @@ impl Workbench {
             .base_choices
             .insert("auto".to_owned(), BasePickChoice::Auto);
 
-        if let Ok((repo, _)) = workspace_repository(&self.root) {
-            if let Ok(commits) = list_branch_commits(&repo, None, 20) {
-                for c in commits {
-                    let key = format!("commit:{}", c.oid);
-                    let detail = tr(
-                        self.strings.as_ref(),
-                        "review.base.commitDetail",
-                        &[("author", c.author.clone()), ("sha", c.short_oid.clone())],
-                    );
-                    rows.push(Row {
-                        id: ItemId(key.clone().into()),
-                        label: format!("{}  {}", c.short_oid, c.summary).into(),
-                        detail: Some(detail.into()),
-                        depth: 0,
-                        expandable: false,
-                        expanded: false,
-                        disabled: false,
-                    });
-                    self.review
-                        .base_choices
-                        .insert(key, BasePickChoice::Commit { oid: c.oid });
-                }
-            }
+        for c in commits {
+            let key = format!("commit:{}", c.oid);
+            let detail = tr(
+                self.strings.as_ref(),
+                "review.base.commitDetail",
+                &[("author", c.author.clone()), ("oid", c.short_oid.clone())],
+            );
+            rows.push(Row {
+                id: ItemId(key.clone().into()),
+                label: format!("{}  {}", c.short_oid, c.summary).into(),
+                detail: Some(detail.into()),
+                depth: 0,
+                expandable: false,
+                expanded: false,
+                disabled: false,
+            });
+            self.review
+                .base_choices
+                .insert(key, BasePickChoice::Commit { oid: c.oid });
         }
 
         let picker = self.ensure_base_picker_view(cx);
@@ -2322,4 +2573,52 @@ impl Workbench {
             modal.update(cx, |m, cx| m.set_zoom(zoom, cx));
         }
     }
+}
+
+/// Formats an engine [`TextKey`] through the string registry.
+fn tr_key(strings: &dyn Strings, text: &TextKey) -> String {
+    let args: Vec<(&str, String)> = text
+        .args
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.clone()))
+        .collect();
+    tr(strings, &text.key, &args)
+}
+
+/// Replaces the engine's English heat tooltips with registered, localized text.
+fn localize_heat_map(strings: &dyn Strings, map: &mut FileHeatMap) {
+    for span in &mut map.spans {
+        let factors: String = tooltip_factors(&span.factors)
+            .map(|f| {
+                let text = if f.text.is_empty() {
+                    f.label.clone()
+                } else {
+                    tr_key(strings, &f.text)
+                };
+                format!(" · {text}")
+            })
+            .collect();
+        span.tooltip = tr(
+            strings,
+            "review.heat.tooltip",
+            &[("score", span.score.to_string()), ("factors", factors)],
+        );
+    }
+}
+
+/// Localizes refactor-fold capsule labels and hover tooltips.
+fn localize_refactor_folds(strings: &dyn Strings, folds: &[RefactorFold]) -> Vec<RefactorFold> {
+    folds
+        .iter()
+        .map(|fold| {
+            let mut fold = fold.clone();
+            if let Some(summary) = &fold.summary_text {
+                fold.summary = tr_key(strings, summary);
+            }
+            if !fold.tooltip_text.is_empty() {
+                fold.hover_tooltip = tr_key(strings, &fold.tooltip_text);
+            }
+            fold
+        })
+        .collect()
 }

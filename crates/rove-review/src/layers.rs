@@ -11,7 +11,9 @@
 use crate::ai_bridge::CoreSublayerSuggestion;
 use crate::blast_radius::BlastRadiusIndex;
 use crate::entity_diff::{is_pure_refactor_file, EntityChangeKind, EntityDiff, EntityKind};
-use crate::git_reader::{is_path_excluded, list_tree_dir_files, workspace_repository};
+use crate::git_reader::{
+    is_path_excluded, list_tree_dir_files, workspace_repository, TargetSource,
+};
 use crate::heatmap::HeatIndex;
 use crate::model::{io_other, ChangeKind, ChangedFile, ReviewTarget};
 use rove_base::{Cancellation, Error, Result, WorkspacePath};
@@ -159,8 +161,10 @@ pub fn classify_layers(
         .is_none_or(|l| l.files.is_empty());
 
     if !core_files.is_empty() && tests_empty {
+        let source = TargetSource::for_target(root, target);
         let existing_tests = find_related_existing_tests(
             root,
+            &source,
             &core_files,
             &diff_by_path,
             blast_index,
@@ -713,6 +717,7 @@ pub fn parse_meta_platform_targets(meta_text: &str) -> BTreeSet<String> {
 
 fn find_related_existing_tests(
     root: &Path,
+    source: &TargetSource,
     core_files: &[String],
     diff_by_path: &HashMap<&str, &EntityDiff>,
     blast_index: &BlastRadiusIndex,
@@ -764,11 +769,20 @@ fn find_related_existing_tests(
     }
 
     let fallback_exclude = WorkspaceConfig::default().exclude;
-    let test_candidates = collect_workspace_test_files(root, workspace, &fallback_exclude, cancel)?;
+    // Commit targets enumerate and read that commit's tree, never today's working disk.
+    let test_candidates = match source.list_files() {
+        Some(files) => files
+            .into_iter()
+            .filter(|p| {
+                is_test_path(p.as_str()) && !is_path_excluded(p, workspace, &fallback_exclude)
+            })
+            .map(|p| p.as_str().to_owned())
+            .collect(),
+        None => collect_workspace_test_files(root, workspace, &fallback_exclude, cancel)?,
+    };
     for rel_path in test_candidates {
         cancel.check()?;
-        let abs = root.join(&rel_path);
-        let Ok(content) = fs::read_to_string(&abs) else {
+        let Some(content) = source.read_to_string(&rel_path) else {
             continue;
         };
         if type_names.iter().any(|t| contains_whole_word(&content, t)) {
@@ -894,10 +908,14 @@ impl ReviewProgressState {
     }
 
     pub fn progress(&self, base_oid: &str, target_key: &str) -> RangeReviewProgress {
-        self.ranges
-            .get(&Self::range_key(base_oid, target_key))
+        self.progress_ref(base_oid, target_key)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Borrowing variant of [`Self::progress`] for per-frame callers (no clone).
+    pub fn progress_ref(&self, base_oid: &str, target_key: &str) -> Option<&RangeReviewProgress> {
+        self.ranges.get(&Self::range_key(base_oid, target_key))
     }
 
     pub fn set_layer_peeled(
@@ -944,7 +962,9 @@ impl ReviewProgressState {
         base_oid: &str,
         target_key: &str,
     ) -> usize {
-        let prog = self.progress(base_oid, target_key);
+        let Some(prog) = self.progress_ref(base_oid, target_key) else {
+            return layers.iter().map(|l| l.files.len()).sum();
+        };
         layers
             .iter()
             .filter(|l| !prog.peeled_layers.contains(&l.id))

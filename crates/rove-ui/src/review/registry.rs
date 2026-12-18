@@ -402,6 +402,111 @@ pub const STRINGS: &[(&str, &str)] = &[
         rove_i18n::zh_cn::REVIEW_CANVAS_SOURCE_STATIC,
     ),
     (
+        "review.precision.exact",
+        rove_i18n::zh_cn::REVIEW_PRECISION_EXACT,
+    ),
+    (
+        "review.precision.approximate",
+        rove_i18n::zh_cn::REVIEW_PRECISION_APPROXIMATE,
+    ),
+    (
+        "review.precision.syntax",
+        rove_i18n::zh_cn::REVIEW_PRECISION_SYNTAX,
+    ),
+    ("review.heat.tooltip", rove_i18n::zh_cn::REVIEW_HEAT_TOOLTIP),
+    (
+        "review.heat.factor.logic",
+        rove_i18n::zh_cn::REVIEW_HEAT_FACTOR_LOGIC,
+    ),
+    (
+        "review.heat.factor.derived",
+        rove_i18n::zh_cn::REVIEW_HEAT_FACTOR_DERIVED,
+    ),
+    (
+        "review.heat.factor.virtual",
+        rove_i18n::zh_cn::REVIEW_HEAT_FACTOR_VIRTUAL,
+    ),
+    (
+        "review.heat.factor.branch",
+        rove_i18n::zh_cn::REVIEW_HEAT_FACTOR_BRANCH,
+    ),
+    (
+        "review.heat.factor.enum",
+        rove_i18n::zh_cn::REVIEW_HEAT_FACTOR_ENUM,
+    ),
+    (
+        "review.heat.factor.event",
+        rove_i18n::zh_cn::REVIEW_HEAT_FACTOR_EVENT,
+    ),
+    (
+        "review.heat.factor.zeroTest",
+        rove_i18n::zh_cn::REVIEW_HEAT_FACTOR_ZERO_TEST,
+    ),
+    (
+        "review.heat.factor.cappedRefactor",
+        rove_i18n::zh_cn::REVIEW_HEAT_FACTOR_CAPPED_REFACTOR,
+    ),
+    (
+        "review.heat.factor.cappedImports",
+        rove_i18n::zh_cn::REVIEW_HEAT_FACTOR_CAPPED_IMPORTS,
+    ),
+    (
+        "review.heat.factor.cappedAsset",
+        rove_i18n::zh_cn::REVIEW_HEAT_FACTOR_CAPPED_ASSET,
+    ),
+    (
+        "review.fold.sum.format",
+        rove_i18n::zh_cn::REVIEW_FOLD_SUM_FORMAT,
+    ),
+    (
+        "review.fold.sum.formatUsing",
+        rove_i18n::zh_cn::REVIEW_FOLD_SUM_FORMAT_USING,
+    ),
+    (
+        "review.fold.sum.formatIn",
+        rove_i18n::zh_cn::REVIEW_FOLD_SUM_FORMAT_IN,
+    ),
+    (
+        "review.fold.tip.format",
+        rove_i18n::zh_cn::REVIEW_FOLD_TIP_FORMAT,
+    ),
+    (
+        "review.fold.tip.formatUsing",
+        rove_i18n::zh_cn::REVIEW_FOLD_TIP_FORMAT_USING,
+    ),
+    (
+        "review.fold.tip.formatIn",
+        rove_i18n::zh_cn::REVIEW_FOLD_TIP_FORMAT_IN,
+    ),
+    (
+        "review.fold.tip.rename",
+        rove_i18n::zh_cn::REVIEW_FOLD_TIP_RENAME,
+    ),
+    (
+        "review.fold.tip.renameAst",
+        rove_i18n::zh_cn::REVIEW_FOLD_TIP_RENAME_AST,
+    ),
+    (
+        "review.fold.tip.moveRename",
+        rove_i18n::zh_cn::REVIEW_FOLD_TIP_MOVE_RENAME,
+    ),
+    (
+        "review.fold.tip.move",
+        rove_i18n::zh_cn::REVIEW_FOLD_TIP_MOVE,
+    ),
+    (
+        "review.fold.tip.moveFile",
+        rove_i18n::zh_cn::REVIEW_FOLD_TIP_MOVE_FILE,
+    ),
+    (
+        "review.fold.tip.moveLine",
+        rove_i18n::zh_cn::REVIEW_FOLD_TIP_MOVE_LINE,
+    ),
+    (
+        "review.ai.proto.openaiCompatible",
+        rove_i18n::zh_cn::REVIEW_AI_PROTO_OPENAI_COMPATIBLE,
+    ),
+    (
         "review.canvas.unavailable",
         rove_i18n::zh_cn::REVIEW_CANVAS_UNAVAILABLE,
     ),
@@ -753,9 +858,23 @@ mod tests {
             );
             assert!(action_for(id).is_some(), "missing action for {id}");
         }
-        for (key, _) in STRINGS {
+        let placeholders = |text: &str| -> std::collections::BTreeSet<String> {
+            text.split('{')
+                .skip(1)
+                .filter_map(|rest| rest.split_once('}').map(|(name, _)| name.to_owned()))
+                .collect()
+        };
+        for (key, zh) in STRINGS {
             assert!(strings.get(key).is_some(), "missing string {key}");
-            assert!(english.contains_key(*key), "missing en.json key: {key}");
+            let en = english
+                .get(*key)
+                .unwrap_or_else(|| panic!("missing en.json key: {key}"));
+            // Both languages must take the same arguments, or one of them renders the raw key.
+            assert_eq!(
+                placeholders(zh),
+                placeholders(en),
+                "zh/en placeholders differ for {key}"
+            );
         }
 
         let mut settings = SettingRegistry::default();

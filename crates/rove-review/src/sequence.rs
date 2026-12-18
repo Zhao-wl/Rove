@@ -187,6 +187,26 @@ pub fn build_sequence_diff(
     infer_static_sequence(files, entity_diffs, heat_index, cs_queries, cancel)
 }
 
+/// Upper bound for a user-selected `.rove-trace.json` (guards against reading a huge file
+/// fully into memory).
+pub const MAX_TRACE_BYTES: u64 = 64 * 1024 * 1024;
+
+fn read_trace_file(path: &Path) -> Result<String> {
+    use std::io::Read;
+    let file = fs::File::open(path)?;
+    let mut raw = String::new();
+    // Read at most one byte past the cap so an oversize file is detected without loading it.
+    file.take(MAX_TRACE_BYTES + 1).read_to_string(&mut raw)?;
+    if raw.len() as u64 > MAX_TRACE_BYTES {
+        return Err(io_other(format!(
+            "trace file exceeds {} MiB: {}",
+            MAX_TRACE_BYTES / (1024 * 1024),
+            path.display()
+        )));
+    }
+    Ok(raw)
+}
+
 /// Channel A: loads and diffs before & after `.rove-trace.json` files from disk.
 pub fn diff_recorded_trace_files(
     before_path: &Path,
@@ -194,9 +214,9 @@ pub fn diff_recorded_trace_files(
     cancel: &Cancellation,
 ) -> Result<SequenceDiff> {
     cancel.check()?;
-    let before_raw = fs::read_to_string(before_path)?;
+    let before_raw = read_trace_file(before_path)?;
     cancel.check()?;
-    let after_raw = fs::read_to_string(after_path)?;
+    let after_raw = read_trace_file(after_path)?;
     let before: RoveTrace =
         serde_json::from_str(&before_raw).map_err(|e| io_other(format!("before trace: {e}")))?;
     let after: RoveTrace =

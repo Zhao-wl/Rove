@@ -15,7 +15,7 @@ use crate::ai_bridge::HeatAdjustment;
 use crate::blast_radius::{truncate_signpost, BlastRadiusIndex};
 use crate::entity_diff::{EntityDelta, EntityDiff, EntityKind};
 use crate::layers::{file_layer_map, LayerAlertKind, LayerId, VirtualLayer};
-use crate::model::{ChangedFile, DiffHunk, LineSpan};
+use crate::model::{ChangedFile, DiffHunk, LineSpan, TextKey};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
@@ -97,6 +97,9 @@ pub struct HeatFactor {
     pub kind: HeatFactorKind,
     pub weight: i16,
     pub label: String,
+    /// Localizable form of `label`; empty for free text (AI signposts are shown verbatim).
+    #[serde(default)]
+    pub text: TextKey,
 }
 
 /// Heat score for a contiguous changed line span inside a file.
@@ -301,6 +304,7 @@ pub fn apply_ai_adjustments(
                     kind: HeatFactorKind::AiSemanticAdjustment,
                     weight: delta,
                     label: signpost.clone(),
+                    text: TextKey::default(),
                 });
             }
             span.tooltip = format_heat_tooltip(span.score, &span.factors);
@@ -337,17 +341,27 @@ fn score_hunk(
 
     if is_folded_refactor || is_import_or_comment || is_low_noise_layer {
         let score = if is_import_or_comment { 8 } else { 12 }.min(PURE_REFACTOR_HEAT_CAP);
-        let label = if is_folded_refactor {
-            "pure refactor (capped ≤15)".to_owned()
+        let (label, key) = if is_folded_refactor {
+            (
+                "pure refactor (capped ≤15)",
+                "review.heat.factor.cappedRefactor",
+            )
         } else if is_import_or_comment {
-            "imports/comments only (capped ≤15)".to_owned()
+            (
+                "imports/comments only (capped ≤15)",
+                "review.heat.factor.cappedImports",
+            )
         } else {
-            "asset/generated layer (capped ≤15)".to_owned()
+            (
+                "asset/generated layer (capped ≤15)",
+                "review.heat.factor.cappedAsset",
+            )
         };
         let factors = vec![HeatFactor {
             kind: HeatFactorKind::PureRefactorCapped,
             weight: i16::from(score),
-            label,
+            label: label.to_owned(),
+            text: TextKey::new(key, &[]),
         }];
         return LineHeatSpan {
             lines: hunk.new_lines,
@@ -365,6 +379,7 @@ fn score_hunk(
         kind: HeatFactorKind::BaseLogicChange,
         weight: 20,
         label: "logic change".to_owned(),
+        text: TextKey::new("review.heat.factor.logic", &[]),
     }];
 
     let overlapping_entities: Vec<&EntityDelta> = entity_diff
@@ -390,15 +405,25 @@ fn score_hunk(
         });
     if is_public_base {
         score += 30;
-        let label = if derived_count > 0 {
-            format!("public base / {derived_count} derived")
+        let (label, text) = if derived_count > 0 {
+            (
+                format!("public base / {derived_count} derived"),
+                TextKey::new(
+                    "review.heat.factor.derived",
+                    &[("count", derived_count.to_string())],
+                ),
+            )
         } else {
-            "public base / virtual contract".to_owned()
+            (
+                "public base / virtual contract".to_owned(),
+                TextKey::new("review.heat.factor.virtual", &[]),
+            )
         };
         factors.push(HeatFactor {
             kind: HeatFactorKind::PublicBaseOrDerived,
             weight: 30,
             label,
+            text,
         });
     }
 
@@ -416,6 +441,7 @@ fn score_hunk(
             kind: HeatFactorKind::AddedControlFlowBranch,
             weight: 25,
             label: format!("+{count} control-flow branch"),
+            text: TextKey::new("review.heat.factor.branch", &[("count", count.to_string())]),
         });
     }
 
@@ -439,6 +465,13 @@ fn score_hunk(
             kind: HeatFactorKind::AddedEnumWithUntouchedConsumers,
             weight: 25,
             label: format!("+{added_members} enum value · {untouched_count} untouched consumers"),
+            text: TextKey::new(
+                "review.heat.factor.enum",
+                &[
+                    ("count", added_members.to_string()),
+                    ("consumers", untouched_count.to_string()),
+                ],
+            ),
         });
     }
 
@@ -455,6 +488,7 @@ fn score_hunk(
             kind: HeatFactorKind::EventOrCallbackGuardedOrRemoved,
             weight: 20,
             label: "event/callback removed or guarded".to_owned(),
+            text: TextKey::new("review.heat.factor.event", &[]),
         });
     }
 
@@ -465,6 +499,7 @@ fn score_hunk(
             kind: HeatFactorKind::ZeroTestGap,
             weight: 10,
             label: "0 test changes".to_owned(),
+            text: TextKey::new("review.heat.factor.zeroTest", &[]),
         });
     }
 
@@ -478,6 +513,13 @@ fn score_hunk(
         tooltip: format_heat_tooltip(clamped, &factors),
         factors,
     }
+}
+
+/// Factors shown in the hover tooltip (the base "logic change" factor only when it is alone).
+pub fn tooltip_factors(factors: &[HeatFactor]) -> impl Iterator<Item = &HeatFactor> {
+    factors
+        .iter()
+        .filter(|f| f.kind != HeatFactorKind::BaseLogicChange || factors.len() == 1)
 }
 
 fn format_heat_tooltip(score: u8, factors: &[HeatFactor]) -> String {

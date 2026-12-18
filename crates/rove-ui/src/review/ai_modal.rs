@@ -142,17 +142,33 @@ impl AiConfigModal {
         })
         .detach();
 
-        // Populate lightweight auto-detect hints without touching PATH in tests unless requested.
+        // Auto-detect hints scan every PATH directory, so they are filled in on the background
+        // executor after the modal opens (never in tests).
         let mut detected_cli_paths = BTreeMap::new();
+        let mut cli_kinds = Vec::new();
         for profile in &normalized.profiles {
             if profile.is_cli() {
-                let detected = if cfg!(test) {
-                    None
-                } else {
-                    discover_cli(profile.kind).map(|p| p.display().to_string())
-                };
-                detected_cli_paths.insert(profile.id.clone(), detected);
+                detected_cli_paths.insert(profile.id.clone(), None);
+                cli_kinds.push((profile.id.clone(), profile.kind));
             }
+        }
+        if !cfg!(test) && !cli_kinds.is_empty() {
+            let task = cx.background_executor().spawn(async move {
+                cli_kinds
+                    .into_iter()
+                    .map(|(id, kind)| (id, discover_cli(kind).map(|p| p.display().to_string())))
+                    .collect::<Vec<_>>()
+            });
+            cx.spawn(async move |this, cx| {
+                let found = task.await;
+                let _ = this.update(cx, |modal, cx| {
+                    for (id, path) in found {
+                        modal.detected_cli_paths.insert(id, path);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
         }
 
         let mut modal = Self {
@@ -250,6 +266,14 @@ impl AiConfigModal {
             pending_secret: pending,
         });
         cx.notify();
+    }
+
+    /// Reflects an external `rove.ai.enabled` change (settings.json edit) without emitting.
+    pub fn sync_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.config.enabled != enabled {
+            self.config.enabled = enabled;
+            cx.notify();
+        }
     }
 
     /// Toggles the master AI enable switch (`离线确定性` <-> `AI 增压`).
@@ -552,7 +576,14 @@ impl AiConfigModal {
             if let Some(model) = profile.explicit_model() {
                 return model.to_owned();
             }
-            tr(self.strings.as_ref(), "review.ai.sub.autoDetect", &[])
+            tr(
+                self.strings.as_ref(),
+                "review.ai.sub.autoDetect",
+                &[(
+                    "bin",
+                    profile.kind.cli_binary_name().unwrap_or("cli").to_owned(),
+                )],
+            )
         } else {
             let model = profile.effective_model().unwrap_or_default();
             let proto = match profile
@@ -612,11 +643,16 @@ impl AiConfigModal {
                     .as_ref()
                     .and_then(|r| r.diagnostic.clone())
                     .unwrap_or_else(|| message.clone());
+                let target = report
+                    .as_ref()
+                    .map(|r| r.resolved_path_or_url.clone())
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| "-".to_owned());
                 let text = tr(self.strings.as_ref(), "review.ai.status.err", &[]);
                 let tip = tr(
                     self.strings.as_ref(),
                     "review.ai.status.errTooltip",
-                    &[("error", diag)],
+                    &[("diagnostic", diag), ("target", target)],
                 );
                 (text, tip, StatusTone::Err)
             }
@@ -1065,31 +1101,29 @@ impl Render for AiConfigModal {
             let current_proto = selected_profile
                 .api_protocol()
                 .unwrap_or(ApiProtocol::OpenAiCompatible);
-            let proto_pill = |id: &'static str,
-                              label: &'static str,
-                              proto: ApiProtocol,
-                              cx: &mut Context<Self>| {
-                let active = current_proto == proto;
-                div()
-                    .id(id)
-                    .debug_selector(move || id.to_owned())
-                    .h(px(22.0 * z))
-                    .px(px(8.0 * z))
-                    .rounded(px(3.0 * z))
-                    .border_1()
-                    .border_color(if active { accent } else { input_border })
-                    .bg(if active { accent_soft } else { editor_bg })
-                    .text_color(if active { accent } else { muted })
-                    .text_size(px(11.0 * z))
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .hover(move |s| s.text_color(strong))
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_api_protocol(proto, cx);
-                    }))
-            };
+            let proto_pill =
+                |id: &'static str, label: String, proto: ApiProtocol, cx: &mut Context<Self>| {
+                    let active = current_proto == proto;
+                    div()
+                        .id(id)
+                        .debug_selector(move || id.to_owned())
+                        .h(px(22.0 * z))
+                        .px(px(8.0 * z))
+                        .rounded(px(3.0 * z))
+                        .border_1()
+                        .border_color(if active { accent } else { input_border })
+                        .bg(if active { accent_soft } else { editor_bg })
+                        .text_color(if active { accent } else { muted })
+                        .text_size(px(11.0 * z))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(strong))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_api_protocol(proto, cx);
+                        }))
+                };
 
             detail = detail
                 .child(
@@ -1107,19 +1141,23 @@ impl Render for AiConfigModal {
                                 .gap(px(5.0 * z))
                                 .child(proto_pill(
                                     "ai-proto-openai",
-                                    "OpenAI Compatible",
+                                    tr(
+                                        self.strings.as_ref(),
+                                        "review.ai.proto.openaiCompatible",
+                                        &[],
+                                    ),
                                     ApiProtocol::OpenAiCompatible,
                                     cx,
                                 ))
                                 .child(proto_pill(
                                     "ai-proto-anthropic",
-                                    "Anthropic",
+                                    "Anthropic".to_owned(),
                                     ApiProtocol::Anthropic,
                                     cx,
                                 ))
                                 .child(proto_pill(
                                     "ai-proto-gemini",
-                                    "Gemini",
+                                    "Gemini".to_owned(),
                                     ApiProtocol::Gemini,
                                     cx,
                                 )),
@@ -1379,7 +1417,10 @@ fn non_empty(raw: &str) -> Option<String> {
 
 fn is_env_spec(raw: &str) -> bool {
     let trimmed = raw.trim();
-    trimmed.len() >= 4 && trimmed[..4].eq_ignore_ascii_case("env:")
+    // `get` instead of slicing: the input may start with multi-byte characters (e.g. 中文).
+    trimmed
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("env:"))
 }
 
 fn compact_path(raw: &str) -> String {

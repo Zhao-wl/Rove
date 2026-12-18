@@ -189,6 +189,123 @@ pub fn list_branch_commits(
     Ok(out)
 }
 
+/// Reads workspace file text as of a review target: `WorkingTree` from disk, `Commit` strictly
+/// from that commit's Git tree (the disk may hold a different revision). Used for snippets
+/// outside the diff itself (blast-radius context, detour cards, test-layer fallback scans).
+pub struct TargetSource {
+    root: PathBuf,
+    kind: TargetSourceKind,
+}
+
+enum TargetSourceKind {
+    Disk,
+    Tree {
+        repo: std::sync::Mutex<Repository>,
+        tree: Oid,
+        prefix: PathBuf,
+    },
+    /// A commit target whose tree could not be resolved: reads nothing rather than
+    /// silently falling back to the (wrong) working-tree contents.
+    Unavailable,
+}
+
+impl TargetSource {
+    pub fn working_tree(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            kind: TargetSourceKind::Disk,
+        }
+    }
+
+    pub fn for_target(root: &Path, target: &ReviewTarget) -> Self {
+        let ReviewTarget::Commit(rev) = target else {
+            return Self::working_tree(root);
+        };
+        let kind = workspace_repository(root)
+            .ok()
+            .and_then(|(repo, prefix)| {
+                let tree = repo
+                    .revparse_single(rev)
+                    .ok()?
+                    .peel_to_commit()
+                    .ok()?
+                    .tree_id();
+                Some(TargetSourceKind::Tree {
+                    repo: std::sync::Mutex::new(repo),
+                    tree,
+                    prefix,
+                })
+            })
+            .unwrap_or(TargetSourceKind::Unavailable);
+        Self {
+            root: root.to_path_buf(),
+            kind,
+        }
+    }
+
+    /// `true` when reads come from a commit tree rather than the working disk.
+    pub fn is_commit(&self) -> bool {
+        !matches!(self.kind, TargetSourceKind::Disk)
+    }
+
+    /// Text of the workspace-relative `rel_path` at the target (lossy UTF-8 for blobs).
+    pub fn read_to_string(&self, rel_path: &str) -> Option<String> {
+        match &self.kind {
+            TargetSourceKind::Disk => fs::read_to_string(self.root.join(rel_path)).ok(),
+            TargetSourceKind::Tree { repo, tree, prefix } => {
+                let repo = repo.lock().unwrap_or_else(|e| e.into_inner());
+                let tree = repo.find_tree(*tree).ok()?;
+                let entry = tree
+                    .get_path(Path::new(&tree_path(prefix, rel_path)))
+                    .ok()?;
+                let blob = repo.find_blob(entry.id()).ok()?;
+                Some(String::from_utf8_lossy(blob.content()).into_owned())
+            }
+            TargetSourceKind::Unavailable => None,
+        }
+    }
+
+    /// All workspace files in the commit tree (`None` for the working tree: callers enumerate
+    /// the workspace as usual).
+    pub fn list_files(&self) -> Option<Vec<WorkspacePath>> {
+        match &self.kind {
+            TargetSourceKind::Disk => None,
+            TargetSourceKind::Unavailable => Some(Vec::new()),
+            TargetSourceKind::Tree { repo, tree, prefix } => {
+                let repo = repo.lock().unwrap_or_else(|e| e.into_inner());
+                let Ok(tree) = repo.find_tree(*tree) else {
+                    return Some(Vec::new());
+                };
+                let mut out = Vec::new();
+                let _ = tree.walk(git2::TreeWalkMode::PreOrder, |dir, entry| {
+                    if entry.kind() == Some(git2::ObjectType::Blob) {
+                        if let Some(name) = entry.name() {
+                            let full = PathBuf::from(format!("{dir}{name}"));
+                            if let Some(rel) = relative_path(&full, prefix) {
+                                out.push(rel);
+                            }
+                        }
+                    }
+                    git2::TreeWalkResult::Ok
+                });
+                Some(out)
+            }
+        }
+    }
+}
+
+/// Repository tree path for a workspace-relative path. libgit2 splits tree paths on `/` only,
+/// while `prefix` comes from a canonicalized Windows path (`\` separators).
+fn tree_path(prefix: &Path, rel_path: &str) -> String {
+    let prefix = prefix.to_string_lossy().replace('\\', "/");
+    let prefix = prefix.trim_matches('/');
+    if prefix.is_empty() {
+        rel_path.to_owned()
+    } else {
+        format!("{prefix}/{rel_path}")
+    }
+}
+
 /// Reads an exact file blob from a Git revision's tree (never touches working disk).
 pub fn read_blob_at_rev(
     repo: &Repository,

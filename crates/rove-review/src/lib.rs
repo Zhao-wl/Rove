@@ -54,11 +54,11 @@ pub use entity_diff::{
 };
 pub use git_reader::{
     detect_base_commit, list_branch_commits, read_blob_at_rev, read_changes, relative_path,
-    workspace_repository, CommitInfo, GitChanges,
+    workspace_repository, CommitInfo, GitChanges, TargetSource,
 };
 pub use heatmap::{
-    FileHeatMap, HeatFactor, HeatFactorKind, HeatFilter, HeatIndex, HeatLevel, LineHeatSpan,
-    HEAT_HIGH_THRESHOLD, HEAT_MID_THRESHOLD, PURE_REFACTOR_HEAT_CAP,
+    tooltip_factors, FileHeatMap, HeatFactor, HeatFactorKind, HeatFilter, HeatIndex, HeatLevel,
+    LineHeatSpan, HEAT_HIGH_THRESHOLD, HEAT_MID_THRESHOLD, PURE_REFACTOR_HEAT_CAP,
 };
 pub use layers::{
     CoreSublayer, LayerAlert, LayerAlertKind, LayerId, RangeReviewProgress, ReviewProgressState,
@@ -66,7 +66,7 @@ pub use layers::{
 };
 pub use model::{
     BlastPayload, CanvasPayload, ChangeKind, ChangedFile, DiffHunk, GitRev, LineSpan, PrecisionTag,
-    ReviewRange, ReviewSnapshot, ReviewTarget, SequencePayload, SourceAnchor,
+    ReviewRange, ReviewSnapshot, ReviewTarget, SequencePayload, SourceAnchor, TextKey,
 };
 pub use sequence::{
     diff_recorded_trace_files, diff_recorded_traces, ActorId, RoveTrace, SequenceActor,

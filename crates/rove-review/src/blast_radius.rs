@@ -13,7 +13,7 @@
 
 use crate::ai_bridge::BlastPrioritySuggestion;
 use crate::entity_diff::{EntityChangeKind, EntityDelta, EntityDiff, EntityKind};
-use crate::git_reader::is_path_excluded;
+use crate::git_reader::{is_path_excluded, TargetSource};
 use crate::layers::{has_test_attribute, is_test_path};
 use crate::model::{ChangedFile, PrecisionTag, SourceAnchor};
 use rove_base::{Cancellation, Error, Line, Position, Resource, Result, Utf8Column, Version};
@@ -22,7 +22,6 @@ use rove_search::{SearchConfig, SearchQuery};
 use rove_workspace::{Workspace, WorkspaceConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -172,6 +171,7 @@ struct RawHit {
 #[allow(clippy::too_many_arguments)]
 pub fn build_blast_radius(
     root: &Path,
+    source: &TargetSource,
     files: &[ChangedFile],
     entity_diffs: &[EntityDiff],
     workspace: Option<&dyn Workspace>,
@@ -268,7 +268,7 @@ pub fn build_blast_radius(
                 BlastRing::Outer
             };
 
-            let lines = load_file_lines(root, &hit.anchor.path, files, &mut file_lines_cache);
+            let lines = load_file_lines(source, &hit.anchor.path, files, &mut file_lines_cache);
             let line_idx = hit.anchor.line as usize;
             let snippet = lines
                 .get(line_idx)
@@ -799,7 +799,7 @@ fn format_approx_reason(reason: ApproximationReason) -> String {
 }
 
 fn load_file_lines<'a>(
-    root: &Path,
+    source: &TargetSource,
     rel_path: &str,
     changed_files: &[ChangedFile],
     cache: &'a mut HashMap<String, Vec<String>>,
@@ -812,7 +812,9 @@ fn load_file_lines<'a>(
                 .map(|t| t.lines().map(str::to_owned).collect())
                 .unwrap_or_default()
         } else {
-            fs::read_to_string(root.join(rel_path))
+            // Untouched files are read at the review target (commit tree or working disk).
+            source
+                .read_to_string(rel_path)
                 .map(|t| t.lines().map(str::to_owned).collect())
                 .unwrap_or_default()
         };

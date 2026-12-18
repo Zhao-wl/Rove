@@ -537,6 +537,41 @@ fn opening_changed_file_attaches_heat_and_refactor_overlays_and_alt_h_alt_r_togg
 
 /// 5. Review Canvas opens, switches F1 / F5 / F6 modes, handles `openCode { pushDetour: true }`
 ///    opening an untouched file with detour return pill, and `returnToAnchor` (`Alt+←`) jumps back.
+/// A non-runtime WebView2 creation failure must not be retried on every frame; only an
+/// explicit "open canvas" command retries once.
+#[gpui::test]
+fn review_canvas_creation_failure_does_not_recreate_every_frame(cx: &mut TestAppContext) {
+    let repo = build_review_git_repo();
+    let (view, cx) = open_workbench(repo.path(), cx);
+    dispatch_review_command(&view, rev::OPEN, cx);
+    dispatch_review_command(&view, rev::OPEN_CANVAS, cx);
+    let mock_log = view.read_with(cx, |v, _| v.review_canvas_mock_log_for_test());
+    assert_eq!(mock_log.borrow().created, 1);
+
+    let sender = view.read_with(cx, |v, _| v.review_canvas_sender_for_test());
+    sender
+        .try_send(CanvasBackendEvent::Failed(
+            "environment creation failed".into(),
+        ))
+        .unwrap();
+    cx.run_until_parked();
+    for _ in 0..5 {
+        cx.update(|window, cx| {
+            window.refresh();
+            cx.refresh_windows();
+        });
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        mock_log.borrow().created,
+        1,
+        "failed WebView2 must not be recreated by frame sync"
+    );
+
+    dispatch_review_command(&view, rev::OPEN_CANVAS, cx);
+    assert_eq!(mock_log.borrow().created, 2, "explicit open retries once");
+}
+
 #[gpui::test]
 fn review_canvas_modes_detour_open_and_return_to_anchor(cx: &mut TestAppContext) {
     let repo = build_review_git_repo();
@@ -887,4 +922,180 @@ fn importing_rove_trace_pair_switches_sequence_diff_to_recorded_trace(cx: &mut T
         )),
         "Review Canvas should receive updated RecordedTrace SequencePayload"
     );
+}
+
+fn write_trace(path: &Path, label: &str, callee: &str, method: &str) {
+    fs::write(
+        path,
+        serde_json::to_string_pretty(&json!({
+            "version": 1,
+            "label": label,
+            "actors": [
+                { "id": "combat", "name": "Combat" },
+                { "id": callee, "name": callee }
+            ],
+            "calls": [
+                { "seq": 1, "caller": "combat", "callee": callee, "method": method, "file": "Scripts/Combat.cs", "line": 18 }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
+/// Entry-point coverage for `refresh`, `selectBase`, `importTrace` and `testAiConnection`
+/// through the `review_command` dispatch path (AGENTS.md §5.2 rule 3).
+#[gpui::test]
+fn refresh_select_base_import_trace_and_test_connection_commands(cx: &mut TestAppContext) {
+    let repo = build_review_git_repo();
+    let (view, cx) = open_workbench(repo.path(), cx);
+    dispatch_review_command(&view, rev::OPEN, cx);
+    let first_gen = view.read_with(cx, |v, _| v.review_snapshot().unwrap().generation);
+
+    // rove.review.refresh: re-runs analysis and publishes a newer snapshot.
+    dispatch_review_command(&view, rev::REFRESH, cx);
+    view.read_with(cx, |v, _| {
+        assert!(v.review_snapshot().unwrap().generation > first_gen);
+    });
+
+    // rove.review.selectBase: git reads happen off the UI thread, then the picker opens with
+    // the auto base and recent commits.
+    dispatch_review_command(&view, rev::SELECT_BASE, cx);
+    view.read_with(cx, |v, _| {
+        let (open, choices) = v.review_base_picker_for_test();
+        assert!(open, "base picker should be shown");
+        assert!(choices.iter().any(|c| c == "auto"));
+        assert!(choices.iter().any(|c| c.starts_with("commit:")));
+    });
+
+    // rove.review.importTrace: the command opens the system file dialog (not implemented by
+    // GPUI's test platform) and hands the chosen pair to `import_review_trace_pair`; drive that
+    // directly. Two quick imports keep only the newer pair.
+    let trace_dir = tempfile::tempdir().expect("trace dir");
+    let (a_before, a_after, b_before, b_after) = (
+        trace_dir.path().join("a-before.rove-trace.json"),
+        trace_dir.path().join("a-after.rove-trace.json"),
+        trace_dir.path().join("b-before.rove-trace.json"),
+        trace_dir.path().join("b-after.rove-trace.json"),
+    );
+    write_trace(&a_before, "a0", "hud", "OnHit");
+    write_trace(&a_after, "a1", "hud", "OnHitV2");
+    write_trace(&b_before, "b0", "audio", "Play");
+    write_trace(&b_after, "b1", "audio", "PlayV2");
+    view.update(cx, |v, cx| {
+        v.import_review_trace_pair(a_before.clone(), a_after.clone(), cx);
+        v.import_review_trace_pair(b_before.clone(), b_after.clone(), cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        match &v.review_snapshot().unwrap().sequence_diff.source {
+            SequenceSource::RecordedTrace { before_path, .. } => {
+                assert_eq!(before_path, &b_before, "older import must not win");
+            }
+            other => panic!("expected RecordedTrace, got {other:?}"),
+        }
+    });
+
+    // rove.review.testAiConnection: probes the active profile through the provider factory.
+    let ok_provider = Arc::new(MockAiProvider::new(
+        Ok(ProbeReport {
+            ok: true,
+            latency_ms: 7,
+            resolved_path_or_url: "claude".into(),
+            detected_model: None,
+            auth_summary: "cli".into(),
+            diagnostic: None,
+        }),
+        Ok(json!({})),
+    ));
+    let factory = Arc::new(PerProfileMockFactory {
+        ok_provider: ok_provider.clone(),
+        err_provider: ok_provider.clone(),
+    });
+    let cfg_dir = tempfile::tempdir().expect("ai cfg dir");
+    view.update(cx, |v, _| {
+        v.set_review_ai_for_test(
+            AiConfig {
+                active_profile: PROFILE_CLAUDE_CLI.into(),
+                ..AiConfig::default()
+            },
+            SecretStore::new(cfg_dir.path().join("ai-secrets.bin")),
+            factory,
+            None,
+        );
+    });
+    dispatch_review_command(&view, rev::TEST_AI_CONNECTION, cx);
+    assert_eq!(ok_provider.probe_calls(), 1);
+}
+
+/// `rove.ai.enabled` in settings.json is authoritative: the modal switch writes it, and an
+/// explicit `false` written to settings.json turns AI off (kill switch), syncing the open modal.
+#[gpui::test]
+fn settings_json_explicit_false_disables_ai_and_modal_switch_writes_setting(
+    cx: &mut TestAppContext,
+) {
+    let repo = build_review_git_repo();
+    let cfg_dir = tempfile::tempdir().expect("ai cfg dir");
+    let user = tempfile::tempdir().expect("user settings dir");
+    let mut options = rove_config::SettingsOptions::new(user.path(), user.path().join("backup"));
+    options.watch = None;
+    let settings = Arc::new(rove_config::SettingsService::open(
+        options,
+        crate::app_settings::registry().unwrap(),
+    ));
+    let root = repo.path().to_owned();
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        Workbench::with_settings(root, Instant::now(), LayoutStore::disabled(), settings, cx)
+            .unwrap()
+    });
+    cx.run_until_parked();
+    let factory = Arc::new(PerProfileMockFactory {
+        ok_provider: Arc::new(MockAiProvider::new(
+            Err(rove_base::Error::Cancelled),
+            Ok(json!({})),
+        )),
+        err_provider: Arc::new(MockAiProvider::new(
+            Err(rove_base::Error::Cancelled),
+            Ok(json!({})),
+        )),
+    });
+    view.update(cx, |v, _| {
+        v.set_review_ai_for_test(
+            AiConfig::default(),
+            SecretStore::new(cfg_dir.path().join("ai-secrets.bin")),
+            factory,
+            Some(cfg_dir.path().join("ai-config.json")),
+        );
+    });
+    let read_setting = |view: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| AiConfig::enabled_setting(&*v.settings))
+    };
+    assert!(!read_setting(&view, cx), "AI is off by default");
+
+    // Modal switch → settings.json `rove.ai.enabled = true`.
+    dispatch_review_command(&view, rev::OPEN_AI_CONFIG, cx);
+    let modal = view.read_with(cx, |v, _| v.review_ai_modal().unwrap().clone());
+    modal.update(cx, |m, cx| m.set_enabled(true, cx));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.review_ai_config().enabled));
+    assert!(
+        read_setting(&view, cx),
+        "modal switch must persist rove.ai.enabled"
+    );
+
+    // User edits settings.json to an explicit `false` → AI turns off, modal follows.
+    view.update(cx, |wb, cx| {
+        let key: Arc<str> = rove_ai::SETTING_ENABLED.into();
+        futures_lite::future::block_on(wb.settings.write(
+            key.clone(),
+            rove_config::Scope::default(),
+            rove_base::Value::Bool(false),
+            Cancellation::default(),
+        ))
+        .unwrap();
+        wb.settings_changed(&BTreeSet::from([key]), cx);
+    });
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |v, _| v.review_ai_config().enabled));
+    assert!(!modal.read_with(cx, |m, _| m.current_config().enabled));
 }

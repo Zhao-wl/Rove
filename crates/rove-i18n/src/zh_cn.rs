@@ -1281,6 +1281,39 @@ pub const REVIEW_CANVAS_SOURCE_RECORDED: &str =
     "数据来源：实跑录制轨迹 (.rove-trace.json)\n改前：{before}\n改后：{after}";
 pub const REVIEW_CANVAS_SOURCE_STATIC: &str =
     "数据来源：静态调用图推演（精度：{precision}）\n导入 .rove-trace.json 可切换真实运行轨迹";
+pub const REVIEW_PRECISION_EXACT: &str = "精确（Roslyn 索引）";
+pub const REVIEW_PRECISION_APPROXIMATE: &str = "近似（文本搜索）";
+pub const REVIEW_PRECISION_SYNTAX: &str = "仅语法";
+pub const REVIEW_HEAT_TOOLTIP: &str = "热度 {score}{factors}";
+pub const REVIEW_HEAT_FACTOR_LOGIC: &str = "逻辑改动";
+pub const REVIEW_HEAT_FACTOR_DERIVED: &str = "公共基类 · {count} 个派生";
+pub const REVIEW_HEAT_FACTOR_VIRTUAL: &str = "公共基类 / 虚契约";
+pub const REVIEW_HEAT_FACTOR_BRANCH: &str = "新增 {count} 个控制流分支";
+pub const REVIEW_HEAT_FACTOR_ENUM: &str = "新增 {count} 个枚举值 · {consumers} 处未改消费点";
+pub const REVIEW_HEAT_FACTOR_EVENT: &str = "事件/回调被移除或加了守卫";
+pub const REVIEW_HEAT_FACTOR_ZERO_TEST: &str = "无测试改动";
+pub const REVIEW_HEAT_FACTOR_CAPPED_REFACTOR: &str = "纯重构（封顶 ≤15）";
+pub const REVIEW_HEAT_FACTOR_CAPPED_IMPORTS: &str = "仅导入/注释（封顶 ≤15）";
+pub const REVIEW_HEAT_FACTOR_CAPPED_ASSET: &str = "资产/生成层（封顶 ≤15）";
+pub const REVIEW_FOLD_SUM_FORMAT: &str = "仅格式 / 注释";
+pub const REVIEW_FOLD_SUM_FORMAT_USING: &str = "仅格式 / using 顺序";
+pub const REVIEW_FOLD_SUM_FORMAT_IN: &str = "{symbol}（仅格式）";
+pub const REVIEW_FOLD_TIP_FORMAT: &str = "仅格式/注释改动（第 {start}–{end} 行）：词法序列一致";
+pub const REVIEW_FOLD_TIP_FORMAT_USING: &str =
+    "已验证仅格式改动（第 {start}–{end} 行）：去除注释、空白与 using 顺序后 AST 词法一致";
+pub const REVIEW_FOLD_TIP_FORMAT_IN: &str =
+    "`{symbol}` 内仅格式/注释改动（第 {start}–{end} 行）：AST 词法序列一致";
+pub const REVIEW_FOLD_TIP_RENAME: &str =
+    "已验证标识符改名 `{old}` → `{new}`（此处 {count} 处，全文件 {total} 处）";
+pub const REVIEW_FOLD_TIP_RENAME_AST: &str = "已验证改名 `{old}` → `{new}`，AST 同构";
+pub const REVIEW_FOLD_TIP_MOVE_RENAME: &str =
+    "`{symbol}` 从第 {oldLine} 行移至第 {newLine} 行，并已验证改名 `{old}` → `{new}`（×{total}）";
+pub const REVIEW_FOLD_TIP_MOVE: &str =
+    "`{symbol}` 纯移动：第 {oldStart}–{oldEnd} 行 → 第 {start}–{end} 行（归一化 AST 一致）";
+pub const REVIEW_FOLD_TIP_MOVE_FILE: &str =
+    "从 {oldPath}:{oldLine} 移至 {newPath}:{newLine}（归一化 AST 一致）";
+pub const REVIEW_FOLD_TIP_MOVE_LINE: &str = "`{symbol}` 从第 {oldLine} 行移至第 {newLine} 行";
+pub const REVIEW_AI_PROTO_OPENAI_COMPATIBLE: &str = "OpenAI 兼容";
 pub const REVIEW_CANVAS_UNAVAILABLE: &str =
     "当前环境不可用 WebView2 运行时，审查画布已降级，其他 5 项审查能力仍完整可用。";
 pub const REVIEW_CANVAS_LOADING: &str = "正在准备审查画布…";

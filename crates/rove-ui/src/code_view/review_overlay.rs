@@ -699,8 +699,10 @@ impl CodeView {
                     continue;
                 }
                 let height = bottom - top;
+                // The workbench localizes `tooltip` before handing spans to CodeView; the bare
+                // score is a language-neutral fallback.
                 let tooltip_text = if span.tooltip.is_empty() {
-                    format!("Heat {}", span.score)
+                    span.score.to_string()
                 } else {
                     span.tooltip.clone()
                 };
@@ -870,7 +872,7 @@ mod tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
     use rove_buffer::RopeText;
     use rove_config::{DefaultSettings, SettingRegistry};
-    use rove_review::{HeatFactor, HeatFactorKind, LineSpan};
+    use rove_review::{HeatFactor, HeatFactorKind, LineSpan, TextKey};
     use rove_theme::{DefaultTheme, ThemeKind};
 
     fn make_heat_span(
@@ -893,6 +895,7 @@ mod tests {
                 },
                 weight: i16::from(score),
                 label: tooltip.to_owned(),
+                text: TextKey::default(),
             }],
             tooltip: tooltip.to_owned(),
         }
@@ -912,6 +915,8 @@ mod tests {
             old_lines: Some(LineSpan::new(start + 10, end + 10)),
             summary: summary.to_owned(),
             hover_tooltip: hover_tooltip.to_owned(),
+            summary_text: None,
+            tooltip_text: TextKey::default(),
             old_ident: None,
             new_ident: None,
             rename_occurrences: 0,

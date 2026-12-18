@@ -12,6 +12,7 @@
 use crate::ai_bridge::CanvasSelectionSuggestion;
 use crate::blast_radius::{BlastRadiusIndex, BlastRelation};
 use crate::entity_diff::{parse_csharp, EntityChangeKind, EntityDelta, EntityDiff, EntityKind};
+use crate::git_reader::TargetSource;
 use crate::heatmap::{HeatIndex, HeatLevel};
 use crate::layers::{contains_whole_word, file_layer_map, LayerId, VirtualLayer};
 use crate::model::{CanvasPayload, ChangedFile, LineSpan, PrecisionTag, SourceAnchor};
@@ -19,7 +20,6 @@ use rove_base::{Cancellation, Error, Line, Position, Resource, Result, Utf8Colum
 use rove_lang_cs::query::{CsQueries, NavigationKind, QueryPoint};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::fs;
 use std::path::Path;
 
 pub const DEFAULT_MAX_EXPANDED_CARDS: usize = 12;
@@ -574,6 +574,7 @@ pub fn build_spatial_graph(
 #[allow(clippy::too_many_arguments)]
 pub fn pull_detour_card(
     root: &Path,
+    source: &TargetSource,
     anchor: &SourceAnchor,
     from_card_id: Option<&str>,
     edge_kind: CanvasEdgeKind,
@@ -620,14 +621,10 @@ pub fn pull_detour_card(
 
     // Validate resolved path stays inside workspace (no `..` traversal).
     let target_ws = target_anchor.workspace_path()?;
-    let disk_path = root.join(target_ws.as_str());
-    let content = fs::read_to_string(&disk_path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            Error::NotFound
-        } else {
-            Error::from(e)
-        }
-    })?;
+    // Read at the review target: a commit range must show that commit's text, not today's disk.
+    let content = source
+        .read_to_string(target_ws.as_str())
+        .ok_or(Error::NotFound)?;
     let all_lines: Vec<&str> = content.lines().collect();
     if all_lines.is_empty() {
         return Err(Error::NotFound);

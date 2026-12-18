@@ -66,7 +66,14 @@ pub fn tr(strings: &dyn Strings, key: &str, args: &[(&str, String)]) -> String {
         key: Arc::from(key),
         args: args.into(),
     };
-    strings.text(&msg).unwrap_or_else(|_| key.to_owned())
+    let text = strings.text(&msg);
+    // A key that is unregistered or whose `{placeholder}` the caller did not supply would show
+    // the raw key to the user; fail loudly in debug builds and tests.
+    debug_assert!(
+        text.is_ok(),
+        "review string `{key}` failed to format (unregistered key or missing argument)"
+    );
+    text.unwrap_or_else(|_| key.to_owned())
 }
 
 /// Builds a Rove-native hover tooltip (`menu.background` + `1px menu.border` + `menu.foreground`)

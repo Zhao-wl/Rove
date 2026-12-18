@@ -11,7 +11,7 @@
 //! non-bijective token differences exist, no refactor fold is emitted so real logic
 //! changes are never hidden.
 
-use crate::model::{ChangeKind, ChangedFile, DiffHunk, LineSpan, SourceAnchor};
+use crate::model::{ChangeKind, ChangedFile, DiffHunk, LineSpan, SourceAnchor, TextKey};
 use rove_base::{Cancellation, Error, Result};
 use rove_syntax::SymbolKind;
 use serde::{Deserialize, Serialize};
@@ -112,6 +112,13 @@ pub struct RefactorFold {
     pub summary: String,
     /// Detailed deterministic verification breakdown shown on hover tooltip.
     pub hover_tooltip: String,
+    /// Localizable form of `summary`; `None` when the summary is language-neutral
+    /// (identifiers, line numbers and arrows only).
+    #[serde(default)]
+    pub summary_text: Option<TextKey>,
+    /// Localizable form of `hover_tooltip`.
+    #[serde(default)]
+    pub tooltip_text: TextKey,
     pub old_ident: Option<String>,
     pub new_ident: Option<String>,
     pub rename_occurrences: u32,
@@ -258,6 +265,14 @@ pub fn analyze_file(file: &ChangedFile, cancel: &Cancellation) -> Result<EntityD
                         hunk.new_lines.display_start(),
                         hunk.new_lines.display_end()
                     ),
+                    summary_text: Some(TextKey::new("review.fold.sum.format", &[])),
+                    tooltip_text: TextKey::new(
+                        "review.fold.tip.format",
+                        &[
+                            ("start", hunk.new_lines.display_start().to_string()),
+                            ("end", hunk.new_lines.display_end().to_string()),
+                        ],
+                    ),
                     old_ident: None,
                     new_ident: None,
                     rename_occurrences: 0,
@@ -355,12 +370,22 @@ pub fn detect_cross_file_moves(diffs: &mut [EntityDiff]) {
                 "Moved from {old_path}:{old_disp} to {new_path}:{new_disp} (identical normalized AST)"
             );
             diffs[af].folds.push(RefactorFold {
-                path: new_path,
+                path: new_path.clone(),
                 kind: RefactorKind::Moved,
                 new_lines: nl,
                 old_lines,
                 summary,
                 hover_tooltip: tooltip,
+                summary_text: None,
+                tooltip_text: TextKey::new(
+                    "review.fold.tip.moveFile",
+                    &[
+                        ("oldPath", old_path.clone()),
+                        ("oldLine", old_disp.to_string()),
+                        ("newPath", new_path.clone()),
+                        ("newLine", new_disp.to_string()),
+                    ],
+                ),
                 old_ident: None,
                 new_ident: None,
                 rename_occurrences: 0,
@@ -460,6 +485,8 @@ fn analyze_csharp_file(
                         hunk.new_lines.display_start(),
                         hunk.new_lines.display_end()
                     ),
+                    summary_text: Some(TextKey::new("review.fold.sum.formatUsing", &[])),
+                    tooltip_text: TextKey::new("review.fold.tip.formatUsing", &[("start", hunk.new_lines.display_start().to_string()), ("end", hunk.new_lines.display_end().to_string())]),
                     old_ident: None,
                     new_ident: None,
                     rename_occurrences: 0,
@@ -827,6 +854,8 @@ fn analyze_csharp_file(
                         hover_tooltip: format!(
                             "Verified identifier rename `{old_id}` → `{new_id}` ({count} occurrence(s) in hunk, {total} in file)"
                         ),
+                        summary_text: None,
+                        tooltip_text: TextKey::new("review.fold.tip.rename", &[("old", old_id.clone()), ("new", new_id.clone()), ("count", count.to_string()), ("total", total.to_string())]),
                         old_ident: Some(old_id),
                         new_ident: Some(new_id),
                         rename_occurrences: total,
@@ -845,6 +874,14 @@ fn analyze_csharp_file(
                         "Whitespace/comment-only hunk (lines {}–{})",
                         hunk.new_lines.display_start(),
                         hunk.new_lines.display_end()
+                    ),
+                    summary_text: Some(TextKey::new("review.fold.sum.format", &[])),
+                    tooltip_text: TextKey::new(
+                        "review.fold.tip.format",
+                        &[
+                            ("start", hunk.new_lines.display_start().to_string()),
+                            ("end", hunk.new_lines.display_end().to_string()),
+                        ],
                     ),
                     old_ident: None,
                     new_ident: None,
@@ -994,6 +1031,8 @@ fn make_entity_fold(
                         hover_tooltip: format!(
                             "Moved `{display_symbol}` from line {old_disp} to {new_disp} with verified rename `{old_id}` → `{new_id}` (×{total})"
                         ),
+                        summary_text: None,
+                        tooltip_text: TextKey::new("review.fold.tip.moveRename", &[("symbol", display_symbol.to_string()), ("oldLine", old_disp.to_string()), ("newLine", new_disp.to_string()), ("old", old_id.clone()), ("new", new_id.clone()), ("total", total.to_string())]),
                         old_ident: Some(old_id.clone()),
                         new_ident: Some(new_id.clone()),
                         rename_occurrences: total,
@@ -1013,6 +1052,8 @@ fn make_entity_fold(
                     ne.lines.display_start(),
                     ne.lines.display_end()
                 ),
+                summary_text: None,
+                tooltip_text: TextKey::new("review.fold.tip.move", &[("symbol", display_symbol.to_string()), ("oldStart", oe.lines.display_start().to_string()), ("oldEnd", oe.lines.display_end().to_string()), ("start", ne.lines.display_start().to_string()), ("end", ne.lines.display_end().to_string())]),
                 old_ident: None,
                 new_ident: None,
                 rename_occurrences: 0,
@@ -1039,6 +1080,8 @@ fn make_entity_fold(
                         hover_tooltip: format!(
                             "Bijective identifier rename `{old_id}` → `{new_id}` ({local_count} in `{display_symbol}`, {total} total in file{move_note})"
                         ),
+                        summary_text: None,
+                        tooltip_text: TextKey::new("review.fold.tip.rename", &[("old", old_id.clone()), ("new", new_id.clone()), ("count", local_count.to_string()), ("total", total.to_string())]),
                         old_ident: Some(old_id.clone()),
                         new_ident: Some(new_id.clone()),
                         rename_occurrences: total,
@@ -1055,6 +1098,8 @@ fn make_entity_fold(
                     "Verified rename `{}` → `{}` with isomorphic AST",
                     oe.name, ne.name
                 ),
+                summary_text: None,
+                tooltip_text: TextKey::new("review.fold.tip.renameAst", &[("old", oe.name.clone()), ("new", ne.name.clone())]),
                 old_ident: Some(oe.name.clone()),
                 new_ident: Some(ne.name.clone()),
                 rename_occurrences: 1,
@@ -1071,6 +1116,8 @@ fn make_entity_fold(
                 ne.lines.display_start(),
                 ne.lines.display_end()
             ),
+            summary_text: Some(TextKey::new("review.fold.sum.formatIn", &[("symbol", display_symbol.to_string())])),
+            tooltip_text: TextKey::new("review.fold.tip.formatIn", &[("symbol", display_symbol.to_string()), ("start", ne.lines.display_start().to_string()), ("end", ne.lines.display_end().to_string())]),
             old_ident: None,
             new_ident: None,
             rename_occurrences: 0,
@@ -1144,6 +1191,15 @@ fn analyze_structured_non_csharp_file(
                 old_lines,
                 summary: format!("{} {old_disp}→{new_disp}", ne.name),
                 hover_tooltip: format!("Moved `{}` from line {old_disp} to {new_disp}", ne.name),
+                summary_text: None,
+                tooltip_text: TextKey::new(
+                    "review.fold.tip.moveLine",
+                    &[
+                        ("symbol", ne.name.clone()),
+                        ("oldLine", old_disp.to_string()),
+                        ("newLine", new_disp.to_string()),
+                    ],
+                ),
                 old_ident: None,
                 new_ident: None,
                 rename_occurrences: 0,
@@ -1198,6 +1254,14 @@ fn analyze_structured_non_csharp_file(
                         "Format-only change (lines {}–{})",
                         hunk.new_lines.display_start(),
                         hunk.new_lines.display_end()
+                    ),
+                    summary_text: Some(TextKey::new("review.fold.sum.format", &[])),
+                    tooltip_text: TextKey::new(
+                        "review.fold.tip.format",
+                        &[
+                            ("start", hunk.new_lines.display_start().to_string()),
+                            ("end", hunk.new_lines.display_end().to_string()),
+                        ],
                     ),
                     old_ident: None,
                     new_ident: None,

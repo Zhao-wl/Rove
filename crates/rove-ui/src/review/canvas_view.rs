@@ -26,7 +26,7 @@ use gpui::{
     SharedString,
 };
 use rove_i18n::Strings;
-use rove_review::{ReviewSnapshot, SequenceSource};
+use rove_review::{PrecisionTag, ReviewSnapshot, SequenceSource};
 use rove_theme::{Theme, ThemeKind};
 use std::{
     cell::{Cell, RefCell},
@@ -306,19 +306,42 @@ pub fn render_canvas_title_actions<H: 'static>(
                 CanvasTitleAction::ImportTrace,
                 cx,
             ));
-            let is_recorded = matches!(sequence_source, Some(SequenceSource::RecordedTrace { .. }));
-            let (src_icon, src_tip, src_color) = if is_recorded {
-                (
+            let file_name = |p: &std::path::Path| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| p.display().to_string())
+            };
+            let (src_icon, src_tip, src_color) = match sequence_source {
+                Some(SequenceSource::RecordedTrace {
+                    before_path,
+                    after_path,
+                }) => (
                     "symbol-event",
-                    tr(strings, "review.canvas.source.recorded", &[]),
+                    tr(
+                        strings,
+                        "review.canvas.source.recorded",
+                        &[
+                            ("before", file_name(before_path)),
+                            ("after", file_name(after_path)),
+                        ],
+                    ),
                     ok_fg,
-                )
-            } else {
-                (
-                    "beaker",
-                    tr(strings, "review.canvas.source.static", &[]),
-                    muted,
-                )
+                ),
+                other => {
+                    let precision = match other {
+                        Some(SequenceSource::StaticInferred { precision }) => *precision,
+                        _ => PrecisionTag::Syntax,
+                    };
+                    (
+                        "beaker",
+                        tr(
+                            strings,
+                            "review.canvas.source.static",
+                            &[("precision", tr(strings, precision_key(precision), &[]))],
+                        ),
+                        muted,
+                    )
+                }
             };
             out.push(
                 div()
@@ -453,4 +476,13 @@ pub fn render_canvas_viewport<H: 'static>(
         .inset_0(),
     )
     .into_any_element()
+}
+
+/// Registered string key describing a [`PrecisionTag`].
+pub fn precision_key(precision: PrecisionTag) -> &'static str {
+    match precision {
+        PrecisionTag::Exact => "review.precision.exact",
+        PrecisionTag::Approximate => "review.precision.approximate",
+        PrecisionTag::Syntax => "review.precision.syntax",
+    }
 }

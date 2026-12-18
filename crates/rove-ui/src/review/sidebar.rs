@@ -15,16 +15,18 @@ use crate::code_view::colors::{REVIEW_HEAT_HIGH_GUTTER, REVIEW_HEAT_MID_GUTTER};
 use crate::code_view::HeatFilterLevel;
 use crate::file_icons::FileIcons;
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, EventEmitter, FocusHandle, Focusable, MouseButton,
-    ScrollHandle, SharedString, Window,
+    div, prelude::*, px, AnyElement, Context, EventEmitter, FocusHandle, Focusable, Hsla,
+    MouseButton, SharedString, UniformListScrollHandle, Window,
 };
 use rove_i18n::Strings;
 use rove_review::{
     ChangeKind, ChangedFile, HeatLevel, LayerId, RangeReviewProgress, ReviewSnapshot, VirtualLayer,
 };
 use rove_theme::{Theme, ThemeKind};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Sort mode for the Review Sidebar's Changed Files list.
@@ -227,15 +229,7 @@ pub fn render_sidebar_title_actions<H: 'static>(
         },
         &[],
     );
-    let heat_tip = tr(
-        props.strings,
-        match props.heat_filter {
-            HeatFilterLevel::All => "review.toolbar.heat.all",
-            HeatFilterLevel::MidAndHigh => "review.toolbar.heat.mid",
-            HeatFilterLevel::HighOnly => "review.toolbar.heat.high",
-        },
-        &[],
-    );
+    let heat_tip = heat_filter_tooltip(props.strings, props.heat_filter, cx);
     let heat_tint = match props.heat_filter {
         HeatFilterLevel::All => None,
         HeatFilterLevel::MidAndHigh => Some(heat_mid),
@@ -341,8 +335,45 @@ pub struct ReviewSidebar {
     analyzing: bool,
     no_repo: bool,
     error: Option<String>,
+    /// Review range label (`base..target`) used by the empty-state message.
+    base_label: String,
     focus: FocusHandle,
-    files_scroll: ScrollHandle,
+    files_scroll: UniformListScrollHandle,
+    /// Visible-file list cached across frames; recomputed only when its inputs change.
+    visible_cache: RefCell<Option<(VisibleKey, Rc<[VisibleEntry]>)>>,
+}
+
+/// One visible changed-file row: index into `ReviewSnapshot::files`, its layer and peak heat.
+#[derive(Clone, Copy)]
+struct VisibleEntry {
+    file: usize,
+    layer: LayerId,
+    heat: u8,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct VisibleKey {
+    generation: u64,
+    snapshot: usize,
+    file_count: usize,
+    layered_mode: bool,
+    sort: ReviewSidebarSort,
+    peeled: BTreeSet<LayerId>,
+}
+
+/// Theme colors used by a changed-file row.
+#[derive(Clone, Copy)]
+struct FileRowColors {
+    muted: Hsla,
+    strong: Hsla,
+    hover_bg: Hsla,
+    active_bg: Hsla,
+    border: Option<Hsla>,
+    heat_high: Hsla,
+    heat_mid: Hsla,
+    git_added: Hsla,
+    git_modified: Hsla,
+    git_deleted: Hsla,
 }
 
 impl EventEmitter<ReviewSidebarEvent> for ReviewSidebar {}
@@ -375,8 +406,10 @@ impl ReviewSidebar {
             analyzing: false,
             no_repo: false,
             error: None,
+            base_label: "HEAD".to_owned(),
             focus: cx.focus_handle(),
-            files_scroll: ScrollHandle::new(),
+            files_scroll: UniformListScrollHandle::new(),
+            visible_cache: RefCell::new(None),
         }
     }
 
@@ -403,6 +436,13 @@ impl ReviewSidebar {
         }
     }
 
+    pub fn set_base_label(&mut self, label: &str, cx: &mut Context<Self>) {
+        if self.base_label != label {
+            label.clone_into(&mut self.base_label);
+            cx.notify();
+        }
+    }
+
     pub fn set_analyzing(&mut self, analyzing: bool, cx: &mut Context<Self>) {
         if self.analyzing != analyzing {
             self.analyzing = analyzing;
@@ -412,6 +452,7 @@ impl ReviewSidebar {
 
     pub fn set_no_repo(&mut self, cx: &mut Context<Self>) {
         self.snapshot = None;
+        *self.visible_cache.borrow_mut() = None;
         self.no_repo = true;
         self.error = None;
         self.analyzing = false;
@@ -432,6 +473,7 @@ impl ReviewSidebar {
         cx: &mut Context<Self>,
     ) {
         self.snapshot = snapshot;
+        *self.visible_cache.borrow_mut() = None;
         self.progress = progress;
         self.no_repo = false;
         self.error = None;
@@ -496,9 +538,9 @@ impl ReviewSidebar {
         let Some(snap) = &self.snapshot else {
             return Vec::new();
         };
-        self.compute_visible_files(snap)
-            .into_iter()
-            .map(|(f, _, _)| f.path.as_str().to_owned())
+        self.visible_entries(snap)
+            .iter()
+            .map(|e| snap.files[e.file].path.as_str().to_owned())
             .collect()
     }
 
@@ -515,10 +557,28 @@ impl ReviewSidebar {
             .count()
     }
 
-    fn compute_visible_files<'a>(
-        &self,
-        snap: &'a ReviewSnapshot,
-    ) -> Vec<(&'a ChangedFile, LayerId, u8)> {
+    /// Visible files after peeling and sorting, cached until the snapshot, peeled layers,
+    /// layered mode or sort order change (render runs every frame).
+    fn visible_entries(&self, snap: &ReviewSnapshot) -> Rc<[VisibleEntry]> {
+        let key = VisibleKey {
+            generation: snap.generation,
+            snapshot: std::ptr::from_ref(snap) as usize,
+            file_count: snap.files.len(),
+            layered_mode: self.layered_mode,
+            sort: self.sort,
+            peeled: self.progress.peeled_layers.iter().copied().collect(),
+        };
+        if let Some((cached_key, entries)) = self.visible_cache.borrow().as_ref() {
+            if *cached_key == key {
+                return entries.clone();
+            }
+        }
+        let entries: Rc<[VisibleEntry]> = self.compute_visible_files(snap).into();
+        *self.visible_cache.borrow_mut() = Some((key, entries.clone()));
+        entries
+    }
+
+    fn compute_visible_files(&self, snap: &ReviewSnapshot) -> Vec<VisibleEntry> {
         let mut layer_of: HashMap<&str, LayerId> = HashMap::new();
         let mut allowed: HashMap<&str, bool> = HashMap::new();
         for layer in snap.layers.iter() {
@@ -529,11 +589,12 @@ impl ReviewSidebar {
             }
         }
 
-        let mut items: Vec<(&'a ChangedFile, LayerId, u8)> = snap
+        let mut items: Vec<VisibleEntry> = snap
             .files
             .iter()
-            .filter(|f| allowed.get(f.path.as_str()).copied().unwrap_or(true))
-            .map(|f| {
+            .enumerate()
+            .filter(|(_, f)| allowed.get(f.path.as_str()).copied().unwrap_or(true))
+            .map(|(i, f)| {
                 let layer = layer_of
                     .get(f.path.as_str())
                     .copied()
@@ -542,23 +603,25 @@ impl ReviewSidebar {
                     .heat_index
                     .file(f.path.as_str())
                     .map_or(0, |fm| fm.peak_score);
-                (f, layer, heat)
+                VisibleEntry {
+                    file: i,
+                    layer,
+                    heat,
+                }
             })
             .collect();
 
+        let path = |e: &VisibleEntry| snap.files[e.file].path.as_str();
         match self.sort {
             ReviewSidebarSort::Heat => {
-                items.sort_by(|a, b| {
-                    b.2.cmp(&a.2)
-                        .then_with(|| a.0.path.as_str().cmp(b.0.path.as_str()))
-                });
+                items.sort_by(|a, b| b.heat.cmp(&a.heat).then_with(|| path(a).cmp(path(b))));
             }
             ReviewSidebarSort::EntityOrder => {
                 items.sort_by(|a, b| {
-                    entity_layer_rank(a.1)
-                        .cmp(&entity_layer_rank(b.1))
-                        .then_with(|| b.2.cmp(&a.2))
-                        .then_with(|| a.0.path.as_str().cmp(b.0.path.as_str()))
+                    entity_layer_rank(a.layer)
+                        .cmp(&entity_layer_rank(b.layer))
+                        .then_with(|| b.heat.cmp(&a.heat))
+                        .then_with(|| path(a).cmp(path(b)))
                 });
             }
         }
@@ -575,8 +638,15 @@ impl ReviewSidebar {
         (peak, HeatLevel::from_score(peak))
     }
 
-    fn layer_tooltip(&self, layer: &VirtualLayer, peak: u8) -> String {
+    fn layer_tooltip(&self, snap: &ReviewSnapshot, layer: &VirtualLayer, peak: u8) -> String {
         let title = tr(self.strings.as_ref(), layer_full_key(layer.id), &[]);
+        let (added, deleted) = layer
+            .files
+            .iter()
+            .filter_map(|p| snap.changed_file(p))
+            .fold((0u64, 0u64), |(a, d), f| {
+                (a + u64::from(f.added_lines), d + u64::from(f.deleted_lines))
+            });
         if layer.alerts.is_empty() {
             tr(
                 self.strings.as_ref(),
@@ -585,6 +655,8 @@ impl ReviewSidebar {
                     ("title", title),
                     ("count", layer.files.len().to_string()),
                     ("heat", peak.to_string()),
+                    ("added", added.to_string()),
+                    ("deleted", deleted.to_string()),
                 ],
             )
         } else {
@@ -601,6 +673,8 @@ impl ReviewSidebar {
                     ("title", title),
                     ("count", layer.files.len().to_string()),
                     ("heat", peak.to_string()),
+                    ("added", added.to_string()),
+                    ("deleted", deleted.to_string()),
                     ("extra", extra),
                 ],
             )
@@ -618,26 +692,161 @@ impl ReviewSidebar {
         let refactor_folds = snap
             .entity_diff(file.path.as_str())
             .map_or(0, |d| d.folds.len());
-        let mut tip = tr(
+        // `review.file.refactorCount` starts with its own " · " separator.
+        let extra = if refactor_folds > 0 {
+            tr(
+                self.strings.as_ref(),
+                "review.file.refactorCount",
+                &[("count", refactor_folds.to_string())],
+            )
+        } else {
+            String::new()
+        };
+        tr(
             self.strings.as_ref(),
             "review.file.tooltip",
             &[
                 ("path", file.path.as_str().to_owned()),
                 ("layer", layer_name),
-                ("heat", heat.to_string()),
+                ("score", heat.to_string()),
                 ("added", file.added_lines.to_string()),
                 ("deleted", file.deleted_lines.to_string()),
+                ("extra", extra),
             ],
-        );
-        if refactor_folds > 0 {
-            tip.push('\n');
-            tip.push_str(&tr(
-                self.strings.as_ref(),
-                "review.file.refactorCount",
-                &[("count", refactor_folds.to_string())],
-            ));
-        }
-        tip
+        )
+    }
+
+    fn file_row(
+        &self,
+        snap: &ReviewSnapshot,
+        idx: usize,
+        entry: VisibleEntry,
+        colors: FileRowColors,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let z = self.zoom.max(0.5);
+        let file_icons = self.file_icons.as_ref();
+        let FileRowColors {
+            muted,
+            strong,
+            hover_bg,
+            active_bg,
+            border,
+            heat_high,
+            heat_mid,
+            git_added,
+            git_modified,
+            git_deleted,
+        } = colors;
+        let file = &snap.files[entry.file];
+        let (layer, heat) = (entry.layer, entry.heat);
+        let path_str = file.path.as_str().to_owned();
+        let basename = Path::new(&path_str)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&path_str)
+            .to_owned();
+        let is_active = self.active_path.as_deref() == Some(path_str.as_str());
+        let is_reviewed = self.progress.reviewed_files.contains(&path_str);
+        let heat_level = HeatLevel::from_score(heat);
+        let tip = self.file_tooltip(snap, file, layer, heat);
+
+        let badge_color = match file.kind {
+            ChangeKind::Added => git_added,
+            ChangeKind::Modified | ChangeKind::Renamed => git_modified,
+            ChangeKind::Deleted => git_deleted,
+        };
+        let pip_color = match heat_level {
+            HeatLevel::High => heat_high,
+            HeatLevel::Mid => heat_mid,
+            HeatLevel::Low => border.unwrap_or(muted),
+        };
+
+        let icon_el: AnyElement = if let Some(icons) = file_icons {
+            icons
+                .element(
+                    rove_theme::file_icons::IconTarget::File {
+                        name: &basename,
+                        language: Some(file.language.as_ref()),
+                    },
+                    self.theme_kind,
+                    14.0 * z,
+                    || codicon("file", px(14.0 * z)),
+                )
+                .map(IntoElement::into_any_element)
+                .unwrap_or_else(|| {
+                    div()
+                        .text_color(muted)
+                        .child(codicon("file", px(14.0 * z)))
+                        .into_any_element()
+                })
+        } else {
+            div()
+                .text_color(muted)
+                .child(codicon("file", px(14.0 * z)))
+                .into_any_element()
+        };
+
+        let open_path = path_str.clone();
+        let mark_path = path_str;
+        let row = div()
+            .id(SharedString::from(format!("review-file-{idx}")))
+            .debug_selector(move || format!("review-file-{idx}"))
+            .h(px(22.0 * z))
+            .pl(px(14.0 * z))
+            .pr(px(10.0 * z))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0 * z))
+            .cursor_pointer()
+            .when(is_active, |d| d.bg(active_bg).text_color(strong))
+            .when(!is_active, |d| d.hover(move |s| s.bg(hover_bg)))
+            .when(is_reviewed && !is_active, |d| d.opacity(0.5))
+            .tooltip(native_tooltip(tip, self.theme.as_ref(), z))
+            .child(icon_el)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .truncate()
+                    .when(is_reviewed, |d| d.line_through())
+                    .child(basename),
+            )
+            .child(
+                div()
+                    .w(px(12.0 * z))
+                    .flex_shrink_0()
+                    .text_center()
+                    .text_size(px(11.0 * z))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(badge_color)
+                    .child(file.kind.badge()),
+            )
+            .child(
+                div()
+                    .w(px(3.0 * z))
+                    .h(px(12.0 * z))
+                    .rounded(px(1.5 * z))
+                    .flex_shrink_0()
+                    .bg(pip_color),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(ReviewSidebarEvent::OpenFile {
+                    path: open_path.clone(),
+                });
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |_, _, _, cx| {
+                    cx.emit(ReviewSidebarEvent::ToggleFileReviewed(mark_path.clone()));
+                    cx.stop_propagation();
+                }),
+            );
+
+        row.into_any_element()
     }
 }
 
@@ -704,7 +913,6 @@ impl Render for ReviewSidebar {
             self.theme.as_ref(),
             &["gitDecoration.deletedResourceForeground"],
         );
-        let file_icons = self.file_icons.as_ref();
 
         let mut root = div()
             .id("review-sidebar")
@@ -740,13 +948,17 @@ impl Render for ReviewSidebar {
                     tr(
                         self.strings.as_ref(),
                         "review.error",
-                        &[("error", err.clone())],
+                        &[("reason", err.clone())],
                     ),
                     true,
                 )
             } else {
                 (
-                    tr(self.strings.as_ref(), "review.empty.noChanges", &[]),
+                    tr(
+                        self.strings.as_ref(),
+                        "review.empty.noChanges",
+                        &[("base", self.base_label.clone())],
+                    ),
                     false,
                 )
             };
@@ -773,7 +985,11 @@ impl Render for ReviewSidebar {
                     .py(px(10.0 * z))
                     .text_color(muted)
                     .whitespace_normal()
-                    .child(tr(self.strings.as_ref(), "review.empty.noChanges", &[])),
+                    .child(tr(
+                        self.strings.as_ref(),
+                        "review.empty.noChanges",
+                        &[("base", self.base_label.clone())],
+                    )),
             );
         }
 
@@ -792,7 +1008,7 @@ impl Render for ReviewSidebar {
                 let slug = layer_slug(layer_id);
                 let peeled = self.progress.peeled_layers.contains(&layer_id);
                 let (peak, peak_level) = self.layer_peak_heat(&snap, layer);
-                let tip = self.layer_tooltip(layer, peak);
+                let tip = self.layer_tooltip(&snap, layer, peak);
                 let name = tr(self.strings.as_ref(), layer_short_key(layer_id), &[]);
 
                 let checkbox = div()
@@ -917,7 +1133,7 @@ impl Render for ReviewSidebar {
         }
 
         // ---------------------------------------------------------------- Section 2: Changed Files
-        let visible_files = self.compute_visible_files(&snap);
+        let visible_files = self.visible_entries(&snap);
         let total_files = snap.files.len();
         let sort_icon = match self.sort {
             ReviewSidebarSort::Heat => "flame",
@@ -996,143 +1212,92 @@ impl Render for ReviewSidebar {
         root = root.child(files_header);
 
         if !self.files_collapsed {
-            let mut file_list = div()
-                .id("review-file-list")
-                .debug_selector(|| "review-file-list".to_owned())
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.files_scroll)
-                .py(px(2.0 * z));
-
             if visible_files.is_empty() {
-                file_list = file_list.child(
+                root = root.child(
                     div()
-                        .id("review-files-all-peeled")
-                        .debug_selector(|| "review-files-all-peeled".to_owned())
-                        .px(px(12.0 * z))
-                        .py(px(8.0 * z))
-                        .text_color(muted)
-                        .whitespace_normal()
-                        .child(tr(self.strings.as_ref(), "review.empty.allPeeled", &[])),
+                        .id("review-file-list")
+                        .debug_selector(|| "review-file-list".to_owned())
+                        .flex_1()
+                        .min_h_0()
+                        .py(px(2.0 * z))
+                        .child(
+                            div()
+                                .id("review-files-all-peeled")
+                                .debug_selector(|| "review-files-all-peeled".to_owned())
+                                .px(px(12.0 * z))
+                                .py(px(8.0 * z))
+                                .text_color(muted)
+                                .whitespace_normal()
+                                .child(tr(self.strings.as_ref(), "review.empty.allPeeled", &[])),
+                        ),
                 );
             } else {
-                for (idx, (file, layer, heat)) in visible_files.into_iter().enumerate() {
-                    let path_str = file.path.as_str().to_owned();
-                    let basename = Path::new(&path_str)
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or(&path_str)
-                        .to_owned();
-                    let is_active = self.active_path.as_deref() == Some(path_str.as_str());
-                    let is_reviewed = self.progress.reviewed_files.contains(&path_str);
-                    let heat_level = HeatLevel::from_score(heat);
-                    let tip = self.file_tooltip(&snap, file, layer, heat);
-
-                    let badge_color = match file.kind {
-                        ChangeKind::Added => git_added,
-                        ChangeKind::Modified | ChangeKind::Renamed => git_modified,
-                        ChangeKind::Deleted => git_deleted,
-                    };
-                    let pip_color = match heat_level {
-                        HeatLevel::High => heat_high,
-                        HeatLevel::Mid => heat_mid,
-                        HeatLevel::Low => border.unwrap_or(muted),
-                    };
-
-                    let icon_el: AnyElement = if let Some(icons) = file_icons {
-                        icons
-                            .element(
-                                rove_theme::file_icons::IconTarget::File {
-                                    name: &basename,
-                                    language: Some(file.language.as_ref()),
-                                },
-                                self.theme_kind,
-                                14.0 * z,
-                                || codicon("file", px(14.0 * z)),
-                            )
-                            .map(IntoElement::into_any_element)
-                            .unwrap_or_else(|| {
-                                div()
-                                    .text_color(muted)
-                                    .child(codicon("file", px(14.0 * z)))
-                                    .into_any_element()
+                let colors = FileRowColors {
+                    muted,
+                    strong,
+                    hover_bg,
+                    active_bg,
+                    border,
+                    heat_high,
+                    heat_mid,
+                    git_added,
+                    git_modified,
+                    git_deleted,
+                };
+                let entries = visible_files.clone();
+                let list_snap = snap.clone();
+                // Virtualized: only rows in the viewport are built (and their tooltips formatted).
+                let list = gpui::uniform_list(
+                    "review-file-rows",
+                    entries.len(),
+                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                        range
+                            .map(|idx| {
+                                let entry = entries[idx];
+                                this.file_row(&list_snap, idx, entry, colors, cx)
                             })
-                    } else {
-                        div()
-                            .text_color(muted)
-                            .child(codicon("file", px(14.0 * z)))
-                            .into_any_element()
-                    };
-
-                    let open_path = path_str.clone();
-                    let mark_path = path_str;
-                    let row = div()
-                        .id(SharedString::from(format!("review-file-{idx}")))
-                        .debug_selector(move || format!("review-file-{idx}"))
-                        .h(px(22.0 * z))
-                        .pl(px(14.0 * z))
-                        .pr(px(10.0 * z))
+                            .collect()
+                    }),
+                )
+                .track_scroll(self.files_scroll.clone())
+                .flex_1()
+                .min_h_0();
+                root = root.child(
+                    div()
+                        .id("review-file-list")
+                        .debug_selector(|| "review-file-list".to_owned())
+                        .flex_1()
+                        .min_h_0()
                         .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0 * z))
-                        .cursor_pointer()
-                        .when(is_active, |d| d.bg(active_bg).text_color(strong))
-                        .when(!is_active, |d| d.hover(move |s| s.bg(hover_bg)))
-                        .when(is_reviewed && !is_active, |d| d.opacity(0.5))
-                        .tooltip(native_tooltip(tip, self.theme.as_ref(), z))
-                        .child(icon_el)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .truncate()
-                                .when(is_reviewed, |d| d.line_through())
-                                .child(basename),
-                        )
-                        .child(
-                            div()
-                                .w(px(12.0 * z))
-                                .flex_shrink_0()
-                                .text_center()
-                                .text_size(px(11.0 * z))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(badge_color)
-                                .child(file.kind.badge()),
-                        )
-                        .child(
-                            div()
-                                .w(px(3.0 * z))
-                                .h(px(12.0 * z))
-                                .rounded(px(1.5 * z))
-                                .flex_shrink_0()
-                                .bg(pip_color),
-                        )
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(ReviewSidebarEvent::OpenFile {
-                                path: open_path.clone(),
-                            });
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |_, _, _, cx| {
-                                cx.emit(ReviewSidebarEvent::ToggleFileReviewed(mark_path.clone()));
-                                cx.stop_propagation();
-                            }),
-                        );
-
-                    file_list = file_list.child(row);
-                }
+                        .flex_col()
+                        .py(px(2.0 * z))
+                        .child(list),
+                );
             }
-
-            root = root.child(file_list);
         }
 
         root
     }
+}
+
+/// Heat-filter button tooltip, including the user's current keybinding for
+/// `rove.review.cycleHeatFilter` (default `Alt+H`).
+pub fn heat_filter_tooltip(
+    strings: &dyn Strings,
+    filter: HeatFilterLevel,
+    cx: &gpui::App,
+) -> String {
+    let key = crate::keys::key_label(super::registry::CYCLE_HEAT_FILTER, cx)
+        .unwrap_or_else(|| "Alt+H".to_owned());
+    tr(
+        strings,
+        match filter {
+            HeatFilterLevel::All => "review.toolbar.heat.all",
+            HeatFilterLevel::MidAndHigh => "review.toolbar.heat.mid",
+            HeatFilterLevel::HighOnly => "review.toolbar.heat.high",
+        },
+        &[("key", key)],
+    )
 }
 
 pub fn layer_slug(id: LayerId) -> &'static str {

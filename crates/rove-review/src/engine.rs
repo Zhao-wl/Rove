@@ -8,7 +8,7 @@ use crate::ai_bridge::{AiFeatureFlags, ReviewAiContext, ReviewAiEnricher};
 use crate::blast_radius::{apply_ai_priorities, build_blast_radius, DEFAULT_MAX_OUTER_NODES};
 use crate::canvas::{build_spatial_graph, DEFAULT_MAX_EXPANDED_CARDS};
 use crate::entity_diff::{analyze_file, detect_cross_file_moves, stub_entity_diff, EntityDiff};
-use crate::git_reader::read_changes;
+use crate::git_reader::{read_changes, TargetSource};
 use crate::heatmap::{apply_ai_adjustments, compute_heatmap};
 use crate::layers::{
     apply_core_sublayers, classify_layers, is_asset_or_meta_path, is_test_path,
@@ -124,8 +124,10 @@ impl ReviewEngine {
         cancel.check()?;
 
         // 4. F5: Blast-Radius Graph (Ring 0 / Ring 1 / Ring 2 + derived/enum/test signals).
+        let target_source = TargetSource::for_target(root, &range.target);
         let mut blast_index = build_blast_radius(
             root,
+            &target_source,
             &files,
             &entity_diffs,
             workspace,
