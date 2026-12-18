@@ -56,7 +56,7 @@
 | P1 | `rove.contextBasket.clearAfterCopy` | `false` | 复制后是否清空篮子（UX_SPEC §5.3） |
 | P0 | `rove.update.mode` | `"default"` | 自动更新：`none`（从不联网）/ `manual`（只在「检查更新」命令时检查）/ `start`（启动时检查一次，确认后下载）/ `default`（启动后延迟检查、之后每 6 小时一次、有新版本时后台下载）。键名带 `rove.` 前缀，避免与共用 settings.json 中 VS Code 的 `update.mode` 冲突；这是全程序唯一的网络出口（PROJECT_CHARTER §2.1） |
 | P1 | `rove.ai.activeProfile` | `"claude-cli"` | 当前激活的本机 AI 引擎档案 ID（如 `claude-cli` / `codex-cli` / `agy-cli` / `api-default`） |
-| P1 | `rove.ai.enabled` | `false` | 是否启用本机 AI 结构化审查增压；关闭时 100% 离线确定性运行，零网络请求 |
+| P1 | `rove.ai.enabled` | `false` | 是否启用本机 AI 结构化审查增压；关闭时 100% 离线确定性运行，零网络请求。以本设置为唯一权威：AI 配置弹窗的总开关写回此项，`ai-config.json` 中的 `enabled` 不再生效；改为 `false` 即热关闭 AI（取消进行中的探测并重算审查） |
 | P1 | `rove.ai.profiles` | `[]` | 本机 AI 引擎的非敏感配置元数据列表（严禁包含明文 API Key） |
 | P1 | `rove.ai.reviewFeatures` | `{"blastRanking": true, "canvasSelection": true, "coreSublayers": true, "semanticHeat": true}` | 审查工作台 AI 结构化增压的细粒度功能开关（画布选卡 / 语义热力 / 核心子分层 / 影响面排序） |
 | P1 | `rove.review.blastRadius.maxOuterNodes` | `60` | 影响半径图谱（F5）单符号外环未改动节点默认展示上限 |
