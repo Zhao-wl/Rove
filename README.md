@@ -9,9 +9,8 @@ Rove 是一款轻量、高性能的代码阅读编辑器。它以 VS Code 的使
 - **文档阅读**：JSON / YAML / XML 的结构树与校验；Markdown 默认以预览打开，完整支持内嵌 HTML、Mermaid 与数学公式。
 - **局部编辑**：输入、中文输入法、撤销重做、查找替换；保存时保留原文件的编码和换行格式。
 - **与 VS Code 共用配置**：直接读写 VS Code 的 `settings.json` 和 `keybindings.json`，并能加载 VS Code 主题。
-- **上下文打包**：把多段代码和备注整理成 Markdown 或文件引用，复制给外部 AI 工具；Rove 自身不联网。
-
-以后再评估的能力：AI 改动审阅（工作区检查点、跟踪外部改动、逐段标记已审），见 `docs/PROJECT_CHARTER.md`。
+- **分支审查工作台（Review Workbench）**：面向大分支与 AI 辅助改动的结构化代码审查工作台，提供 6 项核心能力——虚拟剥洋葱分层、实体级重构折叠、代码热力图染色、2D 空间审查画布、精确影响半径图谱与运行时序 Diff。默认 100% 离线确定性运行，可选接入本机订阅 CLI（Claude Code / Codex / AGY）或自定义 API 进行语义增压（默认关闭）。
+- **上下文打包**：把多段代码和备注整理成 Markdown 或文件引用，复制给外部 AI 工具；默认状态下 Rove 仅自动更新与用户主动启用的审查 AI 增压允许联网（见 `docs/PROJECT_CHARTER.md` §2.1）。
 
 ## 安装（Windows 10/11 x64）
 
@@ -29,8 +28,8 @@ Rove 是一款轻量、高性能的代码阅读编辑器。它以 VS Code 的使
 Windows 会提示「Windows 已保护你的电脑 / 未知发布者」。放行：点「更多信息」→「仍要运行」。
 介意的话先用上面的 SHA-256 核对文件。
 
-**Markdown 预览需要 WebView2 运行时。** Windows 11 自带，部分 Windows 10 没有；
-这时 Markdown 会以源码打开并提示一次。**安装器不捆绑、也不会联网下载 WebView2**，
+**Markdown 预览与审查画布需要 WebView2 运行时。** Windows 11 自带，部分 Windows 10 没有；
+这时 Markdown 会以源码打开并提示一次，审查工作台的原生侧边栏、热力图与重构折叠仍可正常使用。**安装器不捆绑、也不会联网下载 WebView2**，
 需要时请自行从微软官方页面安装。
 
 **C# 语义导航需要可选的索引组件。** `rove-indexer-cs-<版本>-win-x64.zip` 单独下载，

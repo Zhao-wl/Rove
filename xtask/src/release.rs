@@ -794,8 +794,8 @@ fn release_notes(version: &str, info: &BuildInfo, sums: &str) -> String {
          \n\
          ## 需要 WebView2 运行时的功能\n\
          \n\
-         Markdown 预览用系统的 WebView2 运行时。Windows 11 自带；部分 Windows 10 没有，\n\
-         这时 Markdown 以源码打开并提示一次。**安装器不捆绑、也不会联网下载 WebView2。**\n\
+         Markdown 预览与审查画布（F1 空间画布 / F5 影响半径 / F6 运行时序）使用系统的 WebView2 运行时。Windows 11 自带；部分 Windows 10 没有，\n\
+         这时 Markdown 以源码打开并提示一次，审查工作台的原生侧边栏、热力图与重构折叠仍可离线使用。**安装器不捆绑、也不会联网下载 WebView2。**\n\
          \n\
          ## 卸载\n\
          \n\
