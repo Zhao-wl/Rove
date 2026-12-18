@@ -18,9 +18,11 @@ use std::{
 };
 
 /// Default timeout for CLI connectivity probes (milliseconds).
-pub const DEFAULT_CLI_PROBE_TIMEOUT_MS: u64 = 10_000;
-/// Short timeout for metadata commands (`--version`, `auth status`).
-pub const DEFAULT_CLI_META_TIMEOUT_MS: u64 = 5_000;
+pub const DEFAULT_CLI_PROBE_TIMEOUT_MS: u64 = 15_000;
+/// Timeout budget for metadata commands (`--version`, `auth status`).
+///
+/// Windows `.ps1` shims launch PowerShell + Node.js, which can exceed 5 s on cold or busy hosts.
+pub const DEFAULT_CLI_META_TIMEOUT_MS: u64 = 10_000;
 /// Maximum stdout/stderr bytes captured per child process (4 MiB safety cap).
 const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 /// Poll interval when waiting on a child process for cancellation/timeout.
@@ -440,8 +442,7 @@ impl CliProvider {
         // Step 1: check `claude auth status` to fail fast on unauthenticated sessions.
         let mut auth_summary = "local-cli".to_string();
         let auth_args = vec!["auth".to_string(), "status".to_string()];
-        let meta_timeout =
-            Duration::from_millis(self.probe_timeout_ms.min(DEFAULT_CLI_META_TIMEOUT_MS));
+        let meta_timeout = meta_timeout(self.probe_timeout_ms);
         let auth_out = match run_cli_process(executable, &auth_args, None, meta_timeout, cancel) {
             Ok(out) => out,
             Err(Error::Cancelled) => return Err(Error::Cancelled),
@@ -521,8 +522,7 @@ impl CliProvider {
 
         // Step 1: check `codex --version`.
         let version_args = vec!["--version".to_string()];
-        let meta_timeout =
-            Duration::from_millis(self.probe_timeout_ms.min(DEFAULT_CLI_META_TIMEOUT_MS));
+        let meta_timeout = meta_timeout(self.probe_timeout_ms);
         let ver_out = match run_cli_process(executable, &version_args, None, meta_timeout, cancel) {
             Ok(out) => out,
             Err(Error::Cancelled) => return Err(Error::Cancelled),
@@ -580,8 +580,7 @@ impl CliProvider {
 
         // Step 1: check `agy --version`.
         let version_args = vec!["--version".to_string()];
-        let meta_timeout =
-            Duration::from_millis(self.probe_timeout_ms.min(DEFAULT_CLI_META_TIMEOUT_MS));
+        let meta_timeout = meta_timeout(self.probe_timeout_ms);
         let ver_out = match run_cli_process(executable, &version_args, None, meta_timeout, cancel) {
             Ok(out) => out,
             Err(Error::Cancelled) => return Err(Error::Cancelled),
@@ -1232,6 +1231,12 @@ fn short_snippet(text: &str) -> String {
     }
 }
 
+fn meta_timeout(probe_timeout_ms: u64) -> Duration {
+    let total = probe_timeout_ms.max(100);
+    let cap = DEFAULT_CLI_META_TIMEOUT_MS.max(total / 2);
+    Duration::from_millis(total.min(cap))
+}
+
 fn remaining_timeout(started: Instant, total_ms: u64) -> Duration {
     let total = Duration::from_millis(total_ms.max(100));
     total
@@ -1378,7 +1383,9 @@ mod tests {
 
         let mut profile = AiProfile::default_claude_cli();
         profile.cli_path = Some(script.display().to_string());
-        let provider = CliProvider::new(profile).unwrap();
+        let provider = CliProvider::new(profile)
+            .unwrap()
+            .with_probe_timeout_ms(30_000);
         let cancel = Cancellation::default();
 
         let report = provider.probe(&cancel).unwrap();
@@ -1391,7 +1398,7 @@ mod tests {
             system_prompt: "Return JSON".into(),
             user_prompt: "score this".into(),
             max_tokens: 128,
-            timeout_ms: 5_000,
+            timeout_ms: 30_000,
         };
         let value = provider.complete_json(&req, &cancel).unwrap();
         assert_eq!(value["ok"], serde_json::json!(true));
@@ -1415,7 +1422,9 @@ mod tests {
 
         let mut profile = AiProfile::default_codex_cli();
         profile.cli_path = Some(script.display().to_string());
-        let provider = CliProvider::new(profile).unwrap();
+        let provider = CliProvider::new(profile)
+            .unwrap()
+            .with_probe_timeout_ms(30_000);
         let cancel = Cancellation::default();
 
         let report = provider.probe(&cancel).unwrap();
@@ -1426,7 +1435,7 @@ mod tests {
             system_prompt: "sys".into(),
             user_prompt: "analyze diff".into(),
             max_tokens: 64,
-            timeout_ms: 5_000,
+            timeout_ms: 30_000,
         };
         let value = provider.complete_json(&req, &cancel).unwrap();
         assert_eq!(value["ok"], serde_json::json!(true));
@@ -1553,7 +1562,9 @@ mod tests {
 
         let mut profile = AiProfile::default_agy_cli();
         profile.cli_path = Some(script.display().to_string());
-        let provider = CliProvider::new(profile).unwrap();
+        let provider = CliProvider::new(profile)
+            .unwrap()
+            .with_probe_timeout_ms(30_000);
         let cancel = Cancellation::default();
 
         let report = provider.probe(&cancel).unwrap();
@@ -1564,7 +1575,7 @@ mod tests {
             system_prompt: "Return JSON".into(),
             user_prompt: "Select top cards".into(),
             max_tokens: 64,
-            timeout_ms: 5_000,
+            timeout_ms: 30_000,
         };
         let value = provider.complete_json(&req, &cancel).unwrap();
         assert_eq!(value["ok"], serde_json::json!(true));
@@ -1617,5 +1628,15 @@ mod tests {
         let err = slow_provider.probe(&cancel).unwrap_err();
         assert_eq!(err, Error::Cancelled);
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn meta_timeout_respects_short_and_extended_probe_budgets() {
+        assert_eq!(meta_timeout(2_000), Duration::from_millis(2_000));
+        assert_eq!(
+            meta_timeout(DEFAULT_CLI_PROBE_TIMEOUT_MS),
+            Duration::from_millis(DEFAULT_CLI_META_TIMEOUT_MS)
+        );
+        assert_eq!(meta_timeout(30_000), Duration::from_millis(15_000));
     }
 }
