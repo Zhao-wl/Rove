@@ -329,6 +329,18 @@ pub const STRINGS: &[(&str, &str)] = &[
         rove_i18n::zh_cn::REVIEW_LAYER_TESTS_FULL,
     ),
     (
+        "review.layer.alert.metaPlatform",
+        rove_i18n::zh_cn::REVIEW_LAYER_ALERT_META_PLATFORM,
+    ),
+    (
+        "review.layer.alert.zeroTest",
+        rove_i18n::zh_cn::REVIEW_LAYER_ALERT_ZERO_TEST,
+    ),
+    (
+        "review.layer.alert.zeroTestMore",
+        rove_i18n::zh_cn::REVIEW_LAYER_ALERT_ZERO_TEST_MORE,
+    ),
+    (
         "review.layer.tooltip",
         rove_i18n::zh_cn::REVIEW_LAYER_TOOLTIP,
     ),
