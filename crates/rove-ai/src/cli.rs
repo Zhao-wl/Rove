@@ -313,11 +313,12 @@ pub fn build_command(executable: &Path, args: &[String]) -> Command {
             c
         }
         WrapperKind::CmdBatch => {
-            let comspec = std::env::var_os("COMSPEC").unwrap_or_else(|| OsString::from("cmd.exe"));
-            let mut c = Command::new(comspec);
-            // `call` prevents cmd.exe from stripping outer quotes when executable path and args
-            // both contain spaces or quotes.
-            c.arg("/D").arg("/C").arg("call").arg(executable);
+            // Launch the `.cmd` / `.bat` shim directly so the standard library applies its
+            // batch-file argument escaping (CVE-2024-24576 mitigation): it quotes `"` / `%`
+            // safely for cmd.exe and refuses arguments it cannot escape. Wrapping the script
+            // in an explicit `cmd.exe /C call ...` would bypass that mitigation and let
+            // repository-derived prompt text inject shell commands.
+            let mut c = Command::new(executable);
             for arg in args {
                 // cmd.exe truncates command lines at raw CR/LF; normalize embedded newlines.
                 if arg.contains(['\r', '\n']) {
@@ -330,7 +331,7 @@ pub fn build_command(executable: &Path, args: &[String]) -> Command {
             c
         }
         WrapperKind::PowerShell => {
-            let mut c = Command::new("powershell.exe");
+            let mut c = Command::new(windows_powershell_path());
             c.arg("-NoProfile")
                 .arg("-NonInteractive")
                 .arg("-ExecutionPolicy")
@@ -349,6 +350,17 @@ pub fn build_command(executable: &Path, args: &[String]) -> Command {
     }
 
     cmd
+}
+
+/// Absolute path of Windows PowerShell 5.1 (`%SystemRoot%\System32\WindowsPowerShell\v1.0`).
+///
+/// Never launched by bare name: the opened workspace must not be able to shadow it.
+fn windows_powershell_path() -> PathBuf {
+    let root = std::env::var_os("SystemRoot")
+        .or_else(|| std::env::var_os("windir"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
 }
 
 /// Formats a [`StructuredRequest`] into a single prompt payload for CLI providers.
@@ -763,6 +775,9 @@ fn run_cli_process(
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
     let mut child = cmd.spawn()?;
+    // Bind the whole process tree (cmd/powershell shim -> node -> CLI) to a kill-on-close job
+    // so timeout / cancellation never leaves orphaned grandchildren holding our pipes open.
+    let job = ProcessTreeJob::attach(&child);
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
 
@@ -772,6 +787,7 @@ fn run_cli_process(
     let started = Instant::now();
     let status = loop {
         if let Err(err) = cancel.check() {
+            job.terminate();
             let _ = child.kill();
             let _ = child.wait();
             let _ = stdout_handle.join();
@@ -782,6 +798,7 @@ fn run_cli_process(
             break status;
         }
         if started.elapsed() >= timeout {
+            job.terminate();
             let _ = child.kill();
             let _ = child.wait();
             let _ = stdout_handle.join();
@@ -793,6 +810,8 @@ fn run_cli_process(
         }
         thread::sleep(POLL_INTERVAL);
     };
+    // The direct child exited; reap any descendants still holding the output pipes.
+    job.terminate();
 
     let stdout_bytes = stdout_handle.join().unwrap_or_default();
     let stderr_bytes = stderr_handle.join().unwrap_or_default();
@@ -802,6 +821,78 @@ fn run_cli_process(
         stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
         stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
     })
+}
+
+/// Kill-on-close Windows Job Object owning a spawned CLI and all of its descendants.
+struct ProcessTreeJob {
+    #[cfg(windows)]
+    handle: Option<windows::Win32::Foundation::HANDLE>,
+}
+
+impl ProcessTreeJob {
+    #[cfg(windows)]
+    fn attach(child: &std::process::Child) -> Self {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::{
+            Foundation::{CloseHandle, HANDLE},
+            System::JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+                SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            },
+        };
+        // SAFETY: plain Win32 calls on handles we own; `info` outlives the call and the
+        // child handle stays valid while `child` is borrowed.
+        unsafe {
+            let Ok(job) = CreateJobObjectW(None, windows::core::PCWSTR::null()) else {
+                return Self { handle: None };
+            };
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let configured = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+            .is_ok();
+            let process = HANDLE(child.as_raw_handle());
+            if configured && AssignProcessToJobObject(job, process).is_ok() {
+                Self { handle: Some(job) }
+            } else {
+                let _ = CloseHandle(job);
+                Self { handle: None }
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn attach(_child: &std::process::Child) -> Self {
+        Self {}
+    }
+
+    /// Terminates every process still in the job (no-op when the job could not be created).
+    fn terminate(&self) {
+        #[cfg(windows)]
+        if let Some(job) = self.handle {
+            // SAFETY: `job` is a live job handle owned by `self`.
+            unsafe {
+                let _ = windows::Win32::System::JobObjects::TerminateJobObject(job, 1);
+            }
+        }
+    }
+}
+
+impl Drop for ProcessTreeJob {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        if let Some(job) = self.handle.take() {
+            // SAFETY: closing the handle we created; KILL_ON_JOB_CLOSE reaps leftovers.
+            unsafe {
+                let _ = windows::Win32::Foundation::CloseHandle(job);
+            }
+        }
+    }
 }
 
 fn read_capped(pipe: Option<impl Read>, limit: usize) -> Vec<u8> {
@@ -1321,6 +1412,32 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("未登录"));
+    }
+
+    /// Repository-derived prompt text (quotes, `&`, `%VAR%`) passed to a `.cmd` shim must reach
+    /// the script as data and never be interpreted by cmd.exe.
+    #[cfg(windows)]
+    #[test]
+    fn cmd_wrapper_arguments_cannot_inject_shell_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("agy.cmd");
+        fs::write(&script, "@echo off\r\necho ARGS:%*\r\n").unwrap();
+        let marker = dir.path().join("pwned.txt");
+        let payload = format!(
+            "{{\"name\":\"x\"&echo PWNED>{m}&\"\",\"path\":\"%PATH%\"}} & echo PWNED>{m}",
+            m = marker.display()
+        );
+        let output = build_command(&script, &["-p".to_string(), payload])
+            .stdin(Stdio::null())
+            .output()
+            .expect("prompt text with quotes, `&` and `%` must still launch the shim");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("ARGS:"), "script did not run: {stdout}");
+        assert!(
+            stdout.contains("%PATH%"),
+            "`%VAR%` must reach the script literally, not expanded: {stdout}"
+        );
+        assert!(!marker.exists(), "cmd.exe executed injected command");
     }
 
     #[cfg(windows)]

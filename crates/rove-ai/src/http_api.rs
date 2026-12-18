@@ -31,12 +31,26 @@ pub const USER_AGENT: &str = concat!("Rove/", env!("CARGO_PKG_VERSION"));
 const API_PROBE_USER_PROMPT: &str = "Return only JSON: {\"ok\":true}";
 
 /// Outgoing HTTP POST request prepared by a protocol builder.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub timeout_ms: u64,
+}
+
+/// Header values may carry API keys (`Authorization`, `x-api-key`, `x-goog-api-key`), so
+/// `Debug` prints header names only.
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let header_names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
+        f.debug_struct("HttpRequest")
+            .field("url", &self.url)
+            .field("headers", &header_names)
+            .field("body_len", &self.body.len())
+            .field("timeout_ms", &self.timeout_ms)
+            .finish()
+    }
 }
 
 /// Raw HTTP response returned by an [`HttpTransport`].
@@ -116,6 +130,16 @@ impl ParsedUrl {
             port,
             path,
         })
+    }
+
+    /// Plain `http://` is only allowed for loopback endpoints (e.g. a local Ollama): anywhere
+    /// else the API key header would travel in clear text.
+    pub fn ensure_transport_security(&self) -> Result<()> {
+        if self.secure || self.is_loopback() {
+            Ok(())
+        } else {
+            Err(Error::InvalidInput)
+        }
     }
 
     /// Returns `true` for local loopback endpoints (e.g. Ollama on `localhost` / `127.0.0.1` / `::1`).
@@ -492,6 +516,7 @@ impl HttpApiProvider {
         let model = self.profile.effective_model().ok_or(Error::InvalidInput)?;
         let endpoint_url = build_endpoint_url(protocol, &base_url, &model)?;
         let parsed = ParsedUrl::parse(&endpoint_url)?;
+        parsed.ensure_transport_security()?;
         Ok((
             protocol,
             base_url,
@@ -684,26 +709,93 @@ impl WinHttpTransport {
     }
 }
 
+/// Overall wall-clock limit for one request, as a multiple of the per-phase `timeout_ms`.
+#[cfg(windows)]
+const OVERALL_DEADLINE_FACTOR: u64 = 3;
+
+/// Request handle shared between the WinHTTP worker and the caller so a cancellation or the
+/// overall deadline can abort a blocked `WinHttpSendRequest` / `WinHttpReadData` by closing it.
+#[cfg(windows)]
+#[derive(Default)]
+struct AbortSlot {
+    handle: Option<usize>,
+    aborted: bool,
+}
+
+#[cfg(windows)]
+type SharedAbort = std::sync::Arc<std::sync::Mutex<AbortSlot>>;
+
+#[cfg(windows)]
+fn close_winhttp_handle(raw: usize) {
+    // SAFETY: `raw` is a live HINTERNET taken out of the shared slot exactly once.
+    unsafe {
+        let _ =
+            windows::Win32::Networking::WinHttp::WinHttpCloseHandle(raw as *mut core::ffi::c_void);
+    }
+}
+
+/// Marks the request aborted and closes its handle (if the worker already published it).
+#[cfg(windows)]
+fn abort_request(slot: &SharedAbort) {
+    let taken = {
+        let mut guard = slot.lock().unwrap_or_else(|p| p.into_inner());
+        guard.aborted = true;
+        guard.handle.take()
+    };
+    if let Some(raw) = taken {
+        close_winhttp_handle(raw);
+    }
+}
+
 #[cfg(windows)]
 impl HttpTransport for WinHttpTransport {
     fn post(&self, req: &HttpRequest, cancel: &Cancellation) -> Result<HttpResponse> {
         cancel.check()?;
         let parsed = ParsedUrl::parse(&req.url)?;
+        parsed.ensure_transport_security()?;
         let req_clone = req.clone();
         let ua = self.user_agent.clone();
         let limit = self.response_limit;
         let worker_cancel = cancel.clone();
+        let slot: SharedAbort = SharedAbort::default();
+        let worker_slot = slot.clone();
 
-        // Execute synchronous WinHTTP I/O on a helper thread so cancellation returns within
-        // 25 ms even if a remote endpoint stalls during DNS, TCP connect, or TLS handshake.
+        // Execute synchronous WinHTTP I/O on a helper thread; cancellation and the overall
+        // wall-clock deadline close the request handle, which aborts any blocked WinHTTP call
+        // (DNS, connect, TLS handshake or a slow-drip body) so the worker exits promptly too.
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let result = winhttp_post_blocking(&ua, &parsed, &req_clone, limit, &worker_cancel);
+            let result = winhttp_post_blocking(
+                &ua,
+                &parsed,
+                &req_clone,
+                limit,
+                &worker_cancel,
+                &worker_slot,
+            );
             let _ = tx.send(result);
         });
 
+        // `timeout_ms` bounds each WinHTTP phase (connect / send / each read). The overall cap
+        // is looser so a healthy but slow generation (e.g. a local model) still completes,
+        // while a slow-drip server cannot hold the request open indefinitely.
+        let total = req
+            .timeout_ms
+            .max(500)
+            .saturating_mul(OVERALL_DEADLINE_FACTOR);
+        let deadline = std::time::Instant::now() + Duration::from_millis(total);
         loop {
-            cancel.check()?;
+            if let Err(err) = cancel.check() {
+                abort_request(&slot);
+                return Err(err);
+            }
+            if std::time::Instant::now() >= deadline {
+                abort_request(&slot);
+                return Err(Error::Io {
+                    kind: std::io::ErrorKind::TimedOut,
+                    message: format!("request exceeded {total} ms"),
+                });
+            }
             match rx.recv_timeout(Duration::from_millis(25)) {
                 Ok(result) => return result,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
@@ -725,6 +817,7 @@ fn winhttp_post_blocking(
     req: &HttpRequest,
     response_limit: usize,
     cancel: &Cancellation,
+    abort: &SharedAbort,
 ) -> Result<HttpResponse> {
     use windows::core::PCWSTR;
     use windows::Win32::Networking::WinHttp::*;
@@ -796,7 +889,8 @@ fn winhttp_post_blocking(
         WinHttpSetTimeouts(session.0, timeout_ms, timeout_ms, timeout_ms, timeout_ms)
             .map_err(|e| map_win_err("WinHttpSetTimeouts failed", e))?;
 
-        let redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP.to_ne_bytes();
+        // Never follow redirects: WinHTTP would replay the API key header to the new host.
+        let redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes();
         let _ = WinHttpSetOption(
             Some(session.0),
             WINHTTP_OPTION_REDIRECT_POLICY,
@@ -818,7 +912,7 @@ fn winhttp_post_blocking(
         } else {
             WINHTTP_OPEN_REQUEST_FLAGS(0)
         };
-        let request = Handle(WinHttpOpenRequest(
+        let raw_request = WinHttpOpenRequest(
             connect.0,
             PCWSTR(verb_w.as_ptr()),
             PCWSTR(path_w.as_ptr()),
@@ -826,10 +920,46 @@ fn winhttp_post_blocking(
             PCWSTR::null(),
             std::ptr::null(),
             flags,
-        ));
-        if request.0.is_null() {
+        );
+        if raw_request.is_null() {
             return Err(last_os_err("WinHttpOpenRequest failed"));
         }
+        // Publish the request handle so the caller can abort it; whoever takes it out of the
+        // slot closes it (the caller on abort, otherwise `SharedRequest::drop` below).
+        struct SharedRequest<'a>(&'a SharedAbort);
+        impl Drop for SharedRequest<'_> {
+            fn drop(&mut self) {
+                let taken = self
+                    .0
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .handle
+                    .take();
+                if let Some(raw) = taken {
+                    close_winhttp_handle(raw);
+                }
+            }
+        }
+        {
+            let mut guard = abort.lock().unwrap_or_else(|p| p.into_inner());
+            if guard.aborted {
+                drop(guard);
+                let _ = WinHttpCloseHandle(raw_request);
+                return Err(Error::Cancelled);
+            }
+            guard.handle = Some(raw_request as usize);
+        }
+        let _request_guard = SharedRequest(abort);
+        let request_ptr = raw_request;
+        // Once the caller aborted, `request_ptr` is closed: never touch it again. (A call already
+        // blocked inside WinHTTP is cancelled by that close, which is the documented mechanism.)
+        let ensure_open = || -> Result<()> {
+            if abort.lock().unwrap_or_else(|p| p.into_inner()).aborted {
+                Err(Error::Cancelled)
+            } else {
+                Ok(())
+            }
+        };
 
         if !req.headers.is_empty() {
             let mut header_block = String::new();
@@ -843,8 +973,9 @@ fn winhttp_post_blocking(
                 header_block.push_str("\r\n");
             }
             let headers_w: Vec<u16> = header_block.encode_utf16().collect();
+            ensure_open()?;
             WinHttpAddRequestHeaders(
-                request.0,
+                request_ptr,
                 &headers_w,
                 WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
             )
@@ -858,17 +989,20 @@ fn winhttp_post_blocking(
         } else {
             Some(req.body.as_ptr().cast())
         };
-        WinHttpSendRequest(request.0, None, body_ptr, body_len, body_len, 0)
+        ensure_open()?;
+        WinHttpSendRequest(request_ptr, None, body_ptr, body_len, body_len, 0)
             .map_err(|e| map_win_err("WinHttpSendRequest failed", e))?;
 
         cancel.check()?;
-        WinHttpReceiveResponse(request.0, std::ptr::null_mut())
+        ensure_open()?;
+        WinHttpReceiveResponse(request_ptr, std::ptr::null_mut())
             .map_err(|e| map_win_err("WinHttpReceiveResponse failed", e))?;
 
         let mut status: u32 = 0;
         let mut status_size = std::mem::size_of::<u32>() as u32;
+        ensure_open()?;
         WinHttpQueryHeaders(
-            request.0,
+            request_ptr,
             WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
             PCWSTR::null(),
             Some(std::ptr::addr_of_mut!(status).cast()),
@@ -882,8 +1016,9 @@ fn winhttp_post_blocking(
         loop {
             cancel.check()?;
             let mut read: u32 = 0;
+            ensure_open()?;
             WinHttpReadData(
-                request.0,
+                request_ptr,
                 chunk.as_mut_ptr().cast(),
                 chunk.len() as u32,
                 &mut read,
@@ -1136,6 +1271,44 @@ mod tests {
         assert!(!timeout.contains(secret));
     }
 
+    #[test]
+    fn plain_http_is_only_allowed_for_loopback_and_debug_redacts_headers() {
+        assert!(ParsedUrl::parse("https://api.example.com/v1")
+            .unwrap()
+            .ensure_transport_security()
+            .is_ok());
+        assert!(ParsedUrl::parse("http://localhost:11434/v1")
+            .unwrap()
+            .ensure_transport_security()
+            .is_ok());
+        assert!(ParsedUrl::parse("http://api.example.com/v1")
+            .unwrap()
+            .ensure_transport_security()
+            .is_err());
+        let err = WinHttpTransport::new().post(
+            &HttpRequest {
+                url: "http://api.example.com/v1/chat".into(),
+                headers: vec![("Authorization".into(), "Bearer sk-leak".into())],
+                body: Vec::new(),
+                timeout_ms: 1_000,
+            },
+            &Cancellation::default(),
+        );
+        assert!(err.is_err());
+
+        let req = HttpRequest {
+            url: "https://api.example.com".into(),
+            headers: vec![("x-api-key".into(), "sk-should-not-print".into())],
+            body: b"{}".to_vec(),
+            timeout_ms: 1_000,
+        };
+        let debug = format!("{req:?}");
+        assert!(debug.contains("x-api-key"));
+        assert!(!debug.contains("sk-should-not-print"));
+    }
+
+    // The probe stores its key through DPAPI, which only exists on Windows.
+    #[cfg(windows)]
     #[test]
     fn probe_sends_minimal_max_tokens_8_and_handles_errors() {
         let dir = tempfile::tempdir().unwrap();

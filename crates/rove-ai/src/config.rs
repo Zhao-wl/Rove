@@ -659,30 +659,45 @@ impl AiConfig {
         Ok(())
     }
 
-    /// Applies non-sensitive overrides from a `rove-config` [`Settings`] provider on top of `self`.
+    /// Current value of `rove.ai.enabled` (missing or malformed reads as `false`: offline).
+    pub fn enabled_setting(settings: &dyn Settings) -> bool {
+        matches!(
+            settings.read(SETTING_ENABLED, &Scope::default()),
+            Ok(Value::Bool(true))
+        )
+    }
+
+    /// Applies non-sensitive overrides from `settings.json` on top of `self` (loaded from
+    /// `ai-config.json`, which the AI modal writes).
+    ///
+    /// `rove.ai.enabled` is the single source of truth for the network gate (charter §2.1):
+    /// it always wins, so an explicit (or default) `false` keeps AI off whatever
+    /// `ai-config.json` says; the modal's switch writes this setting. For the other keys
+    /// `Settings::read` cannot tell a user value from the registered default, so only values
+    /// that differ from the defaults override the modal's choices.
     pub fn apply_settings(&mut self, settings: &dyn Settings) {
         let scope = Scope::default();
-        if let Ok(Value::Bool(enabled)) = settings.read(SETTING_ENABLED, &scope) {
-            self.enabled = enabled;
-        }
+        let defaults = Self::default();
+        self.enabled = Self::enabled_setting(settings);
         if let Ok(Value::String(active)) = settings.read(SETTING_ACTIVE_PROFILE, &scope) {
             let trimmed = active.trim();
-            if !trimmed.is_empty() {
+            if !trimmed.is_empty() && trimmed != defaults.active_profile {
                 self.active_profile = trimmed.to_string();
             }
         }
         if let Ok(Value::Object(map)) = settings.read(SETTING_REVIEW_FEATURES, &scope) {
-            if let Some(Value::Bool(v)) = map.get("canvasSelection") {
-                self.features.canvas_selection = *v;
-            }
-            if let Some(Value::Bool(v)) = map.get("semanticHeat") {
-                self.features.semantic_heat = *v;
-            }
-            if let Some(Value::Bool(v)) = map.get("coreSublayers") {
-                self.features.core_sublayers = *v;
-            }
-            if let Some(Value::Bool(v)) = map.get("blastRanking") {
-                self.features.blast_ranking = *v;
+            let flag = |name: &str, default: bool| match map.get(name) {
+                Some(Value::Bool(v)) => *v,
+                _ => default,
+            };
+            let from_settings = ReviewAiFeatures {
+                canvas_selection: flag("canvasSelection", defaults.features.canvas_selection),
+                semantic_heat: flag("semanticHeat", defaults.features.semantic_heat),
+                core_sublayers: flag("coreSublayers", defaults.features.core_sublayers),
+                blast_ranking: flag("blastRanking", defaults.features.blast_ranking),
+            };
+            if from_settings != defaults.features {
+                self.features = from_settings;
             }
         }
         if let Ok(Value::Array(items)) = settings.read(SETTING_PROFILES, &scope) {
@@ -856,5 +871,52 @@ mod tests {
         assert!(!cfg.enabled);
         assert_eq!(cfg.active_profile, PROFILE_CLAUDE_CLI);
         assert!(cfg.features.semantic_heat);
+
+        // Default-valued profile/feature settings never override what the AI modal saved to
+        // ai-config.json, but `rove.ai.enabled` is authoritative: its `false` turns AI off.
+        let mut from_modal = AiConfig {
+            enabled: true,
+            active_profile: "codex-cli".into(),
+            ..AiConfig::default()
+        };
+        from_modal.features.semantic_heat = false;
+        from_modal.apply_settings(&defaults);
+        assert!(
+            !from_modal.enabled,
+            "settings.json false must switch AI off"
+        );
+        assert_eq!(from_modal.active_profile, "codex-cli");
+        assert!(!from_modal.features.semantic_heat);
+    }
+
+    #[test]
+    fn explicit_settings_json_values_enable_ai_and_override_profile() {
+        struct User;
+        impl Settings for User {
+            fn read(&self, key: &str, _: &Scope) -> Result<Value> {
+                match key {
+                    SETTING_ENABLED => Ok(Value::Bool(true)),
+                    SETTING_ACTIVE_PROFILE => Ok(Value::String("agy-cli".into())),
+                    _ => Err(Error::NotFound),
+                }
+            }
+            fn write(
+                &self,
+                _: std::sync::Arc<str>,
+                _: Scope,
+                _: Value,
+                _: rove_base::Cancellation,
+            ) -> rove_base::Task<()> {
+                Box::pin(async { Err(Error::Unsupported) })
+            }
+            fn changes(&self) -> &dyn rove_base::Events<rove_config::SettingsChange> {
+                &rove_base::NoEvents
+            }
+        }
+        let mut cfg = AiConfig::default();
+        assert!(!cfg.enabled, "AI must be off by default");
+        cfg.apply_settings(&User);
+        assert!(cfg.enabled);
+        assert_eq!(cfg.active_profile, "agy-cli");
     }
 }
