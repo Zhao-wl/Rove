@@ -38,6 +38,8 @@ static TEMP_PROMPT_SEQ: AtomicU64 = AtomicU64::new(0);
 /// Windows process creation flag to suppress console windows when launching CLIs from the GUI.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const CREATE_SUSPENDED: u32 = 0x0000_0004;
 
 /// Auto-discovers the executable path for a local CLI provider on Windows (and Unix fallback).
 ///
@@ -773,11 +775,24 @@ fn run_cli_process(
         }
     }
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Start suspended so the shim cannot spawn anything before it joins the job below.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    }
 
     let mut child = cmd.spawn()?;
     // Bind the whole process tree (cmd/powershell shim -> node -> CLI) to a kill-on-close job
     // so timeout / cancellation never leaves orphaned grandchildren holding our pipes open.
     let job = ProcessTreeJob::attach(&child);
+    #[cfg(windows)]
+    if let Err(err) = resume_suspended_process(child.id()) {
+        job.terminate();
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(err.into());
+    }
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
 
@@ -821,6 +836,48 @@ fn run_cli_process(
         stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
         stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
     })
+}
+
+/// Resumes the threads of a process created with `CREATE_SUSPENDED` (only its initial thread).
+#[cfg(windows)]
+fn resume_suspended_process(pid: u32) -> std::io::Result<()> {
+    use windows::Win32::{
+        Foundation::CloseHandle,
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+        },
+        System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME},
+    };
+    // SAFETY: plain Win32 calls; every handle opened here is closed before returning and
+    // `entry` is a properly sized, initialized THREADENTRY32.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
+            .map_err(|e| std::io::Error::other(format!("thread snapshot: {e}")))?;
+        let mut entry = THREADENTRY32 {
+            dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
+            ..Default::default()
+        };
+        let mut resumed = 0usize;
+        let mut more = Thread32First(snapshot, &mut entry).is_ok();
+        while more {
+            if entry.th32OwnerProcessID == pid {
+                if let Ok(thread) = OpenThread(THREAD_SUSPEND_RESUME, false, entry.th32ThreadID) {
+                    if ResumeThread(thread) != u32::MAX {
+                        resumed += 1;
+                    }
+                    let _ = CloseHandle(thread);
+                }
+            }
+            more = Thread32Next(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+        if resumed == 0 {
+            return Err(std::io::Error::other(format!(
+                "could not resume suspended CLI process {pid}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Kill-on-close Windows Job Object owning a spawned CLI and all of its descendants.
@@ -1438,6 +1495,42 @@ mod tests {
             "`%VAR%` must reach the script literally, not expanded: {stdout}"
         );
         assert!(!marker.exists(), "cmd.exe executed injected command");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn grandchild_spawned_at_shim_startup_is_reaped_with_the_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("orphan.txt");
+        let script = dir.path().join("agy.cmd");
+        // The very first thing the shim does is detach a grandchild that writes a marker ~2s
+        // later. Because the shim starts suspended and joins the job before running, the
+        // grandchild is always inside the job and dies when the shim exits. System32 tools are
+        // called by absolute path: with PATH over cmd's 8191-char variable limit (cargo test of
+        // several packages prepends every build-script out dir) `start cmd` cannot search PATH
+        // and launches through a route that leaves the job, which would test cmd, not us.
+        fs::write(
+            &script,
+            format!(
+                "@echo off\r\nstart \"\" /b %SystemRoot%\\System32\\cmd.exe /d /c \"%SystemRoot%\\System32\\PING.EXE -n 3 127.0.0.1 >nul & echo ORPHAN>\"{m}\"\"\r\necho READY\r\n",
+                m = marker.display()
+            ),
+        )
+        .unwrap();
+        let output = run_cli_process(
+            &script,
+            &[],
+            None,
+            Duration::from_secs(10),
+            &Cancellation::default(),
+        )
+        .expect("suspended shim must be resumed and run");
+        assert!(output.stdout.contains("READY"), "{}", output.stdout);
+        thread::sleep(Duration::from_secs(4));
+        assert!(
+            !marker.exists(),
+            "grandchild outlived the job: process tree was not contained"
+        );
     }
 
     #[cfg(windows)]
