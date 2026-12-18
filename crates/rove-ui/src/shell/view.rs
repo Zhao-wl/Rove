@@ -320,6 +320,10 @@ impl Shell {
             _ => String::new(),
         }
     }
+    /// 资源管理器是否显示“打开的编辑器”小节：`explorer.openEditors.visible` 大于 0。
+    pub fn open_editors_visible(&self) -> bool {
+        matches!(self.setting("explorer.openEditors.visible"), Some(Value::Number(n)) if n > 0.0)
+    }
     pub fn setting_bool(&self, key: &'static str) -> bool {
         matches!(self.setting(key), Some(Value::Bool(true)))
     }
@@ -2192,6 +2196,8 @@ fn render_sidebar<T: ShellHost>(
         .contributions
         .entries()
         .filter(|(id,_)| !detached_outline || *id!=crate::outline::registry::OUTLINE_VIEW)
+        // explorer.openEditors.visible 为 0 时隐藏“打开的编辑器”（与 VS Code 一致；Rove 默认 0）。
+        .filter(|(id, _)| *id != OPEN_EDITORS || host.shell().open_editors_visible())
         .filter(|(_, c)| matches!(&c.placement, Placement::Sidebar { container: k } if k.as_ref() == container))
         .map(|(id, c)| (id.to_owned(), c.clone()))
         .collect();
